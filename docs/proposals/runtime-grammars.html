@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>lvi runtime grammars</title>
+<style>
+:root{--bg:#0f1219;--panel:#161b26;--line:#262d3d;--fg:#e6e9f2;--dim:#8b93a7;--blue:#7aa2f7;--red:#f7768e;--yel:#e0af68;--grn:#9ece6a;--cyan:#7dcfff}
+@media (prefers-color-scheme:light){:root{--bg:#f6f7fb;--panel:#fff;--line:#dde1ec;--fg:#1c2233;--dim:#667089;--blue:#3a5bd9;--red:#c61f4f;--yel:#9a6b12;--grn:#3f7d1f;--cyan:#006688}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.55 ui-monospace,Menlo,monospace}
+main{max-width:980px;margin:0 auto;padding:40px 16px 80px}
+h1{font-size:28px;margin:0 0 6px}h2{font-size:20px;margin:48px 0 14px;color:var(--blue)}
+p.sub{color:var(--dim);margin:0 0 8px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:18px}
+.stack{display:flex;height:46px;border-radius:8px;overflow:hidden;margin:14px 0 8px}
+.stack div{display:flex;align-items:center;justify-content:center;font-size:13px;color:#0f1219;font-weight:700;white-space:nowrap}
+.legend{color:var(--dim);font-size:13px}
+.flow{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;margin-top:10px}
+.step{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px;font-size:13px;position:relative}
+.step b{display:block;color:var(--cyan);margin-bottom:4px}
+.step:not(:last-child):after{content:"→";position:absolute;right:-14px;top:40%;color:var(--dim)}
+.row{display:grid;grid-template-columns:130px 1fr 150px;gap:10px;align-items:center;margin:5px 0;font-size:14px}
+.bar{background:var(--line);border-radius:4px;height:16px;overflow:hidden}.bar i{display:block;height:100%;background:var(--yel)}
+.row:nth-child(-n+5) .bar i{background:var(--red)}
+.val small{color:var(--dim)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.tree{white-space:pre;font-size:13px;color:var(--fg)}.tree em{color:var(--dim);font-style:normal}
+table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:9px 8px;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--dim);font-weight:600}
+.good{color:var(--grn)}.bad{color:var(--red)}.mid{color:var(--yel)}
+.pill{display:inline-block;border:1px solid var(--line);border-radius:99px;padding:1px 10px;font-size:12px;color:var(--dim)}
+.reco{border-color:var(--grn)}
+@media (max-width:760px){.flow{grid-template-columns:1fr}.step:not(:last-child):after{display:none}.two{grid-template-columns:1fr}.row{grid-template-columns:100px 1fr 110px}}
+</style></head><body><main>
+<h1>Grammars outside the binary</h1>
+<p class="sub">Proposal for lvi · branch <code>exp/runtime-grammars</code> · nothing here is merged</p>
+
+<h2>1. The problem</h2>
+<div class="card"><p style="margin-top:0">The release binary is <b>13.3 MB</b>. Measured by removing each part from the build, <b>10.6 MB (79%)</b> is the 17 tree-sitter grammars. A grammar is a large table that describes every state of its parser, and the tables are linked into the binary as read-only data.</p>
+<div class="stack"><div style="width:79%;background:var(--red)">17 grammars · 10.6 MB</div><div style="width:21%;background:var(--blue)">lvi · 2.8 MB</div></div>
+<div class="legend">Neovim ships a binary of about 3 MB and loads parsers at run time from shared libraries.</div></div>
+
+<h2>2. The idea</h2>
+<p class="sub">Compile each grammar to its own <code>.dylib</code> and load it with <code>dlopen</code> when a file of that language opens. The <code>tree-sitter</code> runtime stays in the binary.</p>
+<div class="flow">
+<div class="step"><b>1 open file</b>language id from the extension, e.g. <code>rust</code></div>
+<div class="step"><b>2 look up</b>built-in? else <code>…/lvi/grammars/rust/</code></div>
+<div class="step"><b>3 dlopen</b>load <code>parser.dylib</code>, find <code>tree_sitter_rust</code></div>
+<div class="step"><b>4 check</b>parser ABI fits the runtime, else a clear message</div>
+<div class="step"><b>5 highlight</b>compile <code>highlights.scm</code> from the same folder</div>
+</div>
+<div class="two" style="margin-top:18px">
+<div class="card"><b>Today</b><div class="tree">lvi <em>(13.3 MB)</em>
+ ├─ editor, LSP, regex <em>2.8 MB</em>
+ └─ 17 grammars + queries <em>10.6 MB</em></div></div>
+<div class="card"><b>Proposed</b><div class="tree">lvi <em>(≈ 2.8 MB)</em>
+~/Library/Application Support/lvi/grammars/
+ ├─ rust/      parser.dylib  highlights.scm
+ ├─ markdown/  parser.dylib  inline.dylib  …
+ └─ toml/      parser.dylib  highlights.scm</div></div>
+</div>
+
+<h2>3. Measured: it works, and what each grammar weighs</h2>
+<p class="sub">I built all grammars with <code>cc -O2 -shared</code> and loaded them with a 100-line spike (<code>examples/runtime_grammar.rs</code>) that uses the same <code>tree-sitter</code> 0.27 crate that lvi links.</p>
+<div class="card"><div class="row"><span class="lbl">ruby</span><span class="bar"><i style="width:100.0%"></i></span><span class="val">2.15 MB <small>gz 0.18</small></span></div><div class="row"><span class="lbl">tsx</span><span class="bar"><i style="width:70.0%"></i></span><span class="val">1.50 MB <small>gz 0.15</small></span></div><div class="row"><span class="lbl">typescript</span><span class="bar"><i style="width:67.7%"></i></span><span class="val">1.45 MB <small>gz 0.15</small></span></div><div class="row"><span class="lbl">bash</span><span class="bar"><i style="width:65.4%"></i></span><span class="val">1.40 MB <small>gz 0.19</small></span></div><div class="row"><span class="lbl">rust</span><span class="bar"><i style="width:53.1%"></i></span><span class="val">1.14 MB <small>gz 0.12</small></span></div><div class="row"><span class="lbl">c</span><span class="bar"><i style="width:30.8%"></i></span><span class="val">0.66 MB <small>gz 0.08</small></span></div><div class="row"><span class="lbl">python</span><span class="bar"><i style="width:22.3%"></i></span><span class="val">0.48 MB <small>gz 0.07</small></span></div><div class="row"><span class="lbl">javascript</span><span class="bar"><i style="width:20.8%"></i></span><span class="val">0.45 MB <small>gz 0.05</small></span></div><div class="row"><span class="lbl">markdown</span><span class="bar"><i style="width:19.3%"></i></span><span class="val">0.41 MB <small>gz 0.07</small></span></div><div class="row"><span class="lbl">markdown_inline</span><span class="bar"><i style="width:19.3%"></i></span><span class="val">0.41 MB <small>gz 0.07</small></span></div><div class="row"><span class="lbl">go</span><span class="bar"><i style="width:11.5%"></i></span><span class="val">0.25 MB <small>gz 0.04</small></span></div><div class="row"><span class="lbl">yaml</span><span class="bar"><i style="width:10.0%"></i></span><span class="val">0.22 MB <small>gz 0.04</small></span></div><div class="row"><span class="lbl">css</span><span class="bar"><i style="width:7.0%"></i></span><span class="val">0.15 MB <small>gz 0.02</small></span></div><div class="row"><span class="lbl">dockerfile</span><span class="bar"><i style="width:6.2%"></i></span><span class="val">0.13 MB <small>gz 0.03</small></span></div><div class="row"><span class="lbl">fish</span><span class="bar"><i style="width:4.7%"></i></span><span class="val">0.10 MB <small>gz 0.02</small></span></div><div class="row"><span class="lbl">lua</span><span class="bar"><i style="width:3.9%"></i></span><span class="val">0.08 MB <small>gz 0.01</small></span></div><div class="row"><span class="lbl">html</span><span class="bar"><i style="width:2.4%"></i></span><span class="val">0.05 MB <small>gz 0.01</small></span></div><div class="row"><span class="lbl">toml</span><span class="bar"><i style="width:2.3%"></i></span><span class="val">0.05 MB <small>gz 0.01</small></span></div><div class="row"><span class="lbl">json</span><span class="bar"><i style="width:1.6%"></i></span><span class="val">0.03 MB <small>gz 0.00</small></span></div>
+<p class="legend" style="margin:12px 0 0">All 19 parsers (TypeScript and Markdown have two each): <b>11.1 MB</b> on disk, <b>1.3 MB</b> gzipped. A typical setup (Rust, Markdown, TOML) is about <b>2 MB</b> on disk.</p></div>
+<div class="two" style="margin-top:14px">
+<div class="card"><b class="good">Works</b><br>Rust, Python and Bash parsed real files with no errors. A missing library or symbol gives a clean error message. Parse speed is the same as built in.</div>
+<div class="card"><b class="mid">One cost</b><br><code>dlopen</code> takes 0.2 ms normally. The <b>first load of a new file takes 40–400 ms</b>: macOS checks the code signature once. The installer should load each grammar once after it builds it.</div>
+</div>
+
+<h2>4. How do the grammars get onto the machine?</h2>
+<div class="card" style="padding:6px 12px"><table>
+<tr><th></th><th>A · download built packs</th><th>B · build from source <span class="pill">recommended</span></th><th>C · build from the repo</th></tr>
+<tr><td>How</td><td><code>:grammar install rust</code> downloads a pack from a release (about 0.1 MB each)</td><td><code>:grammar install rust</code> clones the grammar at a pinned commit and runs <code>cc</code></td><td><code>cargo xtask grammars</code> builds all packs from the sources that Cargo already has</td></tr>
+<tr><td>Needs</td><td>CI that builds releases, and a public repo</td><td>network, <code>git</code>, <code>cc</code> (the Xcode tools that lvi needs already)</td><td>a source checkout of lvi</td></tr>
+<tr><td>Speed</td><td class="good">1 s</td><td class="mid">2–10 s for each grammar</td><td class="mid">1–2 min for all</td></tr>
+<tr><td>Trust</td><td class="mid">checksums in lvi</td><td class="good">you build it, at a commit that lvi pins</td><td class="good">the same crates as today</td></tr>
+<tr><td>Extra work</td><td class="bad">release pipeline</td><td class="good">none: a <code>grammars.toml</code> list</td><td class="good">none</td></tr>
+</table></div>
+<p class="sub" style="margin-top:10px">B and C share the same builder code and the same pack folder, so we can do C first and B right after. A can come later if lvi gets a release pipeline.</p>
+
+<h2>5. What changes in lvi</h2>
+<div class="card"><table>
+<tr><td><b>New</b></td><td><code>src/syntax/loader.rs</code> (<code>dlopen</code>, ABI check), pack folder lookup, <code>:grammar install|list|remove</code>, a line in <code>lvi --health</code>, <code>grammars.toml</code></td></tr>
+<tr><td><b>Changed</b></td><td><code>languages.rs</code> asks the loader if a grammar is not built in. Highlight queries come from the pack. Our own text-object queries stay in the binary (a few KB).</td></tr>
+<tr><td><b>Defaults</b></td><td><code>default = []</code>: a plain <code>cargo build</code> gives the 2.8 MB binary. Tests and <code>cargo xtask check</code> use a <code>static-grammars</code> feature, so they need no install.</td></tr>
+<tr><td><b>When a grammar is missing</b></td><td>The file opens with no colors, and the message line says <code>No rust grammar: :grammar install rust</code>. Install runs in the background, and colors appear when it ends.</td></tr>
+</table></div>
+
+<h2>6. Risks</h2>
+<div class="card"><table>
+<tr><td class="bad">Rules</td><td>The project allows <code>unsafe</code> only in two files, and needs an ADR for a new crate. We need an ADR for a third place (<code>loader.rs</code>) and for <code>tree-sitter-language</code> as a direct dependency (it is in the tree already).</td></tr>
+<tr><td class="mid">ABI</td><td>A parser built for a newer or older tree-sitter ABI can fail to load. The pins in <code>grammars.toml</code> go with the <code>tree-sitter</code> version, and the loader prints the two ABI numbers.</td></tr>
+<tr><td class="mid">Code from disk</td><td>A <code>.dylib</code> runs as code. Packs come only from our own build (B, C) or from a checksum (A). If lvi is ever signed with the hardened runtime, it must allow loading them.</td></tr>
+<tr><td class="mid">First use</td><td>A fresh machine has no colors until the install ends. A first load can take 40–400 ms once (see section 3).</td></tr>
+</table></div>
+
+<h2>7. Plan, if you say yes</h2>
+<div class="card"><table>
+<tr><td><b>1</b></td><td>Loader and pack format, with Rust as the first pack. Tests with a pack built in the test run.</td></tr>
+<tr><td><b>2</b></td><td><code>cargo xtask grammars</code> (C), then <code>:grammar install</code> (B) with <code>grammars.toml</code> and the first-load warm-up.</td></tr>
+<tr><td><b>3</b></td><td>Missing-grammar message and background install, <code>--health</code>, docs and ADRs.</td></tr>
+<tr><td><b>4</b></td><td>Switch the defaults, move tests to <code>static-grammars</code>, update the benchmarks. Expected binary: about 2.8 MB.</td></tr>
+</table>
+<p class="legend" style="margin:10px 0 0">Four commits, each with <code>cargo xtask check</code> green. Guess: 600–900 lines.</p></div>
+
+<h2>Decisions for you</h2>
+<div class="card reco"><ol style="margin:0;padding-left:20px">
+<li>Do we do this at all? The only gain is the binary: 13.3 MB to 2.8 MB. Start-up and speed do not change.</li>
+<li>Distribution: B (build from source), with C first? Or A?</li>
+<li>Keep a few small grammars built in (JSON, TOML, HTML cost about 0.1 MB together)?</li>
+<li>Install on request only, or install in the background when a file needs a grammar?</li>
+</ol></div>
+</main></body></html>

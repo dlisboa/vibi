@@ -32,6 +32,10 @@ tree-sitter-ruby = { version = "0.23", optional = true }
 tree-sitter-fish = { version = "3.6", optional = true }
 tree-sitter-containerfile = { version = "0.9", optional = true }
 
+[dev-dependencies]
+# Only the spike in examples/runtime_grammar.rs. Already in the tree (tree-sitter depends on it).
+tree-sitter-language = "0.1"
+
 [features]
 # The tree-sitter grammars (ADR 0009). Build with --no-default-features
 # and a few `lang-*` features for a smaller binary.
