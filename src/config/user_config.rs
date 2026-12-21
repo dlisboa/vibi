@@ -8,6 +8,7 @@
 //! a wrong type is a compile error. See `docs/configuration.md`.
 
 use super::Config;
+use crate::config::formatter::FormatterSpec;
 
 /// Change the default configuration. Examples:
 ///
@@ -21,5 +22,11 @@ use super::Config;
 /// cfg.formatters.push(FormatterSpec::new(&["rust"], &["rustfmt", "--edition", "2024"]));
 /// ```
 pub fn user_config(cfg: &mut Config) {
-    let _ = cfg;
+    cfg.options.auto_format = true;
+    cfg.formatters.push(FormatterSpec::new(
+        &["rust"],
+        &["rustfmt", "--edition", "2024"],
+    ));
+    cfg.formatters
+        .push(FormatterSpec::new(&["go"], &["gofumpt"]));
 }
