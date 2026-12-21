@@ -184,6 +184,7 @@ impl<B: Backend> App<B> {
     /// Handle one event.
     pub fn handle_event(&mut self, event: Event) {
         self.dispatch(event);
+        self.drain_ex_requests();
         let mouse = self.editor.config.options.mouse;
         if mouse != self.mouse_applied {
             self.mouse_applied = mouse;

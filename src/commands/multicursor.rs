@@ -226,8 +226,9 @@ fn select_all(editor: &mut Editor) {
 /// `<A-j>`, `<A-k>`: add a cursor `n` lines below or above the primary
 /// cursor, in the same display column. It becomes the primary cursor.
 fn add_vertical(editor: &mut Editor, motion: Motion, n: usize) {
+    let tab_width = editor.doc_tab_width(editor.current().1);
     let ctx = MotionCtx {
-        tab_width: editor.config.options.tab_width,
+        tab_width,
         ..MotionCtx::default()
     };
     let (view, doc) = editor.current_mut();

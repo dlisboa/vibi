@@ -9,3 +9,4 @@
 |u|         undo                         |<C-r>|  redo
 |g-| |g+|   older, newer text state      |:undo|  the undo tree picker
 |.|         repeat the last change       |ga|     the code of a char
+|gcc|       toggle line comment

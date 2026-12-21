@@ -104,6 +104,9 @@ fn input_loop(tx: &Sender<Event>, esc_timeout: Duration) -> Result<(), ()> {
         };
         let readable =
             sys::poll_readable(0, i32::try_from(wait.as_millis()).unwrap_or(100)).map_err(drop)?;
+        if PAUSED.load(Ordering::SeqCst) {
+            continue;
+        }
         let inputs = if readable {
             let n = sys::read_fd(0, &mut buf).map_err(drop)?;
             if n == 0 {

@@ -65,7 +65,8 @@ fn move_and_copy() {
 #[test]
 fn join_and_shift() {
     case("|a\nb\nc\n", ":1,3j<CR>", "a b| c\n");
-    case("|a\nb\n", ":%><CR>", "    |a\n    b\n");
+    case("|a\nb\n", ":%><CR>", "\t|a\n\tb\n");
+    case("|a\nb\n", ":set et<CR>:%><CR>", "    |a\n    b\n");
     case("    |a\n", ":<lt><CR>", "|a\n");
 }
 

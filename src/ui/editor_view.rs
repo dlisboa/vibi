@@ -118,7 +118,7 @@ impl Segment {
 
 /// Draw lines with `soft_wrap` on and return the primary cursor screen cell.
 fn render_wrapped(ctx: &ViewCtx<'_>, surface: &mut Surface, primary: usize) -> Option<(u16, u16)> {
-    let tab = ctx.editor.config.options.tab_width;
+    let tab = ctx.doc.effective_tab_width(&ctx.editor.config.options);
     let body_w = usize::from(ctx.body.w).max(1);
     let last = last_line(ctx.text);
     let p_line = ctx.text.char_to_line(primary);
@@ -287,7 +287,7 @@ fn draw_inline_diagnostic(
     let Some(diag) = worst else {
         return;
     };
-    let tab = ctx.editor.config.options.tab_width;
+    let tab = ctx.doc.effective_tab_width(&ctx.editor.config.options);
     let end_col = visual_line_width(ctx.text, line, ctx.line_hints(line), tab) + 2;
     let Some(dx) = end_col.checked_sub(start_col) else {
         return;
@@ -327,7 +327,8 @@ fn draw_bracket_pair(
     }
 }
 
-/// Draw `│` indent guides inside leading whitespace at multiples of `tab_width`.
+/// Draw `│` indent guides inside leading whitespace at multiples of the
+/// document's indent width.
 fn draw_indent_guides(
     ctx: &ViewCtx<'_>,
     surface: &mut Surface,
@@ -335,7 +336,9 @@ fn draw_indent_guides(
     line: usize,
     start_col: usize,
 ) {
-    let tab = ctx.editor.config.options.tab_width.max(1);
+    let opts = &ctx.editor.config.options;
+    let tab = ctx.doc.effective_tab_width(opts);
+    let step = ctx.doc.effective_indent_width(opts);
     let indent = leading_indent(ctx.text, line, tab);
     let style = ctx.editor.config.theme.indent_guide;
     let mut col = 0;
@@ -344,7 +347,7 @@ fn draw_indent_guides(
             let x = row.x + u16::try_from(col - start_col).unwrap_or(0);
             surface.set_str(x, row.y, "│", style, row.right());
         }
-        col += tab;
+        col += step;
     }
 }
 
@@ -385,7 +388,7 @@ fn draw_selections(
     let Mode::Visual(kind) = ctx.editor.mode else {
         return;
     };
-    let tab = ctx.editor.config.options.tab_width;
+    let tab = ctx.doc.effective_tab_width(&ctx.editor.config.options);
     for cursor in ctx.view.cursors.iter() {
         for span in selection_spans(ctx.text, cursor, kind, tab) {
             style_line_part(
@@ -483,7 +486,7 @@ fn style_span(
     left: usize,
     style: Style,
 ) {
-    let tab = ctx.editor.config.options.tab_width;
+    let tab = ctx.doc.effective_tab_width(&ctx.editor.config.options);
     let line = ctx.text.char_to_line(start);
     let line_start = ctx.text.line_to_char(line);
     let line_len = line_len_no_eol(ctx.text, line);
@@ -622,7 +625,7 @@ fn line_segments(ctx: &ViewCtx<'_>, line: usize) -> Vec<Segment> {
         }];
     }
     let hint_style = ctx.editor.config.theme.inlay_hint;
-    let tab = ctx.editor.config.options.tab_width;
+    let tab = ctx.doc.effective_tab_width(&ctx.editor.config.options);
     line_layout(ctx.text, line, line_hints, tab)
         .into_iter()
         .map(|piece| match piece {
@@ -695,13 +698,14 @@ fn draw_segments(
     left_col: usize,
 ) -> usize {
     let opts = &ctx.editor.config.options;
+    let tab = ctx.doc.effective_tab_width(opts);
     let ws_style = ctx.editor.config.theme.whitespace;
     let mut col = 0usize;
     let mut x = row.x;
     for seg in segments {
         let show_ws = opts.show_whitespace && !seg.is_virtual;
         for g in seg.text.graphemes(true) {
-            let w = grapheme_width(g, opts.tab_width, col);
+            let w = grapheme_width(g, tab, col);
             if col + w > left_col {
                 if col < left_col {
                     let pad = " ".repeat(col + w - left_col);
@@ -742,7 +746,7 @@ fn cell_text(c: char, w: usize, show_ws: bool, ws_style: Style) -> (String, Styl
 
 /// The screen cell of the primary cursor, if it is inside `body`.
 fn cursor_cell(ctx: &ViewCtx<'_>) -> Option<(u16, u16)> {
-    let tab = ctx.editor.config.options.tab_width;
+    let tab = ctx.doc.effective_tab_width(&ctx.editor.config.options);
     let pos = ctx.view.cursors.primary().pos.min(ctx.text.len_chars());
     let line = ctx.text.char_to_line(pos);
     let col = visual_col_at(

@@ -10,7 +10,7 @@ whole lines: `dd`, `yy`, `>>`, `gUU`.
 |gu|    lowercase              |gU|    uppercase
 |>|     indent                 |<lt>|  dedent
 |=|     reindent               |!|     filter through a shell command
-|gq|    format with the language server
+|gq|    format with the language server, or reflow lines
 
 In normal mode, `s` is the surround operator: `siw)`. After `d` or `c`,
 the key `s` starts a surround command: `ds"`, `cs"'` (|surround|).

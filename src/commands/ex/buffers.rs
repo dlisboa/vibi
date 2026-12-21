@@ -259,6 +259,9 @@ fn delete(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
 
 /// Write each modified buffer that has a file. Return the errors.
 fn write_modified(editor: &mut Editor, force: bool) -> Result<usize, String> {
+    let use_ec = editor.config.options.editorconfig;
+    let focus_view = editor.focus;
+    let focus_doc = editor.views.get(&focus_view).map(|v| v.doc);
     let mut written = 0;
     let mut errors = Vec::new();
     for doc in editor
@@ -266,7 +269,10 @@ fn write_modified(editor: &mut Editor, force: bool) -> Result<usize, String> {
         .values_mut()
         .filter(|d| d.is_modified() && d.path.is_some())
     {
-        match doc.save(None, force) {
+        let cursors = (focus_doc == Some(doc.id))
+            .then(|| editor.views.get_mut(&focus_view).map(|v| &mut v.cursors))
+            .flatten();
+        match doc.save_with_options(None, force, use_ec, cursors) {
             Ok(_) => written += 1,
             Err(e) => errors.push(e),
         }

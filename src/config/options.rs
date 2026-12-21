@@ -1,6 +1,17 @@
 //! Editor options: the settings that `:set` changes and that
 //! `user_config.rs` can set at build time.
 
+use std::collections::BTreeMap;
+
+/// Per-language default indentation settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LanguageIndent {
+    /// Width of one indent level, in cells.
+    pub tab_width: usize,
+    /// Insert spaces for `<Tab>` and auto-indent.
+    pub expand_tab: bool,
+}
+
 /// One piece of information in the status line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StatusSegment {
@@ -121,6 +132,9 @@ pub struct Options {
     pub tab_width: usize,
     /// Insert spaces for `<Tab>`.
     pub expand_tab: bool,
+    /// Per-language default indentation, keyed by LSP language id.
+    /// Used when a buffer has no detected indentation or `:set` override.
+    pub language_indent: BTreeMap<&'static str, LanguageIndent>,
     /// The minimum number of lines to keep above and below the cursor.
     pub scrolloff: usize,
     /// Show line numbers in the gutter.
@@ -139,11 +153,18 @@ pub struct Options {
     pub colorcolumn: Option<usize>,
     /// Wrap long lines onto multiple screen rows.
     pub soft_wrap: bool,
+    /// Maximum line width for hard-wrap and `:reflow`, or `None` to disable
+    /// insert-mode wrapping (explicit `:reflow` and `gq` default to 80).
+    pub text_width: Option<usize>,
+    /// Hard-wrap lines while typing past `text_width`.
+    pub auto_wrap: bool,
     /// Insert the closing bracket or quote when the opening one is typed.
     pub autopairs: bool,
     /// Use the mouse: click to move the cursor, drag to select, wheel to
     /// scroll. When off, the terminal keeps the mouse.
     pub mouse: bool,
+    /// Load and apply `.editorconfig` files for each document.
+    pub editorconfig: bool,
     /// When to render inline diagnostic text at end of line.
     pub inline_diagnostics: InlineDiagnostics,
     /// Show LSP inlay hints inline.
@@ -181,7 +202,23 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             tab_width: 4,
-            expand_tab: true,
+            expand_tab: false,
+            language_indent: BTreeMap::from([
+                (
+                    "ruby",
+                    LanguageIndent {
+                        tab_width: 2,
+                        expand_tab: true,
+                    },
+                ),
+                (
+                    "json",
+                    LanguageIndent {
+                        tab_width: 2,
+                        expand_tab: true,
+                    },
+                ),
+            ]),
             scrolloff: 5,
             number: true,
             relative_number: false,
@@ -191,8 +228,11 @@ impl Default for Options {
             show_whitespace: false,
             colorcolumn: None,
             soft_wrap: false,
+            text_width: None,
+            auto_wrap: true,
             autopairs: true,
             mouse: true,
+            editorconfig: true,
             inline_diagnostics: InlineDiagnostics::CursorLine,
             inlay_hints: false,
             shell_popup: ShellPopup::Center,
@@ -206,6 +246,22 @@ impl Default for Options {
                 GutterKind::Diff,
             ],
         }
+    }
+}
+
+impl Options {
+    /// Default tab width for `language`, falling back to `self.tab_width`.
+    pub fn tab_width_for(&self, language: Option<&str>) -> usize {
+        language
+            .and_then(|l| self.language_indent.get(l))
+            .map_or(self.tab_width, |i| i.tab_width)
+    }
+
+    /// Default `expand_tab` for `language`, falling back to `self.expand_tab`.
+    pub fn expand_tab_for(&self, language: Option<&str>) -> bool {
+        language
+            .and_then(|l| self.language_indent.get(l))
+            .map_or(self.expand_tab, |i| i.expand_tab)
     }
 }
 

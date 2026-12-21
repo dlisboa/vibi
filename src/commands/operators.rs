@@ -21,11 +21,12 @@ use super::Operator;
 use crate::core::changeset::{ChangeSet, Edit};
 use crate::core::chars::{CharClass, char_class};
 use crate::core::cursor::Cursor;
-use crate::core::indent::{IndentOp, indent_edit, indent_unit, previous_indent};
+use crate::core::indent::{IndentOp, indent_edit, indent_unit, reindent_edits};
 use crate::core::motion::{Motion, MotionCtx, MotionKind, MotionResult, apply_motion};
 use crate::core::position::{clamp_normal, last_line, line_end_char};
 use crate::core::textobject::TextObject;
 use crate::editor::Editor;
+use crate::editor::language::indent_rules;
 use crate::editor::mode::Mode;
 use crate::editor::register::{Yank, YankKind};
 
@@ -343,26 +344,30 @@ pub fn reindent_lines(editor: &mut Editor, range: OpRange) {
 /// touches, in one changeset. Empty lines stay empty. The cursor goes to
 /// the first non-blank char of the first line.
 fn indent_range(editor: &mut Editor, op: Operator, range: OpRange) {
-    let unit = indent_unit(
-        editor.config.options.expand_tab,
-        editor.config.options.tab_width,
-    );
+    let doc = editor.current().1;
+    let tab = editor.doc_indent_width(doc);
+    let unit = indent_unit(editor.doc_expand_tab(doc), tab);
+    let rules = indent_rules(doc.language());
     let op = match op {
         Operator::Indent => IndentOp::Indent,
         Operator::Dedent => IndentOp::Dedent,
         _ => IndentOp::Reindent,
     };
-    let tab = editor.config.options.tab_width;
     let (view, doc) = editor.current_mut();
     let text = &doc.text;
     let first = text.char_to_line(range.start);
     let last = text
         .char_to_line(range.end.saturating_sub(1).max(range.start))
         .min(last_line(text));
-    let target = previous_indent(text, first);
-    let edits: Vec<Edit> = (first..=last)
-        .filter_map(|line| indent_edit(text, line, op, &unit, tab, &target))
-        .collect();
+    let lines: Vec<usize> = (first..=last).collect();
+    let edits: Vec<Edit> = if op == IndentOp::Reindent {
+        reindent_edits(text, &lines, &unit, tab, rules)
+    } else {
+        lines
+            .iter()
+            .filter_map(|&line| indent_edit(text, line, op, &unit, tab, ""))
+            .collect()
+    };
     if !edits.is_empty() {
         doc.apply(
             ChangeSet::from_edits(text.len_chars(), edits),
@@ -463,8 +468,52 @@ fn change_range(editor: &mut Editor, range: OpRange) {
     editor.mode = Mode::Insert;
 }
 
-/// `gq`: ask the language server to format the lines of `range`.
+/// `gq`: with a language server, ask it to format the lines of `range`. The
+/// app reflows the lines (`reflow_range`) if the server cannot format a range.
+/// Without a server, reflow at once.
 fn format_range(editor: &mut Editor, range: OpRange) {
+    if !editor.has_lsp() {
+        return reflow_range(editor, range, None);
+    }
     let request = crate::editor::lsp_state::LspRequest::Format(Some((range.start, range.end)));
-    editor.lsp_request(request);
+    editor.lsp_requests.push(request);
+}
+
+/// Reflow the whole lines that `range` touches, to `width`,
+/// `Options::text_width`, or `DEFAULT_TEXT_WIDTH`.
+pub fn reflow_range(editor: &mut Editor, range: OpRange, width: Option<usize>) {
+    let text = &editor.current().1.text;
+    let first = text.char_to_line(range.start);
+    let last = text
+        .char_to_line(range.end.saturating_sub(1).max(range.start))
+        .min(last_line(text));
+    reflow_lines(editor, first, last, width);
+}
+
+/// Reflow lines `first..=last` as one undo step. Move the cursor to the first
+/// non-blank char of `first`.
+pub fn reflow_lines(editor: &mut Editor, first: usize, last: usize, width: Option<usize>) {
+    let opts = &editor.config.options;
+    let max_width = width
+        .or(opts.text_width)
+        .unwrap_or(crate::core::reflow::DEFAULT_TEXT_WIDTH);
+    let tab_width = opts.tab_width;
+    let (view, doc) = editor.current_mut();
+    let cfg = crate::core::reflow::ReflowConfig {
+        width: max_width,
+        tab_width,
+        markdown: doc.language() == Some("markdown"),
+    };
+    let start = doc.text.line_to_char(first);
+    let end = line_end_char(&doc.text, last);
+    let old = doc.text.slice(start..end).to_string();
+    let new = crate::core::reflow::reflow_text(&old, cfg);
+    if new != old {
+        doc.apply(
+            ChangeSet::replace(doc.text.len_chars(), start..end, &new),
+            &mut view.cursors,
+        );
+    }
+    let pos = super::first_non_blank_at(&doc.text, doc.text.line_to_char(first));
+    *view.cursors.primary_mut() = Cursor::at(pos);
 }

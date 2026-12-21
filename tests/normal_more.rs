@@ -73,13 +73,14 @@ fn tilde_and_case_operators() {
 
 #[test]
 fn indent_operators() {
-    case("|a\nb", ">>", "    |a\nb");
-    case("|a\nb\nc", "2>>", "    |a\n    b\nc");
-    case("|a\nb", ">j", "    |a\n    b");
+    case("|a\nb", ">>", "\t|a\nb");
+    case("|a\nb\nc", "2>>", "\t|a\n\tb\nc");
+    case("|a\nb", ">j", "\t|a\n\tb");
     case("      |a", "<<", "  |a");
     case("\t|a", "<<", "|a");
-    case("|a\n\nb", ">2j", "    |a\n\n    b");
-    case("|a\nb", "Vj>", "    |a\n    b");
+    case("|a\n\nb", ">2j", "\t|a\n\n\tb");
+    case("|a\nb", "Vj>", "\t|a\n\tb");
+    case("|a\nb", ":set et<CR>>>", "    |a\nb");
 }
 
 #[test]
