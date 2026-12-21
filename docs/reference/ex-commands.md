@@ -52,7 +52,7 @@ A command matches its full name, any prefix of the name that starts with the abb
 | `:lsp-start` | `:lsp-start` |  |  | Start the language server of this buffer, if none is running |
 | `:lsp-restart` | `:lsp-restart` |  |  | Restart the running language server of this buffer |
 | `:lsp-stop` | `:lsp-stop` |  |  | Stop the language server of this buffer |
-| `:format` | `:form` | `:fmt` |  | Format the buffer with the language server |
+| `:format` | `:form` | `:fmt` |  | Format the buffer with the configured formatter or language server |
 | `:help` | `:h` |  |  | Show the help for a tag, or the help index |
 | `:find-file` | `:find-file` | `:Files`, `:file-picker` |  | Open the file fuzzy picker |
 | `:buffer-picker` | `:buffer-picker` | `:Buffers` |  | Open the buffer fuzzy picker |
@@ -84,6 +84,7 @@ These commands are in the code, but they are hidden: they do not run, and they a
 | `cursorline` | `cul` | on | Highlight the cursor line |
 | `wrap` | `wrap` | off | Wrap long lines across screen rows |
 | `autopairs` | `ap` | on | Insert the closing bracket or quote when you type the opening one |
+| `autoformat` | `af` | off | Format the buffer before saving |
 | `mouse` | `mouse` | on | Use the mouse: click, drag and wheel |
 | `list` | `list` | off | Show whitespace markers (spaces, tabs, line breaks) |
 | `indentguides` | `ig` | off | Show vertical indent guides |
@@ -101,6 +102,7 @@ These commands are in the code, but they are hidden: they do not run, and they a
 | `cursorline` | `cul` | on/off | Highlight the cursor line |
 | `wrap` | `wrap` | on/off | Wrap long lines across screen rows |
 | `autopairs` | `ap` | on/off | Insert the closing bracket or quote when you type the opening one |
+| `autoformat` | `af` | on/off | Format the buffer before saving |
 | `mouse` | `mouse` | on/off | Use the mouse: click, drag and wheel |
 | `list` | `list` | on/off | Show whitespace markers (spaces, tabs, line breaks) |
 | `indentguides` | `ig` | on/off | Show vertical indent guides |

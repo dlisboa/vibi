@@ -15,6 +15,7 @@ good (|config|).
 |'matchbrackets'|   `mb`   highlight matching brackets
 |'colorcolumn'|     `cc`   a vertical guide column
 |'autopairs'|       `ap`   insert closing brackets and quotes
+|'autoformat'|      `af`   format the buffer before saving
 |'mouse'|           `mouse` click, drag and wheel
 
 `:set` alone lists the on/off options and whether each is on or off.

@@ -18,6 +18,7 @@ pub mod cmdline;
 pub mod diagnostics;
 pub mod edit;
 pub mod ex;
+pub mod format;
 pub mod help;
 pub mod insert;
 pub mod leader;

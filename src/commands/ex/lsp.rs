@@ -59,7 +59,7 @@ pub static FEATURE_COMMANDS: [ExCommand; 4] = [
         name: "format",
         abbrev: "form",
         aliases: &["fmt"],
-        doc: "Format the buffer with the language server",
+        doc: "Format the buffer with the configured formatter or language server",
         bang: false,
         takes_args: false,
         run: format,
@@ -93,12 +93,30 @@ pub static FEATURE_COMMANDS: [ExCommand; 4] = [
     },
 ];
 
-#[expect(
-    clippy::unnecessary_wraps,
-    reason = "every ex command has the ExFn signature"
-)]
-fn format(editor: &mut Editor, _args: &ExArgs) -> Result<(), String> {
-    editor.lsp_request(crate::editor::lsp_state::LspRequest::Format(None));
+fn format(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
+    let range = args.range.map(|r| {
+        let text = &editor.current().1.text;
+        let op = crate::commands::operators::line_range(text, r.start, r.end);
+        (op.start, op.end)
+    });
+    let spec = editor
+        .current()
+        .1
+        .language()
+        .and_then(|l| crate::commands::format::formatter_for(&editor.config.formatters, l))
+        .cloned();
+    if let Some(spec) = spec {
+        match range {
+            Some((start, end)) => {
+                crate::commands::format::format_range(editor, &spec, start, end)?;
+            }
+            None => {
+                crate::commands::format::format_buffer(editor, &spec, None)?;
+            }
+        }
+        return Ok(());
+    }
+    editor.lsp_request(crate::editor::lsp_state::LspRequest::Format(range));
     Ok(())
 }
 

@@ -51,7 +51,7 @@ pub struct OptionSpec {
 }
 
 /// All options that `:set` knows.
-pub static OPTION_SPECS: [OptionSpec; 13] = [
+pub static OPTION_SPECS: [OptionSpec; 14] = [
     OptionSpec {
         name: "tabstop",
         short: "ts",
@@ -99,6 +99,12 @@ pub static OPTION_SPECS: [OptionSpec; 13] = [
         short: "ap",
         kind: OptionKind::Bool(|o| o.autopairs, |o, v| o.autopairs = v),
         doc: "Insert the closing bracket or quote when you type the opening one",
+    },
+    OptionSpec {
+        name: "autoformat",
+        short: "af",
+        kind: OptionKind::Bool(|o| o.auto_format, |o, v| o.auto_format = v),
+        doc: "Format the buffer before saving",
     },
     OptionSpec {
         name: "mouse",

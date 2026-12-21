@@ -123,6 +123,16 @@ opens and closes its own step joins the `:g` step.
 `:normal` sends the keys, then ends an unfinished mode as `<Esc>` would: `:norm A;` leaves insert mode
 after the `;`.
 
+### Format on save (`:w`, `:wq`, `:x`, `:wa`, `:wqa`)
+
+When `:set autoformat` (`Options::auto_format`) is on, `:w`, `:wq`, `:x` and `<C-s>` format the
+buffer before writing. An external formatter from `cfg.formatters` runs synchronously (and also
+runs for `:wa` and `:wqa`). Without an external formatter, `:w`, `:wq` and `:x` push
+`ExRequest::FormatAndSave` so `App` requests LSP formatting, applies the reply if unchanged, and
+then writes (with a 2-second timeout fallback). Adding `!` (`:w!`, `:wq!`, `:x!`, `:wa!`, `:wqa!`)
+bypasses auto-format. See [configuration.md](configuration.md#formatters) and
+[lsp.md](lsp.md#format-on-save).
+
 ## Shell commands
 
 Code: `src/commands/ex/shell.rs`, `src/app/ex_requests.rs`.

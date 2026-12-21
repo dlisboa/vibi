@@ -20,7 +20,7 @@ use std::path::Path;
 use std::sync::mpsc::Sender;
 
 use super::App;
-use super::lsp_features::{CompletionSession, PendingRequest};
+use super::lsp_features::{CompletionSession, PendingRequest, PendingSave};
 use crate::config::lsp::LspConfig;
 use crate::editor::document::{DocId, Document};
 use crate::editor::language::language_for;
@@ -66,6 +66,8 @@ pub struct LspState {
     pub(super) completion: Option<CompletionSession>,
     /// True while a completion request waits, so typing sends no more.
     pub(super) completion_waiting: bool,
+    /// A save waiting on an LSP `textDocument/formatting` reply.
+    pub(super) pending_save: Option<PendingSave>,
 }
 
 impl std::fmt::Debug for LspState {
@@ -94,6 +96,7 @@ impl<B: Backend> App<B> {
             code_actions: Vec::new(),
             completion: None,
             completion_waiting: false,
+            pending_save: None,
         });
         self.sync_lsp();
     }
@@ -103,19 +106,7 @@ impl<B: Backend> App<B> {
         let Some(lsp) = self.lsp.as_mut() else { return };
         let incoming = match event {
             LspEvent::Message(msg) => lsp.registry.on_message(id, &msg),
-            LspEvent::Exited(reason) => {
-                let prefix = format!("{}:", id.0);
-                self.editor
-                    .lsp_activity
-                    .tokens
-                    .retain(|t| !t.starts_with(&prefix));
-                if let Some(language) = lsp.registry.on_exit(id) {
-                    let detail = last_log_line(language).unwrap_or(reason);
-                    let text = format!("The {language} language server exited: {detail}");
-                    self.editor.set_error(text);
-                }
-                return;
-            }
+            LspEvent::Exited(reason) => return self.on_server_exit(id, reason),
         };
         match incoming {
             Some(Incoming::Response {
@@ -130,6 +121,29 @@ impl<B: Backend> App<B> {
                 self.on_notification(id, &method, &params);
             }
             Some(Incoming::Initialized) | None => {}
+        }
+    }
+
+    fn on_server_exit(&mut self, id: ServerId, reason: String) {
+        let Some(lsp) = self.lsp.as_mut() else { return };
+        let prefix = format!("{}:", id.0);
+        self.editor
+            .lsp_activity
+            .tokens
+            .retain(|t| !t.starts_with(&prefix));
+        let pending_save = lsp.pending_save.take_if(|s| s.server == id);
+        if let Some(language) = lsp.registry.on_exit(id) {
+            let detail = last_log_line(language).unwrap_or(reason);
+            let text = format!("The {language} language server exited: {detail}");
+            self.editor.set_error(text);
+        }
+        if let Some(save) = pending_save {
+            self.finish_save(
+                save.doc,
+                save.path.as_deref(),
+                save.quit,
+                Some("Language server exited"),
+            );
         }
     }
 
@@ -255,6 +269,7 @@ impl<B: Backend> App<B> {
         lsp.registry.stop(id);
         lsp.open.retain(|_, (server, _)| *server != id);
         lsp.pending.retain(|(server, _), _| *server != id);
+        let pending_save = lsp.pending_save.take_if(|s| s.server == id);
         for (doc_id, doc) in &mut self.editor.docs {
             if doc.lsp.as_ref().is_some_and(|l| l.server == id.0) {
                 doc.lsp = None;
@@ -271,6 +286,14 @@ impl<B: Backend> App<B> {
         let verb = if restart { "Restarted" } else { "Stopped" };
         self.editor
             .set_info(format!("{verb} the {language} language server"));
+        if let Some(save) = pending_save {
+            self.finish_save(
+                save.doc,
+                save.path.as_deref(),
+                save.quit,
+                Some("Language server stopped"),
+            );
+        }
     }
 
     /// Bring every server up to date with the documents. See the module doc.
@@ -313,7 +336,7 @@ pub fn encoding(registry: &Registry, id: ServerId) -> Encoding {
 }
 
 /// Sync one document. See the module doc.
-fn sync_doc(lsp: &mut LspState, editor: &mut Editor, id: DocId) {
+pub(super) fn sync_doc(lsp: &mut LspState, editor: &mut Editor, id: DocId) {
     if editor.docs.get(&id).is_some_and(|d| d.lsp.is_none()) {
         attach_doc(lsp, editor, id);
         return;

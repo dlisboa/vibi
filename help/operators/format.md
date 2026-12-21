@@ -1,12 +1,16 @@
 ---
 tags: gqq
 ---
-# gq: format with the language server
+# gq: format lines
 
 `gq{motion}`, `gqq`
 
-Ask the language server to format the lines that {motion} touches. The
-server must support range formatting; else a message says so. Use
-|:format| for the whole buffer.
+Format the lines that {motion} touches. If `cfg.formatters` has an
+external formatter for the file's language (|config|), vibi pipes the
+lines to it and replaces them as one undo step.
 
-See also: |lsp|
+Otherwise, vibi asks the language server for range formatting. The server
+must support range formatting; else a message says so. Use |:format| for
+the whole buffer.
+
+See also: |:format| |lsp|

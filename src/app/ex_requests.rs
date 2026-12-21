@@ -31,6 +31,11 @@ impl<B: Backend> App<B> {
     /// Run one ex command line, then the requests it made.
     pub(super) fn run_ex(&mut self, line: &str) {
         crate::commands::ex::execute(&mut self.editor, line);
+        self.drain_ex_requests();
+    }
+
+    /// Run each queued `ExRequest` from ex commands or normal commands.
+    pub(super) fn drain_ex_requests(&mut self) {
         for request in std::mem::take(&mut self.editor.ex_requests) {
             match request {
                 ExRequest::Normal { lines, keys } => self.run_normal(lines, &keys),
@@ -38,6 +43,7 @@ impl<B: Backend> App<B> {
                 ExRequest::Shell { command } => self.run_shell(&command),
                 ExRequest::ShellPopup { command } => self.run_shell_popup(&command),
                 ExRequest::Lsp(action) => self.run_lsp_action(action),
+                ExRequest::FormatAndSave { path, quit } => self.run_format_and_save(path, quit),
             }
         }
     }

@@ -463,8 +463,23 @@ fn change_range(editor: &mut Editor, range: OpRange) {
     editor.mode = Mode::Insert;
 }
 
-/// `gq`: ask the language server to format the lines of `range`.
+/// `gq`: format the lines of `range` with the configured external formatter,
+/// or ask the language server to format the range.
 fn format_range(editor: &mut Editor, range: OpRange) {
+    let spec = editor
+        .current()
+        .1
+        .language()
+        .and_then(|l| crate::commands::format::formatter_for(&editor.config.formatters, l))
+        .cloned();
+    if let Some(spec) = spec {
+        if let Err(err) =
+            crate::commands::format::format_range(editor, &spec, range.start, range.end)
+        {
+            editor.set_error(err);
+        }
+        return;
+    }
     let request = crate::editor::lsp_state::LspRequest::Format(Some((range.start, range.end)));
     editor.lsp_request(request);
 }

@@ -59,9 +59,23 @@ is `write`. `:wri`, `:write` give the same command. `:write-quit` matches the al
 `run` then checks that the command accepts `!` and arguments if they are present (else `E477` or
 `E488`), and calls the command function.
 
-### 4. The command calls `Document::save`
+### 4. Format on save (optional) and `Document::save`
 
-`files::write` (in `src/commands/ex/files.rs`) has no argument, so it calls
+`files::write` calls `src/commands/ex/files.rs:write_command`. It checks `src/editor/document.rs:check_save`
+first so an unnamed buffer or a file changed on disk fails before formatting runs.
+
+When `Options::auto_format` is on and `!` is not given (`:w!` bypasses auto-format):
+
+- **External formatter.** If `cfg.formatters` has a `FormatterSpec` for the file's language and
+  `spec.should_auto_format(options.auto_format)` is true, `src/commands/format.rs:format_buffer`
+  pipes the buffer to stdin and replaces the changed range as one undo step. On failure, the
+  buffer stays intact, the file is still written, and stderr appears as an error.
+- **Language server.** Otherwise, if the document has a language server, `write_command` pushes
+  `ExRequest::FormatAndSave`. `src/app/lsp_features.rs:run_format_and_save` syncs pending changes
+  and requests `textDocument/formatting`. On reply (or after a 2-second timeout), `finish_save`
+  writes the file and finishes `:wq` or `:x` if requested.
+
+Without auto-format (or after an external formatter finishes), `write_command` calls
 `src/editor/document.rs:save` with `path: None` and `force: false`.
 
 ### 5. Check the file on disk
@@ -128,7 +142,7 @@ Each failure is a message. The buffer does not change, and it stays modified.
 
 | Command | Aliases | What it does |
 |---|---|---|
-| `:w [file]` | `:write` | Write, as above. |
+| `:w [file]` | `:write` | Write, as above. `:w!` overrides disk changes and bypasses auto-format. |
 | `:wq` | `:write-quit` | Write, then quit. |
 | `:x` | `:exit`, `:write-quit-if-modified` | Write only if modified, then quit. |
 | `:q` | `:quit` | Quit. Refuse with `E37` if modified, unless `:q!`. |

@@ -174,6 +174,14 @@ pub enum ExRequest {
     },
     /// Act on the language server of the current buffer.
     Lsp(LspAction),
+    /// Format the current buffer with its language server, then save (and
+    /// quit if `quit` is true).
+    FormatAndSave {
+        /// The target path, or `None` for the document's own path.
+        path: Option<std::path::PathBuf>,
+        /// True for `:wq` and `:x`.
+        quit: bool,
+    },
 }
 
 /// The message when a command tries to change a buffer that is not

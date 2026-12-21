@@ -30,12 +30,19 @@ impl<B: Backend> App<B> {
         busy.then(|| self.spinner_since + Duration::from_millis(crate::ui::statusline::SPINNER_MS))
     }
 
+    /// When a pending LSP format-on-save times out.
+    fn format_save_deadline(&self) -> Option<Instant> {
+        self.lsp.as_ref()?.pending_save.as_ref().map(|s| s.deadline)
+    }
+
     /// The next time that `tick` has work: the which-key popup, the
-    /// spinner, or a layer (the debounce of live grep).
+    /// spinner, a format-on-save timeout, or a layer (the debounce of live
+    /// grep).
     pub fn next_deadline(&self) -> Option<Instant> {
         [
             self.which_key_deadline(),
             self.spinner_deadline(),
+            self.format_save_deadline(),
             self.layers.deadline(),
         ]
         .into_iter()
@@ -64,6 +71,7 @@ impl<B: Backend> App<B> {
         if due && let Some(popup) = self.which_key_content() {
             self.layers.push(Box::new(popup));
         }
+        self.check_format_save_timeout(now);
         self.layers.poll(now);
     }
 

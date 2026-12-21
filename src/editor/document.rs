@@ -94,6 +94,7 @@ pub struct Document {
     /// Cached git diff marks per 0-based line, refreshed on save.
     pub diff_marks: BTreeMap<usize, DiffKind>,
     saved_revision: usize,
+    save_count: u64,
 }
 
 impl Document {
@@ -130,6 +131,7 @@ impl Document {
             diff_marks: BTreeMap::new(),
             syntax: None,
             saved_revision: 0,
+            save_count: 0,
         }
     }
 
@@ -242,6 +244,11 @@ impl Document {
         self.saved_revision
     }
 
+    /// How many times this document has been saved.
+    pub fn save_count(&self) -> u64 {
+        self.save_count
+    }
+
     /// True if the text differs from the last save (or from the load).
     pub fn is_modified(&self) -> bool {
         self.help.is_none() && self.history.revision() != self.saved_revision
@@ -296,16 +303,30 @@ impl Document {
         Ok((doc, message))
     }
 
-    /// Write the text to `path`, or to the document's own path. `force`
-    /// skips the check for a change on disk. Return the message for the
-    /// user. A buffer with no path takes `path` as its path.
+    /// The LSP language id of this document, from its path or first line.
+    pub fn language(&self) -> Option<&'static str> {
+        self.language_for_path(None)
+    }
+
+    /// The LSP language id using `path` if given, else the document's path.
+    pub fn language_for_path(&self, path: Option<&Path>) -> Option<&'static str> {
+        let path = path.or(self.path.as_deref())?;
+        let first = self
+            .text
+            .lines()
+            .next()
+            .map_or_else(String::new, |l| l.to_string());
+        language_for(path, &first)
+    }
+
+    /// Validate that saving to `path` (or the document's own path) is
+    /// allowed, and return the target path.
     ///
     /// # Errors
     ///
-    /// Returns a message if there is no path, the file changed on disk
-    /// since the last read (without `force`), or the write fails. The
-    /// buffer does not change on an error.
-    pub fn save(&mut self, path: Option<&Path>, force: bool) -> Result<String, String> {
+    /// Returns `E32` if there is no path, or a warning if the file changed
+    /// on disk and `force` is false.
+    pub fn check_save(&self, path: Option<&Path>, force: bool) -> Result<PathBuf, String> {
         let target = path
             .map(Path::to_path_buf)
             .or_else(|| self.path.clone())
@@ -317,6 +338,20 @@ impl Document {
                     .to_string(),
             );
         }
+        Ok(target)
+    }
+
+    /// Write the text to `path`, or to the document's own path. `force`
+    /// skips the check for a change on disk. Return the message for the
+    /// user. A buffer with no path takes `path` as its path.
+    ///
+    /// # Errors
+    ///
+    /// Returns a message if there is no path, the file changed on disk
+    /// since the last read (without `force`), or the write fails. The
+    /// buffer does not change on an error.
+    pub fn save(&mut self, path: Option<&Path>, force: bool) -> Result<String, String> {
+        let target = self.check_save(path, force)?;
         let content = self.disk_text();
         write_atomic(&target, content.as_bytes()).map_err(|e| {
             format!(
@@ -333,6 +368,7 @@ impl Document {
         }
         if self.path.as_deref() == Some(target.as_path()) {
             self.mark_saved();
+            self.save_count += 1;
             if let Some(lsp) = &mut self.lsp {
                 lsp.saved = true;
             }
