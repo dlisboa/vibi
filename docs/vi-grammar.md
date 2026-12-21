@@ -581,6 +581,7 @@ window as in vim. Thus `<C-o>` in a help window can go back to the file window.
 | `>` `<` | Indent operators, always linewise. `>>` and `<<` act on lines. One level is `tab_width` spaces (`expand_tab`) or a tab. Empty lines stay empty. |
 | `=` | Reindent operator. With a language server that can format a range, it formats the lines (`textDocument/rangeFormatting`). Else each line gets the indent of the first non-blank line above the range. |
 | `gJ` | Join without changing spaces or indent. |
+| `gcc` | Toggle line comments on `count` lines from the document language (`core::comment`). It keeps the common indent, skips blank lines, and uses one undo step. |
 | `R` | Replace mode: typed chars overwrite; at the end of a line they are added. `<BS>` restores the overwritten char. One undo step. |
 | `<C-a>` `<C-x>` | Add or subtract the count to the number at or after the cursor: decimal (with `-`) or hex (`0x`). |
 | `gi` | Insert where the last insert ended. |

@@ -15,6 +15,7 @@
 //! ```
 
 pub mod cmdline;
+pub mod comment;
 pub mod diagnostics;
 pub mod edit;
 pub mod ex;
@@ -289,6 +290,7 @@ pub static ALL: &[&Command] = &[
     &edit::decrement,
     &edit::insert_at_last_insert,
     &edit::show_char_code,
+    &comment::toggle_comment,
     &marks::set_mark,
     &marks::jump_back,
     &marks::jump_forward,
