@@ -241,7 +241,7 @@ fn cursor_cell(editor: &Editor) -> Option<(u16, u16)> {
         text,
         line,
         pos - text.line_to_char(line),
-        editor.config.options.tab_width,
+        doc.tab_width(editor.config.options.tab_width),
     );
     let x = u16::try_from(col.saturating_sub(view.left_col)).ok()?;
     Some((

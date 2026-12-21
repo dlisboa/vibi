@@ -461,12 +461,13 @@ fn equal_formats_the_lines_with_the_server() {
 fn equal_sets_the_indent_when_the_server_cannot_format_a_range() {
     let fake = FakeLsp::new();
     let (mut h, _) = start("lspf_equal_plain", &fake);
-    h.keys("j==");
-    h.wait_until(|h| h.text() != MAIN);
+    h.keys("j<<");
+    assert_eq!(h.text(), "fn main() {\nlet x = 1;\n}\n");
+    h.keys("==");
     assert_eq!(
         h.text(),
-        "fn main() {\nlet x = 1;\n}\n",
-        "the indent of the line above"
+        MAIN,
+        "block-aware fallback restores indent inside the braces"
     );
     assert_eq!(fake.messages("textDocument/rangeFormatting").len(), 0);
     let message = h.message().unwrap_or_default();

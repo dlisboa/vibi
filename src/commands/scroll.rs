@@ -141,8 +141,9 @@ fn move_cursor_lines(editor: &mut Editor, n: usize, down: bool) {
     if n == 0 {
         return;
     }
+    let tab_width = editor.doc_tab_width(editor.current().1);
     let ctx = MotionCtx {
-        tab_width: editor.config.options.tab_width,
+        tab_width,
         ..MotionCtx::default()
     };
     let (view, doc) = editor.current_mut();

@@ -2,7 +2,7 @@
 
 `=`
 
-Set the indent of each selected line to the indent of the line above the
-selection.
+Reindent each selected line with the language server, or with block-aware
+rules when no server formats a range.
 
 See also: |=|
