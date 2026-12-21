@@ -21,6 +21,7 @@ fn by_file_name(path: &Path) -> Option<&'static str> {
         return Some("dockerfile");
     }
     Some(match name {
+        "Makefile" | "makefile" | "GNUmakefile" => "makefile",
         "Gemfile" | "Rakefile" | "Guardfile" | "Capfile" | "Podfile" | "Brewfile"
         | "Vagrantfile" => "ruby",
         _ => return None,
@@ -48,6 +49,7 @@ fn by_extension(ext: &str) -> Option<&'static str> {
         "yaml" | "yml" => "yaml",
         "fish" => "fish",
         "dockerfile" => "dockerfile",
+        "mk" => "makefile",
         "rb" | "rake" | "gemspec" | "ru" => "ruby",
         _ => return None,
     })
@@ -112,6 +114,10 @@ mod tests {
                 "{name}"
             );
         }
+        assert_eq!(language_for(Path::new("Makefile"), ""), Some("makefile"));
+        assert_eq!(language_for(Path::new("makefile"), ""), Some("makefile"));
+        assert_eq!(language_for(Path::new("GNUmakefile"), ""), Some("makefile"));
+        assert_eq!(language_for(Path::new("rules.mk"), ""), Some("makefile"));
         assert_eq!(language_for(Path::new("Dockerfiles"), ""), None);
         assert_eq!(language_for(Path::new("x.gemspec"), ""), Some("ruby"));
         assert_eq!(language_for(Path::new("Gemfile"), ""), Some("ruby"));

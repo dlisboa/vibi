@@ -12,5 +12,6 @@ Change or show an option. Several can follow one `:set`:
 - `:set ts?`: show the value
 - `:set`: list all on/off options and whether each is on or off
 
-Options set with `:set` last until vibi ends. To change the default, edit
-`user_config.rs` (|config|). The list of options is in |options|.
+Options set with `:set` last until vibi ends. |'tabstop'| and |'expandtab'|
+apply to the current buffer and override per-language defaults. To change
+defaults, edit `user_config.rs` (|config|). See |options| for the full list.

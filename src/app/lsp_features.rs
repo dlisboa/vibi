@@ -249,8 +249,10 @@ impl<B: Backend> App<B> {
         if !supported {
             return None;
         }
-        let opts = &self.editor.config.options;
-        let options = obj! { "tabSize" => opts.tab_width, "insertSpaces" => opts.expand_tab };
+        let options = obj! {
+            "tabSize" => self.editor.tab_width(),
+            "insertSpaces" => self.editor.expand_tab(),
+        };
         let mut params = obj! { "textDocument" => doc_id(&t.uri), "options" => options };
         let text = &self.editor.current().1.text;
         params.set("range", range_json(text, start, end, t.enc));
@@ -265,8 +267,10 @@ impl<B: Backend> App<B> {
         range: Option<(usize, usize)>,
     ) -> Option<(&'static str, Json)> {
         let Some((start, end)) = range else {
-            let opts = &self.editor.config.options;
-            let options = obj! { "tabSize" => opts.tab_width, "insertSpaces" => opts.expand_tab };
+            let options = obj! {
+                "tabSize" => self.editor.tab_width(),
+                "insertSpaces" => self.editor.expand_tab(),
+            };
             let params = obj! { "textDocument" => doc_id(&t.uri), "options" => options };
             return Some(("textDocument/formatting", params));
         };

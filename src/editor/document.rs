@@ -16,6 +16,7 @@ use std::time::SystemTime;
 
 use ropey::Rope;
 
+use crate::config::options::IndentConfig;
 use crate::core::changeset::{Assoc, ChangeSet};
 use crate::core::cursor::Cursors;
 use crate::core::history::History;
@@ -89,6 +90,8 @@ pub struct Document {
     /// read-only file and the log of a language server. Then no command
     /// enters insert or replace mode (`Editor::refuse_edit`).
     pub modifiable: bool,
+    /// Buffer-local indentation overrides set by `:set ts` and `:set et`.
+    pub indent: IndentConfig,
     /// Cached git branch name read from `.git/HEAD`.
     pub git_branch: Option<String>,
     /// Cached git diff marks per 0-based line, refreshed on save.
@@ -126,6 +129,7 @@ impl Document {
             help_path: None,
             read_only: false,
             modifiable: true,
+            indent: IndentConfig::default(),
             git_branch: None,
             diff_marks: BTreeMap::new(),
             syntax: None,
@@ -378,6 +382,13 @@ impl Document {
             .path
             .as_deref()
             .map_or_else(BTreeMap::new, git::diff_lines);
+    }
+
+    /// The LSP language id of this document, from its path and first line.
+    pub fn language(&self) -> Option<&'static str> {
+        let path = self.path.as_deref()?;
+        let first = self.text.line(0).to_string();
+        language_for(path, &first)
     }
 
     /// The file name for the status line, or `[No Name]`.

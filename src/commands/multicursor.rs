@@ -227,7 +227,7 @@ fn select_all(editor: &mut Editor) {
 /// cursor, in the same display column. It becomes the primary cursor.
 fn add_vertical(editor: &mut Editor, motion: Motion, n: usize) {
     let ctx = MotionCtx {
-        tab_width: editor.config.options.tab_width,
+        tab_width: editor.tab_width(),
         ..MotionCtx::default()
     };
     let (view, doc) = editor.current_mut();

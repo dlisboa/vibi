@@ -15,6 +15,9 @@ use super::Config;
 /// cfg.options.tab_width = 2;
 /// cfg.options.scrolloff = 8;
 /// cfg.options.cursorline = false;
+/// cfg.language_indent("go", 4, false);
+/// cfg.language_indent("makefile", 8, false);
+/// cfg.language_indent("ruby", 2, true);
 /// ```
 pub fn user_config(cfg: &mut Config) {
     let _ = cfg;

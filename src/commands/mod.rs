@@ -388,7 +388,7 @@ impl MotionInputs {
             .scrolloff
             .min(height.saturating_sub(1) / 2);
         Self {
-            tab_width: editor.config.options.tab_width,
+            tab_width: editor.effective_tab_width(doc),
             last_find: editor.last_find,
             search: editor
                 .search

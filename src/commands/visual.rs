@@ -224,7 +224,7 @@ fn take_selection(editor: &mut Editor) -> (VisualKind, Vec<Span>) {
         Mode::Visual(kind) => kind,
         _ => VisualKind::Char,
     };
-    let tab = editor.config.options.tab_width;
+    let tab = editor.tab_width();
     let (view, doc) = editor.current();
     let spans = selection_spans(&doc.text, view.cursors.primary(), kind, tab);
     exit(editor);
@@ -249,7 +249,7 @@ pub(super) fn selection_ranges(editor: &Editor) -> Vec<(OpRange, bool)> {
         Mode::Visual(kind) => kind,
         _ => VisualKind::Char,
     };
-    let tab = editor.config.options.tab_width;
+    let tab = editor.tab_width();
     let (view, doc) = editor.current();
     let primary = view.cursors.primary_index();
     let spans = view.cursors.iter().enumerate().filter_map(|(i, cursor)| {
@@ -356,7 +356,7 @@ fn edit_spans(editor: &mut Editor, spans: &[Span], f: impl Fn(&str) -> Option<St
 /// start insert mode. `I` skips lines that end before the block. `A` uses
 /// the end of a line that ends inside the block.
 fn block_cursors(editor: &mut Editor, append: bool) {
-    let tab = editor.config.options.tab_width;
+    let tab = editor.tab_width();
     let (view, doc) = editor.current();
     let cursor = *view.cursors.primary();
     let text = &doc.text;

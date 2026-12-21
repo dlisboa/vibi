@@ -238,9 +238,8 @@ fn case(editor: &mut Editor, op: Operator, ranges: &[(OpRange, bool)]) {
 }
 
 fn indent(editor: &mut Editor, op: Operator, ranges: &[(OpRange, bool)]) {
-    let options = &editor.config.options;
-    let unit = indent_unit(options.expand_tab, options.tab_width);
-    let tab = options.tab_width;
+    let tab = editor.tab_width();
+    let unit = indent_unit(editor.expand_tab(), tab);
     let op = match op {
         Operator::Indent => IndentOp::Indent,
         Operator::Dedent => IndentOp::Dedent,

@@ -112,7 +112,7 @@ fn set_bool_and_number() {
     assert!(h.screen().starts_with('a'));
     h.keys(":set nu! ts=2 et<CR>");
     assert!(h.app.editor.config.options.number);
-    assert_eq!(h.app.editor.config.options.tab_width, 2);
+    assert_eq!(h.app.editor.tab_width(), 2);
     h.keys(":set invnu<CR>");
     assert!(!h.app.editor.config.options.number);
     h.keys(":se rnu so=3<CR>");

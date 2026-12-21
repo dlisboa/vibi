@@ -146,7 +146,7 @@ pub fn text_pos(editor: &Editor, id: ViewId, x: u16, y: u16) -> Option<usize> {
         (view.top_line + row, view.left_col + col)
     };
     let line = line.min(last_line(text));
-    let chars = char_col_at_display(text, line, display, opts.tab_width);
+    let chars = char_col_at_display(text, line, display, editor.effective_tab_width(doc));
     Some(text.line_to_char(line) + chars)
 }
 
@@ -155,7 +155,7 @@ pub fn text_pos(editor: &Editor, id: ViewId, x: u16, y: u16) -> Option<usize> {
 /// as in `ui::editor_view`.
 fn wrapped_cell(editor: &Editor, view: &View, row: usize, col: usize) -> (usize, usize) {
     let doc = &editor.docs[&view.doc];
-    let tab = editor.config.options.tab_width;
+    let tab = editor.effective_tab_width(doc);
     let (_, body) = view
         .text_area()
         .split_left(View::gutter_width_for(doc, &editor.config.options));

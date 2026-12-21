@@ -7,6 +7,8 @@ start-up.
 ```rust
 pub fn user_config(cfg: &mut Config) {
     cfg.options.tab_width = 2;
+    cfg.language_indent("go", 4, false);
+    cfg.language_indent("makefile", 8, false);
     cfg.keys.normal("<C-s>", &cmd::write);
 }
 ```

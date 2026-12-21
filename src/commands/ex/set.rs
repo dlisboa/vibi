@@ -144,13 +144,13 @@ pub fn find_option(name: &str) -> Option<&'static OptionSpec> {
 
 fn set(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
     if args.args.trim().is_empty() {
-        let list = bool_listing(&editor.config.options);
+        let list = bool_listing(editor);
         editor.set_info(list);
         return Ok(());
     }
     let mut shown = Vec::new();
     for word in args.args.split_whitespace() {
-        if let Some(text) = apply(&mut editor.config.options, word)? {
+        if let Some(text) = apply(editor, word)? {
             shown.push(text);
         }
     }
@@ -167,14 +167,18 @@ fn set(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
 /// on   autopairs      ap     Insert the closing bracket or quote ...
 /// off  wrap           wrap   Wrap long lines across screen rows
 /// ```
-pub fn bool_listing(options: &Options) -> String {
+pub fn bool_listing(editor: &Editor) -> String {
     let rows: Vec<String> = OPTION_SPECS
         .iter()
         .filter_map(|spec| {
-            let OptionKind::Bool(get, _) = spec.kind else {
+            let OptionKind::Bool(..) = spec.kind else {
                 return None;
             };
-            let state = if get(options) { "on " } else { "off" };
+            let state = if read_bool(editor, spec) {
+                "on "
+            } else {
+                "off"
+            };
             Some(format!(
                 "{state}  {:<14} {:<6} {}",
                 spec.name, spec.short, spec.doc
@@ -188,28 +192,31 @@ pub fn bool_listing(options: &Options) -> String {
 }
 
 /// Apply one `:set` word. Return the text to show for a query.
-fn apply(options: &mut Options, word: &str) -> Result<Option<String>, String> {
+fn apply(editor: &mut Editor, word: &str) -> Result<Option<String>, String> {
     let unknown = || format!("E518: Unknown option: {word}");
     if let Some((name, value)) = word.split_once('=') {
         let spec = find_option(name).ok_or_else(unknown)?;
-        let OptionKind::Number(_, set) = spec.kind else {
+        let OptionKind::Number(..) = spec.kind else {
             return Err(format!("E474: Invalid argument: {word}"));
         };
         let n = value
             .parse()
             .map_err(|_| format!("E521: Number required after =: {word}"))?;
-        set(options, n);
+        write_number(editor, spec, n);
         return Ok(None);
     }
     if let Some(name) = word.strip_suffix('?') {
         let spec = find_option(name).ok_or_else(unknown)?;
-        return Ok(Some(show(options, spec)));
+        return Ok(Some(show(editor, spec)));
     }
     let (name, change) = bool_change(word);
     let spec = find_option(name).ok_or_else(unknown)?;
     match spec.kind {
-        OptionKind::Bool(get, set) => set(options, change.unwrap_or(!get(options))),
-        OptionKind::Number(..) => return Ok(Some(show(options, spec))),
+        OptionKind::Bool(..) => {
+            let next = change.unwrap_or_else(|| !read_bool(editor, spec));
+            write_bool(editor, spec, next);
+        }
+        OptionKind::Number(..) => return Ok(Some(show(editor, spec))),
     }
     Ok(None)
 }
@@ -228,15 +235,55 @@ fn bool_change(word: &str) -> (&str, Option<bool>) {
     }
 }
 
-fn show(options: &Options, spec: &OptionSpec) -> String {
+fn read_bool(editor: &Editor, spec: &OptionSpec) -> bool {
+    if spec.name == "expandtab" {
+        return editor.expand_tab();
+    }
     match spec.kind {
-        OptionKind::Bool(get, _) => {
-            if get(options) {
+        OptionKind::Bool(get, _) => get(&editor.config.options),
+        OptionKind::Number(..) => false,
+    }
+}
+
+fn write_bool(editor: &mut Editor, spec: &OptionSpec, value: bool) {
+    if spec.name == "expandtab" {
+        editor.current_mut().1.indent.expand_tab = Some(value);
+        return;
+    }
+    if let OptionKind::Bool(_, set) = spec.kind {
+        set(&mut editor.config.options, value);
+    }
+}
+
+fn read_number(editor: &Editor, spec: &OptionSpec) -> usize {
+    if spec.name == "tabstop" {
+        return editor.tab_width();
+    }
+    match spec.kind {
+        OptionKind::Number(get, _) => get(&editor.config.options),
+        OptionKind::Bool(..) => 0,
+    }
+}
+
+fn write_number(editor: &mut Editor, spec: &OptionSpec, value: usize) {
+    if spec.name == "tabstop" {
+        editor.current_mut().1.indent.tab_width = Some(value.max(1));
+        return;
+    }
+    if let OptionKind::Number(_, set) = spec.kind {
+        set(&mut editor.config.options, value);
+    }
+}
+
+fn show(editor: &Editor, spec: &OptionSpec) -> String {
+    match spec.kind {
+        OptionKind::Bool(..) => {
+            if read_bool(editor, spec) {
                 spec.name.to_string()
             } else {
                 format!("no{}", spec.name)
             }
         }
-        OptionKind::Number(get, _) => format!("{}={}", spec.name, get(options)),
+        OptionKind::Number(..) => format!("{}={}", spec.name, read_number(editor, spec)),
     }
 }

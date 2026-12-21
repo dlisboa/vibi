@@ -189,6 +189,8 @@ The same list, with the defaults, is in [reference/ex-commands.md](reference/ex-
 
 Several words can follow one `:set`. An unknown name gives `E518`; a bad number gives `E521`.
 
+`tabstop` (`ts`) and `expandtab` (`et`) are buffer-local. Querying (`:set ts?`, `:set et?`, or `:set`) shows the effective value for the current buffer: a buffer-local override, then a per-language entry in `Options::per_language`, then the global default. Setting `:set ts=N` or `:set et` changes only the current buffer.
+
 ## History and completion
 
 Code: `src/commands/cmdline.rs`.

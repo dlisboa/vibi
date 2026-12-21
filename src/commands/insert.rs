@@ -114,13 +114,13 @@ command!(
     insert_tab,
     "Insert spaces to the next tab stop, or a tab",
     |cx| {
-        let options = cx.editor.config.options.clone();
+        let tab_width = cx.editor.tab_width();
+        let expand_tab = cx.editor.expand_tab();
         edit_each(cx.editor, |text, pos| {
             let line = text.char_to_line(pos);
-            let col = display_col(text, line, pos - text.line_to_char(line), options.tab_width);
-            let width = options.tab_width.max(1);
-            let s = if options.expand_tab {
-                " ".repeat(width - col % width)
+            let col = display_col(text, line, pos - text.line_to_char(line), tab_width);
+            let s = if expand_tab {
+                " ".repeat(tab_width - col % tab_width)
             } else {
                 "\t".to_string()
             };
@@ -429,7 +429,7 @@ fn move_each(editor: &mut Editor, to: impl Fn(&ropey::Rope, usize) -> usize) {
 /// `<Up>` and `<Down>` in insert mode.
 fn move_vertical(editor: &mut Editor, motion: Motion) {
     let ctx = MotionCtx {
-        tab_width: editor.config.options.tab_width,
+        tab_width: editor.tab_width(),
         ..MotionCtx::default()
     };
     let (view, doc) = editor.current_mut();

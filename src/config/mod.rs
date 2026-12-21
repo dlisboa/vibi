@@ -49,4 +49,11 @@ impl Config {
         crate::startup::mark("config: user_config applied");
         config
     }
+
+    /// Set `tab_width` and `expand_tab` for `language` (an LSP language id
+    /// such as `"go"`, `"makefile"`, or `"ruby"`).
+    pub fn language_indent(&mut self, language: &'static str, tab_width: usize, expand_tab: bool) {
+        self.options
+            .set_language_indent(language, tab_width, expand_tab);
+    }
 }

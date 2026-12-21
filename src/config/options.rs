@@ -1,6 +1,20 @@
 //! Editor options: the settings that `:set` changes and that
 //! `user_config.rs` can set at build time.
 
+use std::collections::BTreeMap;
+
+/// Per-language or buffer-local indentation overrides.
+///
+/// A `None` field falls back to the global `Options::tab_width` or
+/// `Options::expand_tab`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct IndentConfig {
+    /// Width of a tab stop in cells, or `None` to inherit `Options::tab_width`.
+    pub tab_width: Option<usize>,
+    /// Insert spaces for `<Tab>`, or `None` to inherit `Options::expand_tab`.
+    pub expand_tab: Option<bool>,
+}
+
 /// One piece of information in the status line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StatusSegment {
@@ -121,6 +135,9 @@ pub struct Options {
     pub tab_width: usize,
     /// Insert spaces for `<Tab>`.
     pub expand_tab: bool,
+    /// Per-language indentation overrides, keyed by LSP language id
+    /// (`"go"`, `"makefile"`, `"ruby"`, …).
+    pub per_language: BTreeMap<&'static str, IndentConfig>,
     /// The minimum number of lines to keep above and below the cursor.
     pub scrolloff: usize,
     /// Show line numbers in the gutter.
@@ -180,6 +197,7 @@ impl Default for Options {
         Self {
             tab_width: 4,
             expand_tab: true,
+            per_language: BTreeMap::new(),
             scrolloff: 5,
             number: true,
             relative_number: false,
@@ -215,3 +233,39 @@ impl PartialEq for ThemeChoice {
 }
 
 impl Eq for ThemeChoice {}
+
+impl Options {
+    /// Set `tab_width` and `expand_tab` for `language`.
+    pub fn set_language_indent(
+        &mut self,
+        language: &'static str,
+        tab_width: usize,
+        expand_tab: bool,
+    ) {
+        self.per_language.insert(
+            language,
+            IndentConfig {
+                tab_width: Some(tab_width.max(1)),
+                expand_tab: Some(expand_tab),
+            },
+        );
+    }
+
+    /// Effective tab width for `language`, falling back to `self.tab_width`.
+    /// Always at least 1.
+    pub fn tab_width_for(&self, language: Option<&str>) -> usize {
+        language
+            .and_then(|lang| self.per_language.get(lang))
+            .and_then(|cfg| cfg.tab_width)
+            .unwrap_or(self.tab_width)
+            .max(1)
+    }
+
+    /// Effective `expand_tab` for `language`, falling back to `self.expand_tab`.
+    pub fn expand_tab_for(&self, language: Option<&str>) -> bool {
+        language
+            .and_then(|lang| self.per_language.get(lang))
+            .and_then(|cfg| cfg.expand_tab)
+            .unwrap_or(self.expand_tab)
+    }
+}

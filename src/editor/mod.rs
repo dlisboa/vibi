@@ -784,15 +784,34 @@ impl Editor {
         for view in self.views.values_mut() {
             if let Some(doc) = self.docs.get(&view.doc) {
                 let gutter = View::gutter_width_for(doc, &opts);
-                view.scroll_to_cursor_opts(
-                    &doc.text,
-                    opts.scrolloff,
-                    opts.tab_width,
-                    gutter,
-                    opts.soft_wrap,
-                );
+                let tab = doc_tab_width(&opts, doc);
+                view.scroll_to_cursor_opts(&doc.text, opts.scrolloff, tab, gutter, opts.soft_wrap);
             }
         }
+    }
+
+    /// Effective tab width for `doc`: buffer-local `:set ts`, then per-language
+    /// config, then global `Options::tab_width`. Always at least 1.
+    pub fn effective_tab_width(&self, doc: &Document) -> usize {
+        doc_tab_width(&self.config.options, doc)
+    }
+
+    /// Effective `expand_tab` for `doc`: buffer-local `:set et`, then per-language
+    /// config, then global `Options::expand_tab`.
+    pub fn effective_expand_tab(&self, doc: &Document) -> bool {
+        doc.indent
+            .expand_tab
+            .unwrap_or_else(|| self.config.options.expand_tab_for(doc.language()))
+    }
+
+    /// Effective tab width for the focused document.
+    pub fn tab_width(&self) -> usize {
+        self.effective_tab_width(self.current().1)
+    }
+
+    /// Effective `expand_tab` for the focused document.
+    pub fn expand_tab(&self) -> bool {
+        self.effective_expand_tab(self.current().1)
     }
 
     /// Set `Document::sign_column` for each document: true if a language
@@ -800,10 +819,7 @@ impl Editor {
     fn update_sign_columns(&mut self) {
         let lsp = &self.config.lsp;
         for doc in self.docs.values_mut() {
-            doc.sign_column = doc.path.as_deref().is_some_and(|path| {
-                let first = doc.text.line(0).to_string();
-                language::language_for(path, &first).is_some_and(|l| lsp.handles(l))
-            });
+            doc.sign_column = doc.language().is_some_and(|l| lsp.handles(l));
         }
     }
 
@@ -822,16 +838,19 @@ impl Editor {
     /// view otherwise scrolls only before the next frame.
     pub fn scroll_focused(&mut self) {
         let opts = self.config.options.clone();
+        let tab = self.tab_width();
         let (view, doc) = self.current_mut();
         let gutter = View::gutter_width_for(doc, &opts);
-        view.scroll_to_cursor_opts(
-            &doc.text,
-            opts.scrolloff,
-            opts.tab_width,
-            gutter,
-            opts.soft_wrap,
-        );
+        view.scroll_to_cursor_opts(&doc.text, opts.scrolloff, tab, gutter, opts.soft_wrap);
     }
+}
+
+/// Effective tab width for `doc` under `opts`.
+fn doc_tab_width(opts: &crate::config::options::Options, doc: &Document) -> usize {
+    doc.indent
+        .tab_width
+        .unwrap_or_else(|| opts.tab_width_for(doc.language()))
+        .max(1)
 }
 
 /// `Document::open` with `Document::root` set: the walk starts at the

@@ -41,6 +41,7 @@ pub fn render(
         .then(|| bracket_match(&doc.text, primary).map(|m| (primary, m)))
         .flatten();
     let rows = view.top_line..view.top_line + usize::from(text_area.h);
+    let tab_width = editor.effective_tab_width(doc);
     let ctx = ViewCtx {
         editor,
         doc,
@@ -50,6 +51,7 @@ pub fn render(
         text_area,
         gutter: gutter_rect,
         body,
+        tab_width,
         cursor_line: doc.text.char_to_line(primary),
         bracket_pair,
         focused,
@@ -61,7 +63,7 @@ pub fn render(
             let line = view.top_line + usize::from(row);
             draw_screen_row(&ctx, surface, row, line, view.left_col, true);
         }
-        cursor_cell(&doc.text, view, body, opts.tab_width)
+        cursor_cell(&doc.text, view, body, tab_width)
     };
     statusline::render(editor, view, doc, surface, focused);
     cursor
@@ -78,6 +80,8 @@ struct ViewCtx<'a> {
     text_area: Rect,
     gutter: Rect,
     body: Rect,
+    /// Effective tab width for `doc`.
+    tab_width: usize,
     cursor_line: usize,
     /// Matching bracket positions `(cursor, partner)` when `match_brackets` is on.
     bracket_pair: Option<(usize, usize)>,
@@ -86,7 +90,7 @@ struct ViewCtx<'a> {
 
 /// Draw lines with `soft_wrap` on and return the primary cursor screen cell.
 fn render_wrapped(ctx: &ViewCtx<'_>, surface: &mut Surface, primary: usize) -> Option<(u16, u16)> {
-    let tab = ctx.editor.config.options.tab_width;
+    let tab = ctx.tab_width;
     let body_w = usize::from(ctx.body.w).max(1);
     let last = last_line(ctx.text);
     let p_line = ctx.text.char_to_line(primary);
@@ -254,7 +258,7 @@ fn draw_inline_diagnostic(
     let Some(diag) = worst else {
         return;
     };
-    let tab = ctx.editor.config.options.tab_width;
+    let tab = ctx.tab_width;
     let end_col = display_col(ctx.text, line, line_len_no_eol(ctx.text, line), tab) + 2;
     let Some(dx) = end_col.checked_sub(start_col) else {
         return;
@@ -302,7 +306,7 @@ fn draw_indent_guides(
     line: usize,
     start_col: usize,
 ) {
-    let tab = ctx.editor.config.options.tab_width.max(1);
+    let tab = ctx.tab_width.max(1);
     let indent = leading_indent(ctx.text, line, tab);
     let style = ctx.editor.config.theme.indent_guide;
     let mut col = 0;
@@ -352,7 +356,7 @@ fn draw_selections(
     let Mode::Visual(kind) = ctx.editor.mode else {
         return;
     };
-    let tab = ctx.editor.config.options.tab_width;
+    let tab = ctx.tab_width;
     for cursor in ctx.view.cursors.iter() {
         for span in selection_spans(ctx.text, cursor, kind, tab) {
             style_line_part(
@@ -450,7 +454,7 @@ fn style_span(
     left: usize,
     style: Style,
 ) {
-    let tab = ctx.editor.config.options.tab_width;
+    let tab = ctx.tab_width;
     let line = ctx.text.char_to_line(start);
     let line_start = ctx.text.line_to_char(line);
     let from = display_col(ctx.text, line, start - line_start, tab).max(left) - left;
@@ -624,7 +628,7 @@ fn draw_segments(
     let mut x = row.x;
     for (text, base_style) in segments {
         for g in text.graphemes(true) {
-            let w = grapheme_width(g, opts.tab_width, col);
+            let w = grapheme_width(g, ctx.tab_width, col);
             if col + w > left_col {
                 if col < left_col {
                     let pad = " ".repeat(col + w - left_col);

@@ -43,8 +43,9 @@ flowchart LR
 
 | Field | Default | Meaning |
 |---|---|---|
-| `tab_width` | `4` | The width of a tab stop, in cells. |
-| `expand_tab` | `true` | `<Tab>` inserts spaces (Task 1.10). |
+| `tab_width` | `4` | The default width of a tab stop, in cells. |
+| `expand_tab` | `true` | `<Tab>` inserts spaces by default. |
+| `per_language` | empty | Per-language `tab_width` and `expand_tab` overrides (`BTreeMap<&'static str, IndentConfig>`). |
 | `scrolloff` | `5` | The minimum number of lines above and below the cursor. |
 | `number` | `true` | Show line numbers. |
 | `relative_number` | `false` | Show relative line numbers. |
@@ -62,6 +63,37 @@ flowchart LR
 | `gutters` | `[Diagnostics, LineNumbers, Diff]` | Ordered `GutterKind` columns. |
 | `esc_timeout_ms` | `25` | The wait after a lone Esc byte (see [terminal.md](terminal.md)). |
 | `which_key_delay_ms` | `300` | The wait before the which-key popup (Phase 2). |
+
+## Per-language indentation
+
+You can set `tab_width` and `expand_tab` per language in `user_config.rs`. Keys are LSP language ids (`"go"`, `"makefile"`, `"ruby"`, `"python"`, `"rust"`, …).
+
+```rust
+use crate::config::options::IndentConfig;
+
+pub fn user_config(cfg: &mut Config) {
+    cfg.language_indent("go", 4, false);
+    cfg.language_indent("makefile", 8, false);
+    cfg.language_indent("ruby", 2, true);
+
+    // Override one field and inherit the other from the global options.
+    cfg.options.per_language.insert(
+        "python",
+        IndentConfig {
+            tab_width: Some(4),
+            expand_tab: None,
+        },
+    );
+}
+```
+
+For each buffer, vibi resolves `tab_width` and `expand_tab` in this order:
+
+1. A buffer-local override set at runtime with `:set ts=N` or `:set et` (`Document::indent`).
+2. A per-language entry in `Options::per_language` for the buffer's language (`Document::language`).
+3. The global `Options::tab_width` or `Options::expand_tab`.
+
+`Options::default().per_language` is empty. Every split window renders with its own buffer's tab width.
 
 ## Theme
 

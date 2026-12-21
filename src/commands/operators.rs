@@ -343,16 +343,13 @@ pub fn reindent_lines(editor: &mut Editor, range: OpRange) {
 /// touches, in one changeset. Empty lines stay empty. The cursor goes to
 /// the first non-blank char of the first line.
 fn indent_range(editor: &mut Editor, op: Operator, range: OpRange) {
-    let unit = indent_unit(
-        editor.config.options.expand_tab,
-        editor.config.options.tab_width,
-    );
+    let tab = editor.tab_width();
+    let unit = indent_unit(editor.expand_tab(), tab);
     let op = match op {
         Operator::Indent => IndentOp::Indent,
         Operator::Dedent => IndentOp::Dedent,
         _ => IndentOp::Reindent,
     };
-    let tab = editor.config.options.tab_width;
     let (view, doc) = editor.current_mut();
     let text = &doc.text;
     let first = text.char_to_line(range.start);
