@@ -15,6 +15,7 @@ pub mod line_ending;
 pub mod motion;
 pub mod position;
 pub mod rect;
+pub mod reflow;
 pub mod search;
 pub mod selection;
 pub mod surround;

@@ -1,12 +1,13 @@
 ---
 tags: gqq
 ---
-# gq: format with the language server
+# gq: format or reflow lines
 
-`gq{motion}`, `gqq`
+`gq{motion}`, `[count]gqq`
 
-Ask the language server to format the lines that {motion} touches. The
-server must support range formatting; else a message says so. Use
-|:format| for the whole buffer.
+Ask the language server to format the lines that {motion} touches. If the
+buffer has no server, or the server cannot format a range, reflow the lines
+to |'textwidth'| (or 80 cells when |'textwidth'| is 0). Use |:format| for
+the whole buffer, or |:reflow| to reflow directly.
 
-See also: |lsp|
+See also: |:reflow| |'textwidth'| |lsp|

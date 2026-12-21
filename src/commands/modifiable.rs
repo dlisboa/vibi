@@ -61,6 +61,7 @@ pub static EDITS: &[&Command] = &[
     &visual::visual_indent,
     &visual::visual_dedent,
     &visual::visual_reindent,
+    &visual::visual_format,
     &visual::block_insert,
     &visual::block_append,
     &surround::delete_surround,
@@ -74,7 +75,7 @@ pub static EDITS: &[&Command] = &[
 
 /// The ex commands that change the text, by `ExCommand::name`. `:!` is
 /// not here: it changes the text only with a range (`ex_changes_text`).
-const EX_EDITS: [&str; 10] = [
+const EX_EDITS: [&str; 11] = [
     "delete",
     "move",
     "copy",
@@ -85,6 +86,7 @@ const EX_EDITS: [&str; 10] = [
     "<",
     "read",
     "format",
+    "reflow",
 ];
 
 /// True if `what` changes the text or enters insert or replace mode.

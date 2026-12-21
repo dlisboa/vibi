@@ -301,6 +301,7 @@ pub static ALL: &[&Command] = &[
     &visual::visual_indent,
     &visual::visual_dedent,
     &visual::visual_reindent,
+    &visual::visual_format,
 ];
 
 /// Run a resolved command on the editor. It sets `Editor::register` to

@@ -238,16 +238,25 @@ pub fn insert_text(editor: &mut Editor, s: &str) {
 /// the partner (`core::autopair`). Each cursor decides for itself.
 pub fn type_char(editor: &mut Editor, c: char) {
     if !editor.config.options.autopairs {
-        return insert_text(editor, &c.to_string());
+        insert_text(editor, &c.to_string());
+        maybe_auto_wrap(editor, c);
+        return;
     }
+    let acts = type_char_autopair(editor, c);
+    if acts.iter().any(|a| !matches!(a, Act::Jump(_))) {
+        maybe_auto_wrap(editor, c);
+    }
+}
+
+/// Apply one typed char with autopair decisions and cursor adjustments.
+fn type_char_autopair(editor: &mut Editor, c: char) -> Vec<Act> {
     let (view, doc) = editor.current_mut();
     let acts: Vec<Act> = view
         .cursors
         .iter()
         .map(|cur| autopair::decide(&doc.text, cur.pos.min(doc.text.len_chars()), c))
         .collect();
-    let at = |text: &ropey::Rope, pos: usize| autopair::decide(text, pos, c);
-    edit_each(editor, |text, pos| match at(text, pos) {
+    edit_each(editor, |text, pos| match autopair::decide(text, pos, c) {
         Act::Jump(_) => None,
         Act::Pair(close) => Some(Edit {
             start: pos,
@@ -278,6 +287,48 @@ pub fn type_char(editor: &mut Editor, c: char) {
             _ => {}
         }
     }
+    acts
+}
+
+/// Hard-wrap each cursor's line when `auto_wrap` is on, `text_width` is set,
+/// and typing a non-whitespace char pushes the cursor past it.
+fn maybe_auto_wrap(editor: &mut Editor, c: char) {
+    if c.is_whitespace() || !editor.config.options.auto_wrap {
+        return;
+    }
+    let Some(width) = editor.config.options.text_width else {
+        return;
+    };
+    let tab_width = editor.config.options.tab_width;
+    let (view, doc) = editor.current_mut();
+    let lang = doc.language();
+    let cfg = crate::core::reflow::ReflowConfig {
+        width,
+        tab_width,
+        markdown: lang == Some("markdown"),
+    };
+    let comments_only = lang.is_some_and(|l| l != "markdown");
+    let mut edits: Vec<(usize, Edit)> = view
+        .cursors
+        .iter()
+        .filter_map(|cur| {
+            let pos = cur.pos.min(doc.text.len_chars());
+            let line = doc.text.char_to_line(pos);
+            crate::core::reflow::auto_wrap_edit(&doc.text, pos, cfg, comments_only)
+                .map(|edit| (line, edit))
+        })
+        .collect();
+    edits.sort_by_key(|(line, e)| (*line, e.start));
+    edits.dedup_by(|later, earlier| later.0 == earlier.0 || later.1.start < earlier.1.end);
+    let edits: Vec<Edit> = edits.into_iter().map(|(_, e)| e).collect();
+    if edits.is_empty() {
+        return;
+    }
+    doc.apply(
+        ChangeSet::from_edits(doc.text.len_chars(), edits),
+        &mut view.cursors,
+    );
+    keep_cursor_line_real(editor);
 }
 
 /// On `<Esc>`: insert the typed text `count - 1` more times. The caller

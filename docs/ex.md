@@ -87,6 +87,7 @@ mode is `:s` on the cursor line.
 | `:[range]t N`, `:co N` | `:copy-lines` | copy lines below line N |
 | `:[range]j` | `:join-lines` | join lines |
 | `:[range]>`, `:[range]<` | `:indent`, `:dedent` | one indent level for each `>` or `<` |
+| `:[range]reflow [width]` | `:gq` | reflow prose, comments, blockquotes and lists to `width`, `text_width`, or 80 (default range: paragraph or comment block around the cursor) |
 | `:[range]norm keys` | | run normal-mode keys on each line |
 | `:[range]g/pat/cmd` | | run `cmd` on each line that matches (default range: all lines) |
 | `:[range]v/pat/cmd`, `:g!` | | run `cmd` on each line that does not match |
