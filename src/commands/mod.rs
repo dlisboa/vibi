@@ -15,6 +15,7 @@
 //! ```
 
 pub mod cmdline;
+pub mod comment;
 pub mod diagnostics;
 pub mod edit;
 pub mod ex;
@@ -290,6 +291,8 @@ pub static ALL: &[&Command] = &[
     &edit::decrement,
     &edit::insert_at_last_insert,
     &edit::show_char_code,
+    &comment::toggle_comment,
+    &comment::visual_toggle_comment,
     &marks::set_mark,
     &marks::jump_back,
     &marks::jump_forward,
@@ -299,6 +302,7 @@ pub static ALL: &[&Command] = &[
     &visual::visual_indent,
     &visual::visual_dedent,
     &visual::visual_reindent,
+    &visual::visual_format,
 ];
 
 /// Run a resolved command on the editor. It sets `Editor::register` to
@@ -389,7 +393,7 @@ impl MotionInputs {
             .scrolloff
             .min(height.saturating_sub(1) / 2);
         Self {
-            tab_width: editor.config.options.tab_width,
+            tab_width: doc.effective_tab_width(&editor.config.options),
             last_find: editor.last_find,
             search: editor
                 .search

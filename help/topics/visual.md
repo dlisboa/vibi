@@ -12,7 +12,7 @@ once:
 |v_d| delete   |v_c| change   |v_y| yank   |v_p| paste over
 |v_u| lower    |v_U| upper    |v_~| toggle case   |v_r| replace chars
 |v_>| indent   |v_<lt>| dedent   |v_=| reindent   |v_J| join
-|v_s| surround   |v_:| ex command on the lines
+|v_s| surround   |v_gc| toggle comment   |v_:| ex command on the lines
 
 In blockwise mode, |v_I| and |v_A| insert on each line of the block.
 

@@ -25,6 +25,7 @@ A command matches its full name, any prefix of the name that starts with the abb
 | `:normal` | `:norm` |  | yes | Run normal-mode keys on each line: :[range]norm keys |
 | `:>` | `:>` | `:indent` |  | Indent lines (one level per >): :[range]> |
 | `:<` | `:<` | `:dedent` |  | Remove one indent level per <: :[range]< |
+| `:reflow` | `:ref` | `:gq` |  | Reflow lines to textwidth (or width): :[range]reflow [width] |
 | `:!` | `:!` | `:shell-command` |  | Run a shell command; with a range, filter the lines through it |
 | `:read` | `:r` |  |  | Insert a file, or the output of !cmd, below the cursor line |
 | `:sh` | `:sh` |  |  | Run a shell command; show its output in a popup |
@@ -79,7 +80,7 @@ These commands are in the code, but they are hidden: they do not run, and they a
 
 | Name | Short | Default | Description |
 |---|---|---|---|
-| `expandtab` | `et` | on | <Tab> inserts spaces |
+| `expandtab` | `et` | off | <Tab> inserts spaces |
 | `number` | `nu` | on | Show line numbers |
 | `relativenumber` | `rnu` | off | Show relative line numbers |
 | `cursorline` | `cul` | on | Highlight the cursor line |
@@ -89,6 +90,7 @@ These commands are in the code, but they are hidden: they do not run, and they a
 | `list` | `list` | off | Show whitespace markers (spaces, tabs, line breaks) |
 | `indentguides` | `ig` | off | Show vertical indent guides |
 | `matchbrackets` | `mb` | on | Highlight matching brackets under the cursor |
+| `autowrap` | `aw` | on | Hard-wrap lines while typing past textwidth |
 
 ## Options for `:set`
 
@@ -107,3 +109,5 @@ These commands are in the code, but they are hidden: they do not run, and they a
 | `indentguides` | `ig` | on/off | Show vertical indent guides |
 | `matchbrackets` | `mb` | on/off | Highlight matching brackets under the cursor |
 | `colorcolumn` | `cc` | number | Highlight a vertical guide column (0 disables) |
+| `textwidth` | `tw` | number | Maximum line width for hard-wrap and :reflow (0 disables) |
+| `autowrap` | `aw` | on/off | Hard-wrap lines while typing past textwidth |

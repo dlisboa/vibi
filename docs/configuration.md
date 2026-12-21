@@ -43,8 +43,9 @@ flowchart LR
 
 | Field | Default | Meaning |
 |---|---|---|
-| `tab_width` | `4` | The width of a tab stop, in cells. |
-| `expand_tab` | `true` | `<Tab>` inserts spaces (Task 1.10). |
+| `tab_width` | `4` | Default width of a tab stop, in cells. Opening a file auto-detects its space indent locally unless overridden with `:set ts`. |
+| `expand_tab` | `false` | Default for `<Tab>` inserting spaces (`noexpandtab` by default). Opening a file auto-detects tabs or spaces locally unless overridden with `:set et` / `:set noet`. |
+| `language_indent` | Ruby & JSON: `2` spaces | Per-language `LanguageIndent { tab_width, expand_tab }` defaults used when a file has no detected indent or `:set` override. |
 | `scrolloff` | `5` | The minimum number of lines above and below the cursor. |
 | `number` | `true` | Show line numbers. |
 | `relative_number` | `false` | Show relative line numbers. |
@@ -54,6 +55,8 @@ flowchart LR
 | `show_whitespace` | `false` | Show spaces (`·`), tabs (`→`) and line breaks (`⏎`). |
 | `colorcolumn` | `None` | Highlight a 1-based vertical guide column. |
 | `soft_wrap` | `false` | Wrap long lines onto multiple screen rows (`gj`/`gk`). |
+| `text_width` | `None` | Maximum display width for `:reflow`, the `gq` fallback and insert-mode auto-wrap. |
+| `auto_wrap` | `true` | Hard-wrap lines in insert mode when typing past `text_width`. |
 | `autopairs` | `true` | Typing `(`, `[`, `{`, `"`, `'` or `` ` `` also inserts the closing char. Typing the closing char moves over it. |
 | `mouse` | `true` | Click moves the cursor, drag selects, the wheel scrolls. Turn it off to give the mouse back to the terminal. |
 | `inline_diagnostics` | `CursorLine` | End-of-line `■ message`: `Off`, `CursorLine` or `All`. |

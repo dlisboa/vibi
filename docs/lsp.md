@@ -223,8 +223,8 @@ reply ──▶ App::on_reply(kind) ──▶ jump │ quickfix │ popup │ me
 | `<Space>r` | rename | the prompt `rename: <word>`; the `WorkspaceEdit` changes each file |
 | `<Space>a` | code actions | a numbered menu; a pick applies the edit, then runs the command (`codeAction/resolve` first if the action has neither) |
 | `:format`, `:fmt` | formatting | the edits, as one undo step; dropped if the text changed since the request |
-| `gq{motion}` | range formatting | as above, or a message if the server cannot format a range |
-| `={motion}`, `==`, `=` in visual mode | range formatting | as `gq`. If the server is not ready or cannot format a range, the lines get the indent of the line above, as without a server (`App::reindent`) |
+| `gq{motion}`, `gqq`, `gq` in visual mode | range formatting | as above. If the buffer has no server, or the server is not ready or cannot format a range, reflow the lines to `text_width` or 80 (`src/app/lsp_features.rs:format_range`, `src/commands/operators.rs:reflow_range`) |
+| `={motion}`, `==`, `=` in visual mode | range formatting | as `gq`. If the server is not ready or cannot format a range, `reindent_edits` indents the lines by brackets and block rules, as without a server (`App::reindent`) |
 | `<C-x><C-o>`, or typing | completion | a menu filtered by the typed word |
 | `<C-k>` (insert) | signature help | the active signature on the message line |
 

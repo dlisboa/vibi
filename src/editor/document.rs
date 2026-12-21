@@ -16,9 +16,11 @@ use std::time::SystemTime;
 
 use ropey::Rope;
 
+use crate::config::options::Options;
 use crate::core::changeset::{Assoc, ChangeSet};
 use crate::core::cursor::Cursors;
 use crate::core::history::History;
+use crate::core::indent::{self, DetectedIndent};
 use crate::core::line_ending::{self, LineEnding};
 use crate::editor::git::{self, DiffKind};
 use crate::editor::language::language_for;
@@ -28,6 +30,15 @@ use crate::syntax::Syntax;
 /// A unique id for a document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct DocId(pub u32);
+
+/// Buffer-local indentation overrides, populated by auto-detection on open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct IndentConfig {
+    /// Spaces per indent level, or `None` to inherit `Options::tab_width`.
+    pub tab_width: Option<usize>,
+    /// Insert spaces for `<Tab>`, or `None` to inherit `Options::expand_tab`.
+    pub expand_tab: Option<bool>,
+}
 
 /// The text of one buffer, with its file and its undo history.
 #[derive(Debug)]
@@ -77,6 +88,10 @@ pub struct Document {
     pub sign_column: bool,
     /// The syntax tree, for a language with a grammar (`crate::syntax`).
     pub syntax: Option<Syntax>,
+    /// The explicit LSP language id from `set_language`, if any.
+    language: Option<String>,
+    /// Buffer-local indentation overrides detected from the file.
+    pub indent: IndentConfig,
     /// For a help document (`:help`): its title. A help document is never
     /// modified, so `:q` closes it without a warning.
     pub help: Option<String>,
@@ -129,6 +144,8 @@ impl Document {
             git_branch: None,
             diff_marks: BTreeMap::new(),
             syntax: None,
+            language: None,
+            indent: IndentConfig::default(),
             saved_revision: 0,
         }
     }
@@ -190,11 +207,46 @@ impl Document {
     /// Return false if the language has a grammar but the text is too
     /// large for it.
     pub fn set_language(&mut self, language: Option<&str>) -> bool {
+        self.language = language.map(str::to_string);
         self.syntax = language.and_then(|l| Syntax::parse(&self.text, l));
         let has_grammar = language
             .and_then(crate::syntax::languages::for_id)
             .is_some();
         self.syntax.is_some() || !has_grammar
+    }
+
+    /// The LSP language id of the document, from `set_language` or from
+    /// the path and first line.
+    pub fn language(&self) -> Option<&str> {
+        if let Some(lang) = self.language.as_deref() {
+            return Some(lang);
+        }
+        let path = self.path.as_deref().unwrap_or(Path::new(""));
+        let first = self.text.line(0).to_string();
+        language_for(path, &first)
+    }
+
+    /// Effective tab width for this document: buffer-local override,
+    /// per-language default, then `options.tab_width`.
+    pub fn effective_tab_width(&self, options: &Options) -> usize {
+        self.indent
+            .tab_width
+            .unwrap_or_else(|| options.tab_width_for(self.language()))
+    }
+
+    /// Effective `expand_tab` for this document: buffer-local override,
+    /// per-language default, then `options.expand_tab`.
+    pub fn effective_expand_tab(&self, options: &Options) -> bool {
+        self.indent
+            .expand_tab
+            .unwrap_or_else(|| options.expand_tab_for(self.language()))
+    }
+
+    /// True if char position `pos` sits inside a parsed string literal.
+    pub fn is_in_string(&self, pos: usize) -> bool {
+        self.syntax
+            .as_ref()
+            .is_some_and(|s| s.is_in_string(&self.text, pos))
     }
 
     /// Undo one step. Return the cursors from before it.
@@ -269,6 +321,7 @@ impl Document {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 let mut doc = Document::scratch(id);
                 doc.path = Some(path.to_path_buf());
+                doc.set_language(language_for(path, ""));
                 let message = format!("\"{}\" [New]", doc.display_name());
                 return Ok((doc, message));
             }
@@ -284,6 +337,7 @@ impl Document {
         doc.mtime = modified_time(path);
         doc.read_only = !writable(path);
         doc.modifiable = !doc.read_only;
+        doc.indent = detected_indent_config(&doc.text);
         doc.refresh_git_branch();
         crate::startup::mark("file: git branch read");
         let language = language_for(path, text.lines().next().unwrap_or(""));
@@ -389,6 +443,21 @@ impl Document {
             || "[No Name]".to_string(),
             |n| n.to_string_lossy().into_owned(),
         )
+    }
+}
+
+/// Detect buffer-local indentation overrides from `text`.
+fn detected_indent_config(text: &Rope) -> IndentConfig {
+    match indent::detect_indent(text) {
+        Some(DetectedIndent::Tabs) => IndentConfig {
+            tab_width: None,
+            expand_tab: Some(false),
+        },
+        Some(DetectedIndent::Spaces(w)) => IndentConfig {
+            tab_width: Some(w),
+            expand_tab: Some(true),
+        },
+        None => IndentConfig::default(),
     }
 }
 

@@ -25,7 +25,7 @@ Press |:| to type an ex command, then `<CR>`. `<Esc>` cancels.
 
 ## Lines
 
-|:delete| |:yank| |:move| |:copy| |:join| |:>| |:<| |:normal|
+|:delete| |:yank| |:move| |:copy| |:join| |:>| |:<| |:reflow| |:normal|
 
 ## Search and replace
 

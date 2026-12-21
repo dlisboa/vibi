@@ -5,8 +5,8 @@
 
 use super::keymap::{Action, CharTarget, Keymap, Keymaps};
 use crate::commands::{
-    Operator, cmdline, diagnostics, edit, help, insert, leader, lsp, marks, multicursor, normal,
-    objects, pickers, replace, scroll, search, surround, visual, widen, windows,
+    Operator, cmdline, comment, diagnostics, edit, help, insert, leader, lsp, marks, multicursor,
+    normal, objects, pickers, replace, scroll, search, surround, visual, widen, windows,
 };
 use crate::core::motion::Motion;
 use crate::core::textobject::{SyntaxObject, TextObject};
@@ -163,6 +163,7 @@ fn bind_edits(map: &mut Keymap) {
         ("<C-x>", &edit::decrement),
         ("gi", &edit::insert_at_last_insert),
         ("ga", &edit::show_char_code),
+        ("gcc", &comment::toggle_comment),
         ("<C-o>", &marks::jump_back),
         ("<Tab>", &marks::jump_forward),
         ("<C-i>", &marks::jump_forward),
@@ -177,6 +178,7 @@ fn bind_edits(map: &mut Keymap) {
     for (keys, command) in more {
         map.bind(keys, Action::Command(command));
     }
+    map.label("gc", "comment");
     map.bind(
         "m",
         Action::AwaitChar(CharTarget::Command(&marks::set_mark)),
@@ -298,6 +300,8 @@ fn bind_visual_mode(map: &mut Keymap) {
         ("<lt>", &visual::visual_dedent),
         ("=", &visual::visual_reindent),
         ("<C-z>", &normal::suspend),
+        ("gq", &visual::visual_format),
+        ("gc", &comment::visual_toggle_comment),
     ];
     for (keys, command) in commands {
         map.bind(keys, Action::Command(command));

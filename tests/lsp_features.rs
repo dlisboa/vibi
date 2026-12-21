@@ -387,13 +387,35 @@ fn format_whole_buffer() {
     );
     h.keys("u");
     assert_eq!(h.text(), MAIN);
-    h.keys("gqj");
-    h.wait_until(|h| h.message().is_some());
+}
+
+#[test]
+fn gq_formats_with_server_when_range_formatting_is_supported() {
+    let fake = range_formatting_server();
+    let (mut h, _) = start("lspf_gq_range", &fake);
+    fake.on("textDocument/rangeFormatting", |_| {
+        Json::Arr(vec![edit(1, 0, 1, 4, "  ")])
+    });
+    h.keys("jgqq");
+    h.wait_until(|h| h.text().contains("\n  let"));
+    assert_eq!(fake.messages("textDocument/rangeFormatting").len(), 1);
+    h.keys("u");
+    assert_eq!(h.text(), MAIN);
+}
+
+#[test]
+fn gq_reflows_when_server_cannot_format_a_range() {
+    let fake = FakeLsp::new();
+    let (mut h, _) = start("lspf_gq_fallback", &fake);
+    h.keys("O// alpha beta gamma delta<Esc>:set tw=16<CR>gqq");
     assert!(
-        h.message().is_some_and(|m| m.contains("range")),
+        h.text().starts_with("// alpha beta\n// gamma delta\n"),
         "{:?}",
-        h.message()
+        h.text()
     );
+    assert_eq!(fake.messages("textDocument/rangeFormatting").len(), 0);
+    let message = h.message().unwrap_or_default();
+    assert!(!message.contains("cannot"), "no error: {message}");
 }
 
 /// A fake that tells the client it can format a range.
@@ -439,12 +461,13 @@ fn equal_formats_the_lines_with_the_server() {
 fn equal_sets_the_indent_when_the_server_cannot_format_a_range() {
     let fake = FakeLsp::new();
     let (mut h, _) = start("lspf_equal_plain", &fake);
-    h.keys("j==");
-    h.wait_until(|h| h.text() != MAIN);
+    h.keys("j<<");
+    assert_eq!(h.text(), "fn main() {\nlet x = 1;\n}\n");
+    h.keys("==");
     assert_eq!(
         h.text(),
-        "fn main() {\nlet x = 1;\n}\n",
-        "the indent of the line above"
+        MAIN,
+        "block-aware fallback restores indent inside the braces"
     );
     assert_eq!(fake.messages("textDocument/rangeFormatting").len(), 0);
     let message = h.message().unwrap_or_default();
