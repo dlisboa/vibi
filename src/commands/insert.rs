@@ -112,13 +112,14 @@ command!(
     "Insert spaces to the next tab stop, or a tab",
     |cx| {
         let doc = cx.editor.current().1;
-        let width = cx.editor.doc_tab_width(doc).max(1);
-        let expand = cx.editor.doc_expand_tab(doc);
+        let tab_width = cx.editor.doc_tab_width(doc);
+        let indent_width = cx.editor.doc_indent_width(doc);
+        let expand_tab = cx.editor.doc_expand_tab(doc);
         edit_each(cx.editor, |text, pos| {
             let line = text.char_to_line(pos);
-            let col = display_col(text, line, pos - text.line_to_char(line), width);
-            let s = if expand {
-                " ".repeat(width - col % width)
+            let col = display_col(text, line, pos - text.line_to_char(line), tab_width);
+            let s = if expand_tab {
+                " ".repeat(indent_width - col % indent_width)
             } else {
                 "\t".to_string()
             };
@@ -383,7 +384,10 @@ pub fn paste_text(editor: &mut Editor, s: &str) {
 /// then enter insert mode on the new line.
 fn open_line(cx: &mut Context, below: bool) {
     let doc = cx.editor.current().1;
-    let unit = indent_unit(cx.editor.doc_expand_tab(doc), cx.editor.doc_tab_width(doc));
+    let unit = indent_unit(
+        cx.editor.doc_expand_tab(doc),
+        cx.editor.doc_indent_width(doc),
+    );
     let rules = indent_rules(doc.language());
     let (view, doc) = cx.editor.current_mut();
     let text = &doc.text;
@@ -439,7 +443,7 @@ fn open_prefix(doc: &Document, line: usize, below: bool, unit: &str, rules: Inde
 /// (`{|}`), or indent after block openers at each cursor.
 fn do_newline(editor: &mut Editor) {
     let doc = editor.current().1;
-    let unit = indent_unit(editor.doc_expand_tab(doc), editor.doc_tab_width(doc));
+    let unit = indent_unit(editor.doc_expand_tab(doc), editor.doc_indent_width(doc));
     let rules = indent_rules(doc.language());
     let (view, doc) = editor.current_mut();
     let primary_idx = view.cursors.primary_index();

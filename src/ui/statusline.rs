@@ -11,6 +11,7 @@
 use super::style::Style;
 use super::surface::Surface;
 use crate::config::options::StatusSegment;
+use crate::core::editorconfig::Charset;
 use crate::core::line_ending::LineEnding;
 use crate::core::position::last_line;
 use crate::core::search::matches_in_line;
@@ -121,13 +122,20 @@ fn render_segment(
         StatusSegment::Percent => one(percent_text(doc, view)),
         StatusSegment::FileType => file_type(doc).map_or_default(|ft| one(ft.to_string())),
         StatusSegment::LineEnding => {
-            let le = match doc.line_ending {
+            let le = match doc.effective_line_ending(editor.config.options.editorconfig) {
                 LineEnding::Lf => "LF",
                 LineEnding::Crlf => "CRLF",
+                LineEnding::Cr => "CR",
             };
             one(le.to_string())
         }
-        StatusSegment::Encoding => one("UTF-8".to_string()),
+        StatusSegment::Encoding => {
+            let enc = match doc.effective_charset(editor.config.options.editorconfig) {
+                Some(Charset::Utf8Bom) => "UTF-8 BOM",
+                _ => "UTF-8",
+            };
+            one(enc.to_string())
+        }
         StatusSegment::Spacer => one(" ".to_string()),
         _ => Vec::new(),
     }

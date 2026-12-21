@@ -345,7 +345,7 @@ pub fn reindent_lines(editor: &mut Editor, range: OpRange) {
 /// the first non-blank char of the first line.
 fn indent_range(editor: &mut Editor, op: Operator, range: OpRange) {
     let doc = editor.current().1;
-    let tab = editor.doc_tab_width(doc);
+    let tab = editor.doc_indent_width(doc);
     let unit = indent_unit(editor.doc_expand_tab(doc), tab);
     let rules = indent_rules(doc.language());
     let op = match op {

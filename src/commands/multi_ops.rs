@@ -240,7 +240,7 @@ fn case(editor: &mut Editor, op: Operator, ranges: &[(OpRange, bool)]) {
 
 fn indent(editor: &mut Editor, op: Operator, ranges: &[(OpRange, bool)]) {
     let doc = editor.current().1;
-    let tab = editor.doc_tab_width(doc);
+    let tab = editor.doc_indent_width(doc);
     let unit = indent_unit(editor.doc_expand_tab(doc), tab);
     let rules = indent_rules(doc.language());
     let op = match op {

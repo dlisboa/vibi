@@ -16,6 +16,7 @@
 use super::{ExArgs, ExCommand};
 use crate::config::options::Options;
 use crate::editor::Editor;
+use crate::editor::document::Document;
 
 /// The command of this module.
 pub static COMMANDS: [ExCommand; 1] = [ExCommand {
@@ -51,7 +52,7 @@ pub struct OptionSpec {
 }
 
 /// All options that `:set` knows.
-pub static OPTION_SPECS: [OptionSpec; 15] = [
+pub static OPTION_SPECS: [OptionSpec; 16] = [
     OptionSpec {
         name: "tabstop",
         short: "ts",
@@ -148,6 +149,12 @@ pub static OPTION_SPECS: [OptionSpec; 15] = [
         kind: OptionKind::Bool(|o| o.auto_wrap, |o, v| o.auto_wrap = v),
         doc: "Hard-wrap lines while typing past textwidth",
     },
+    OptionSpec {
+        name: "editorconfig",
+        short: "ec",
+        kind: OptionKind::Bool(|o| o.editorconfig, |o, v| o.editorconfig = v),
+        doc: "Load and apply .editorconfig files",
+    },
 ];
 
 /// The option with long or short name `name`.
@@ -159,8 +166,8 @@ pub fn find_option(name: &str) -> Option<&'static OptionSpec> {
 
 fn set(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
     if args.args.trim().is_empty() {
-        let list = bool_listing(&editor.config.options);
-        editor.set_info(list);
+        let eff = effective_options(&editor.config.options, editor.current().1);
+        editor.set_info(bool_listing(&eff));
         return Ok(());
     }
     let mut shown = Vec::new();
@@ -175,7 +182,16 @@ fn set(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
     Ok(())
 }
 
-/// Apply one `:set` word against global options and buffer-local indent overrides.
+/// Global options with the current document's effective indent overrides.
+fn effective_options(opts: &Options, doc: &Document) -> Options {
+    Options {
+        tab_width: doc.effective_tab_width(opts),
+        expand_tab: doc.effective_expand_tab(opts),
+        ..opts.clone()
+    }
+}
+
+/// Apply one `:set` word against global options and buffer-local overrides.
 fn apply_editor(editor: &mut Editor, word: &str) -> Result<Option<String>, String> {
     let unknown = || format!("E518: Unknown option: {word}");
     if let Some((name, value)) = word.split_once('=') {
@@ -188,7 +204,10 @@ fn apply_editor(editor: &mut Editor, word: &str) -> Result<Option<String>, Strin
             .map_err(|_| format!("E521: Number required after =: {word}"))?;
         set_val(&mut editor.config.options, n);
         if spec.name == "tabstop" {
-            editor.current_mut().1.indent.tab_width = Some(n.max(1));
+            let doc = editor.current_mut().1;
+            doc.indent.tab_width = Some(n.max(1));
+            doc.editorconfig.tab_width = None;
+            doc.editorconfig.indent_size = None;
         }
         return Ok(None);
     }
@@ -205,15 +224,29 @@ fn apply_editor(editor: &mut Editor, word: &str) -> Result<Option<String>, Strin
             } else {
                 get(&editor.config.options)
             };
+            let was_ec = editor.config.options.editorconfig;
             let next = change.unwrap_or(!cur);
             set_val(&mut editor.config.options, next);
-            if spec.name == "expandtab" {
-                editor.current_mut().1.indent.expand_tab = Some(next);
-            }
+            after_bool_set(editor, spec.name, next, was_ec);
         }
         OptionKind::Number(..) => return Ok(Some(show_effective(editor, spec))),
     }
     Ok(None)
+}
+
+/// Sync buffer-local indent and `.editorconfig` overrides after a bool `:set`.
+fn after_bool_set(editor: &mut Editor, name: &str, next: bool, was_ec: bool) {
+    if name == "expandtab" {
+        let doc = editor.current_mut().1;
+        doc.indent.expand_tab = Some(next);
+        doc.editorconfig.indent_style = None;
+    } else if name == "editorconfig" && !was_ec && editor.config.options.editorconfig {
+        for doc in editor.docs.values_mut() {
+            if doc.path.is_some() && doc.editorconfig.is_empty() {
+                doc.load_editorconfig();
+            }
+        }
+    }
 }
 
 /// Show the effective value of `spec` for the current buffer.
