@@ -1,7 +1,7 @@
 cursor: Some((4, 0)) Block
-  1 alpha beta gamma del
-    ta epsilon zeta eta
-    theta
+  1 alpha beta gamma
+    ↪ delta epsilon
+    ↪ zeta eta theta
   2 second
 ~
 ~

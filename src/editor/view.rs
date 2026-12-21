@@ -12,6 +12,7 @@ use crate::core::cursor::Cursors;
 use crate::core::position::last_line;
 use crate::core::rect::Rect;
 use crate::core::width::display_col;
+use crate::core::wrap::{WrapConfig, row_index_for_char, wrap_line};
 
 /// A unique id for a view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -109,27 +110,56 @@ impl View {
         tab_width: usize,
         gutter: u16,
     ) {
-        self.scroll_to_cursor_opts(text, scrolloff, tab_width, gutter, false);
+        let opts = Options {
+            scrolloff,
+            tab_width,
+            soft_wrap: false,
+            ..Options::default()
+        };
+        self.scroll_to_cursor_opts(text, &opts, gutter);
     }
 
-    /// Scroll so that the primary cursor is visible, respecting `soft_wrap`.
-    pub fn scroll_to_cursor_opts(
-        &mut self,
-        text: &Rope,
-        scrolloff: usize,
-        tab_width: usize,
-        gutter: u16,
-        soft_wrap: bool,
-    ) {
+    /// Scroll so that the primary cursor is visible, respecting `opts`.
+    pub fn scroll_to_cursor_opts(&mut self, text: &Rope, opts: &Options, gutter: u16) {
         let area = self.text_area();
         let pos = self.cursors.primary().pos.min(text.len_chars());
         let line = text.char_to_line(pos).min(last_line(text));
-        self.scroll_vertical(line, usize::from(area.h), scrolloff, last_line(text));
-        if soft_wrap {
+        let height = usize::from(area.h);
+        self.scroll_vertical(line, height, opts.scrolloff, last_line(text));
+        let body_w = usize::from(area.w.saturating_sub(gutter));
+        if opts.soft_wrap {
             self.left_col = 0;
+            if height > 0 && body_w > 0 {
+                let char_col = pos - text.line_to_char(line);
+                let cfg = opts.wrap_config(body_w);
+                self.scroll_wrapped_visible(text, line, char_col, height, cfg);
+            }
         } else {
-            let col = display_col(text, line, pos - text.line_to_char(line), tab_width);
-            self.scroll_horizontal(col, usize::from(area.w.saturating_sub(gutter)));
+            let col = display_col(text, line, pos - text.line_to_char(line), opts.tab_width);
+            self.scroll_horizontal(col, body_w);
+        }
+    }
+
+    /// Advance `top_line` while wrapped rows above `line` push the cursor off
+    /// the bottom of the screen.
+    fn scroll_wrapped_visible(
+        &mut self,
+        text: &Rope,
+        line: usize,
+        char_col: usize,
+        height: usize,
+        cfg: WrapConfig,
+    ) {
+        let cursor_rows = wrap_line(text, line, cfg);
+        let cursor_sub = row_index_for_char(&cursor_rows, char_col);
+        while self.top_line < line {
+            let rows_before: usize = (self.top_line..line)
+                .map(|l| wrap_line(text, l, cfg).len())
+                .sum();
+            if rows_before + cursor_sub < height {
+                break;
+            }
+            self.top_line += 1;
         }
     }
 

@@ -111,6 +111,8 @@ pub struct Theme {
     pub indent_guide: Style,
     /// Whitespace markers (`·`, `→`, `⏎`).
     pub whitespace: Style,
+    /// Soft-wrap continuation indicator (`↪`).
+    pub wrap_indicator: Style,
     /// The `colorcolumn` vertical guide background.
     pub colorcolumn: Style,
     /// Dimmed text in inactive split windows.

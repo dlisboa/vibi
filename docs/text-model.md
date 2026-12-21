@@ -12,6 +12,7 @@ The code converts to other units only at the edges:
 | grapheme cluster | `h`, `l`, `x`, `clamp_normal`, display width and rendering (ADR 0010) | `core::grapheme` |
 | line and col (chars) | motions `j` `k`, the renderer, ex line numbers | `core::position` |
 | display column (cells) | `want_col`, the renderer, block selections | `core::width` |
+| wrapped screen rows | soft wrap, `gj`/`gk`, mouse hit-testing | `core::wrap` |
 | bytes | file I/O, tree-sitter | ropey converts |
 | UTF-16 units | LSP servers that do not support `utf-32` | `lsp::position` |
 

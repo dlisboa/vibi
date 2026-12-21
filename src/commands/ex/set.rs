@@ -51,7 +51,7 @@ pub struct OptionSpec {
 }
 
 /// All options that `:set` knows.
-pub static OPTION_SPECS: [OptionSpec; 13] = [
+pub static OPTION_SPECS: [OptionSpec; 15] = [
     OptionSpec {
         name: "tabstop",
         short: "ts",
@@ -93,6 +93,18 @@ pub static OPTION_SPECS: [OptionSpec; 13] = [
         short: "wrap",
         kind: OptionKind::Bool(|o| o.soft_wrap, |o, v| o.soft_wrap = v),
         doc: "Wrap long lines across screen rows",
+    },
+    OptionSpec {
+        name: "linebreak",
+        short: "lbr",
+        kind: OptionKind::Bool(|o| o.linebreak, |o, v| o.linebreak = v),
+        doc: "Wrap at word boundaries when wrap is on",
+    },
+    OptionSpec {
+        name: "breakindent",
+        short: "bri",
+        kind: OptionKind::Bool(|o| o.breakindent, |o, v| o.breakindent = v),
+        doc: "Indent wrapped continuation rows to match the line",
     },
     OptionSpec {
         name: "autopairs",

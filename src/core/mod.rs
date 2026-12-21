@@ -20,3 +20,4 @@ pub mod surround;
 pub mod textobject;
 pub mod widen;
 pub mod width;
+pub mod wrap;

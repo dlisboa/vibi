@@ -1,6 +1,8 @@
 //! Editor options: the settings that `:set` changes and that
 //! `user_config.rs` can set at build time.
 
+use crate::core::wrap::{WrapConfig, indicator_width};
+
 /// One piece of information in the status line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StatusSegment {
@@ -139,6 +141,12 @@ pub struct Options {
     pub colorcolumn: Option<usize>,
     /// Wrap long lines onto multiple screen rows.
     pub soft_wrap: bool,
+    /// Wrap at word boundaries (whitespace) when `soft_wrap` is on.
+    pub linebreak: bool,
+    /// Keep wrapped continuation rows aligned with the line's indentation.
+    pub breakindent: bool,
+    /// Subtle prefix shown before wrapped continuation text (for example `↪ `).
+    pub wrap_indicator: Option<String>,
     /// Insert the closing bracket or quote when the opening one is typed.
     pub autopairs: bool,
     /// Use the mouse: click to move the cursor, drag to select, wheel to
@@ -189,6 +197,9 @@ impl Default for Options {
             show_whitespace: false,
             colorcolumn: None,
             soft_wrap: false,
+            linebreak: true,
+            breakindent: true,
+            wrap_indicator: Some("↪ ".to_string()),
             autopairs: true,
             mouse: true,
             inline_diagnostics: InlineDiagnostics::CursorLine,
@@ -215,3 +226,18 @@ impl PartialEq for ThemeChoice {
 }
 
 impl Eq for ThemeChoice {}
+
+impl Options {
+    /// Build a `WrapConfig` for a text body of `body_width` cells.
+    #[must_use]
+    pub fn wrap_config(&self, body_width: usize) -> WrapConfig {
+        let ind_w = self.wrap_indicator.as_deref().map_or(0, indicator_width);
+        WrapConfig {
+            body_width,
+            tab_width: self.tab_width,
+            linebreak: self.linebreak,
+            breakindent: self.breakindent,
+            indicator_width: ind_w,
+        }
+    }
+}

@@ -19,6 +19,7 @@ use crate::core::rect::Rect;
 use crate::core::search::matches_in_line;
 use crate::core::selection::{Span, selection_spans};
 use crate::core::width::{char_width, display_col};
+use crate::core::wrap::{WrapRow, cursor_in_rows, wrap_line};
 use crate::editor::Editor;
 use crate::editor::document::Document;
 use crate::editor::lsp_state::Severity;
@@ -59,7 +60,13 @@ pub fn render(
     } else {
         for row in 0..text_area.h {
             let line = view.top_line + usize::from(row);
-            draw_screen_row(&ctx, surface, row, line, view.left_col, true);
+            draw_screen_row(
+                &ctx,
+                surface,
+                row,
+                line,
+                RowWindow::unwrapped(view.left_col),
+            );
         }
         cursor_cell(&doc.text, view, body, opts.tab_width)
     };
@@ -84,41 +91,94 @@ struct ViewCtx<'a> {
     focused: bool,
 }
 
+/// How one buffer line maps onto one screen row.
+#[derive(Debug, Clone, Copy)]
+struct RowWindow {
+    /// First logical display column shown on this row.
+    col_start: usize,
+    /// Exclusive upper bound of logical display columns (`None` when unwrapped).
+    col_end: Option<usize>,
+    /// Screen columns before line text (hanging indent plus wrap indicator).
+    prefix_cols: usize,
+    /// Blank hanging-indent columns before the wrap indicator.
+    indent_cols: usize,
+    /// Columns reserved for the wrap indicator (0 when none).
+    indicator_cols: usize,
+    /// True for the first screen row of the buffer line.
+    first_subrow: bool,
+    /// True for the last screen row of the buffer line.
+    last_subrow: bool,
+}
+
+impl RowWindow {
+    /// Window for one unwrapped screen row starting at `left_col`.
+    const fn unwrapped(left_col: usize) -> Self {
+        Self {
+            col_start: left_col,
+            col_end: None,
+            prefix_cols: 0,
+            indent_cols: 0,
+            indicator_cols: 0,
+            first_subrow: true,
+            last_subrow: true,
+        }
+    }
+
+    /// Window for subrow `sub` of `total` wrapped rows.
+    const fn wrapped(row: WrapRow, sub: usize, total: usize) -> Self {
+        Self {
+            col_start: row.col_start,
+            col_end: Some(row.col_end),
+            prefix_cols: row.prefix_cols(),
+            indent_cols: row.indent_cols,
+            indicator_cols: row.indicator_cols,
+            first_subrow: sub == 0,
+            last_subrow: sub + 1 == total,
+        }
+    }
+
+    /// The slice of `body_row` that holds line text (after the wrap prefix).
+    fn text_rect(self, body_row: Rect) -> Rect {
+        let shift = u16::try_from(self.prefix_cols)
+            .unwrap_or(body_row.w)
+            .min(body_row.w);
+        Rect::new(body_row.x + shift, body_row.y, body_row.w - shift, 1)
+    }
+}
+
 /// Draw lines with `soft_wrap` on and return the primary cursor screen cell.
 fn render_wrapped(ctx: &ViewCtx<'_>, surface: &mut Surface, primary: usize) -> Option<(u16, u16)> {
-    let tab = ctx.editor.config.options.tab_width;
+    let opts = &ctx.editor.config.options;
     let body_w = usize::from(ctx.body.w).max(1);
+    let cfg = opts.wrap_config(body_w);
     let last = last_line(ctx.text);
     let p_line = ctx.text.char_to_line(primary);
-    let p_col = display_col(
-        ctx.text,
-        p_line,
-        primary - ctx.text.line_to_char(p_line),
-        tab,
-    );
+    let p_char_col = primary - ctx.text.line_to_char(p_line);
+    let p_col = display_col(ctx.text, p_line, p_char_col, opts.tab_width);
     let (mut screen_row, mut line, mut cursor) = (0u16, ctx.view.top_line, None);
     while screen_row < ctx.text_area.h {
         if line > last {
-            let y = ctx.text_area.y + screen_row;
-            surface.set_str(
-                ctx.gutter.x,
-                y,
-                "~",
-                ctx.editor.config.theme.tilde,
-                ctx.body.right(),
-            );
+            draw_tilde_row(ctx, surface, screen_row);
             screen_row += 1;
             continue;
         }
-        let line_w = display_col(ctx.text, line, line_len_no_eol(ctx.text, line), tab);
-        for sub in 0..line_w.max(1).div_ceil(body_w) {
+        let rows = wrap_line(ctx.text, line, cfg);
+        let cursor_pos = (line == p_line).then(|| cursor_in_rows(&rows, p_char_col, p_col, body_w));
+        for (sub, &row) in rows.iter().enumerate() {
             if screen_row >= ctx.text_area.h {
                 break;
             }
-            let start_col = sub * body_w;
-            draw_screen_row(ctx, surface, screen_row, line, start_col, sub == 0);
-            if line == p_line && p_col >= start_col && p_col < start_col + body_w {
-                let x = ctx.body.x + u16::try_from(p_col - start_col).unwrap_or(0);
+            draw_screen_row(
+                ctx,
+                surface,
+                screen_row,
+                line,
+                RowWindow::wrapped(row, sub, rows.len()),
+            );
+            if let Some((c_sub, cx)) = cursor_pos
+                && c_sub == sub
+            {
+                let x = ctx.body.x + u16::try_from(cx).unwrap_or(0);
                 cursor = Some((x, ctx.text_area.y + screen_row));
             }
             screen_row += 1;
@@ -128,14 +188,25 @@ fn render_wrapped(ctx: &ViewCtx<'_>, surface: &mut Surface, primary: usize) -> O
     cursor
 }
 
-/// Draw one screen row for `line`, starting at display column `start_col`.
+/// Draw one `~` filler row below the last buffer line.
+fn draw_tilde_row(ctx: &ViewCtx<'_>, surface: &mut Surface, screen_row: u16) {
+    let y = ctx.text_area.y + screen_row;
+    surface.set_str(
+        ctx.gutter.x,
+        y,
+        "~",
+        ctx.editor.config.theme.tilde,
+        ctx.body.right(),
+    );
+}
+
+/// Draw one screen row for `line` mapped by `win`.
 fn draw_screen_row(
     ctx: &ViewCtx<'_>,
     surface: &mut Surface,
     row: u16,
     line: usize,
-    start_col: usize,
-    first_subrow: bool,
+    win: RowWindow,
 ) {
     let theme = &ctx.editor.config.theme;
     let opts = &ctx.editor.config.options;
@@ -146,7 +217,7 @@ fn draw_screen_row(
         surface.set_str(ctx.gutter.x, y, "~", theme.tilde, ctx.body.right());
         return;
     }
-    if first_subrow {
+    if win.first_subrow {
         gutter::render(
             surface,
             ctx.doc,
@@ -158,12 +229,32 @@ fn draw_screen_row(
             ctx.cursor_line,
         );
     }
-    let has_sub = draw_line(ctx, surface, line, body_row, start_col);
+    draw_wrap_indicator(ctx, surface, body_row, win);
+    let has_sub = draw_line(ctx, surface, line, body_row, win);
     // Windows without the focus are not dimmed: the status line shows the focus.
     if !has_sub {
-        draw_syntax(ctx, surface, body_row, line, start_col);
+        draw_syntax(ctx, surface, body_row, line, win);
     }
-    draw_decorations(ctx, surface, body_row, y, line, start_col);
+    draw_decorations(ctx, surface, body_row, y, line, win);
+}
+
+/// Draw the continuation-row wrap indicator in `theme.wrap_indicator`.
+fn draw_wrap_indicator(ctx: &ViewCtx<'_>, surface: &mut Surface, body_row: Rect, win: RowWindow) {
+    if win.indicator_cols == 0 {
+        return;
+    }
+    let Some(ind) = ctx.editor.config.options.wrap_indicator.as_deref() else {
+        return;
+    };
+    let x = body_row.x + u16::try_from(win.indent_cols).unwrap_or(0);
+    let max_x = (body_row.x + u16::try_from(win.prefix_cols).unwrap_or(0)).min(body_row.right());
+    surface.set_str(
+        x,
+        body_row.y,
+        ind,
+        ctx.editor.config.theme.wrap_indicator,
+        max_x,
+    );
 }
 
 /// Apply cursorline, colorcolumn, indent guides, brackets, selections and search.
@@ -173,16 +264,17 @@ fn draw_decorations(
     body_row: Rect,
     y: u16,
     line: usize,
-    start_col: usize,
+    win: RowWindow,
 ) {
     let theme = &ctx.editor.config.theme;
     let opts = &ctx.editor.config.options;
     if opts.indent_guides {
-        draw_indent_guides(ctx, surface, body_row, line, start_col);
+        draw_indent_guides(ctx, surface, body_row, line, win);
     }
+    let cc_left = if opts.soft_wrap { 0 } else { win.col_start };
     if let Some(cc) = opts.colorcolumn
         && cc > 0
-        && let Some(dx) = (cc - 1).checked_sub(start_col)
+        && let Some(dx) = (cc - 1).checked_sub(cc_left)
         && dx < usize::from(body_row.w)
     {
         let x = body_row.x + u16::try_from(dx).unwrap_or(0);
@@ -194,14 +286,14 @@ fn draw_decorations(
             theme.cursorline,
         );
     }
-    draw_bracket_pair(ctx, surface, body_row, line, start_col);
+    draw_bracket_pair(ctx, surface, body_row, line, win);
     if ctx.focused {
-        draw_selections(ctx, surface, body_row, line, start_col);
-        draw_secondary_cursors(ctx, surface, body_row, line, start_col);
+        draw_selections(ctx, surface, body_row, line, win);
+        draw_secondary_cursors(ctx, surface, body_row, line, win);
     }
-    draw_search_matches(ctx, surface, body_row, line, start_col);
-    draw_diagnostic_undercurl(ctx, surface, body_row, line, start_col);
-    draw_inline_diagnostic(ctx, surface, body_row, line, start_col);
+    draw_search_matches(ctx, surface, body_row, line, win);
+    draw_diagnostic_undercurl(ctx, surface, body_row, line, win);
+    draw_inline_diagnostic(ctx, surface, body_row, line, win);
 }
 
 /// Apply `UNDERCURL` with severity underline color to diagnostics on `line`.
@@ -210,7 +302,7 @@ fn draw_diagnostic_undercurl(
     surface: &mut Surface,
     row: Rect,
     line: usize,
-    start_col: usize,
+    win: RowWindow,
 ) {
     let line_start = ctx.text.line_to_char(line);
     let line_end = line_end_char(ctx.text, line);
@@ -224,7 +316,7 @@ fn draw_diagnostic_undercurl(
         if s < end {
             let mut style = Style::new().add(Modifiers::UNDERCURL);
             style.underline_color = severity_style(theme, diag.severity).fg;
-            style_span(ctx, surface, row, (s, end), start_col, style);
+            style_span(ctx, surface, row, (s, end), win, style);
         }
     }
 }
@@ -235,8 +327,11 @@ fn draw_inline_diagnostic(
     surface: &mut Surface,
     row: Rect,
     line: usize,
-    start_col: usize,
+    win: RowWindow,
 ) {
+    if !win.last_subrow {
+        return;
+    }
     let show = match ctx.editor.config.options.inline_diagnostics {
         InlineDiagnostics::Off => false,
         InlineDiagnostics::CursorLine => ctx.focused && line == ctx.cursor_line,
@@ -254,13 +349,16 @@ fn draw_inline_diagnostic(
     let Some(diag) = worst else {
         return;
     };
+    let text_rect = win.text_rect(row);
     let tab = ctx.editor.config.options.tab_width;
     let end_col = display_col(ctx.text, line, line_len_no_eol(ctx.text, line), tab) + 2;
-    let Some(dx) = end_col.checked_sub(start_col) else {
+    let Some(dx) = end_col.checked_sub(win.col_start) else {
         return;
     };
-    let x = row.x.saturating_add(u16::try_from(dx).unwrap_or(u16::MAX));
-    if x + 3 >= row.right() {
+    let x = text_rect
+        .x
+        .saturating_add(u16::try_from(dx).unwrap_or(u16::MAX));
+    if x + 3 >= text_rect.right() {
         return;
     }
     let msg = diag.message.lines().next().unwrap_or("");
@@ -272,7 +370,7 @@ fn draw_inline_diagnostic(
     } else {
         style
     };
-    surface.set_str(x, row.y, &text, bg_style, row.right());
+    surface.set_str(x, text_rect.y, &text, bg_style, text_rect.right());
 }
 
 /// Highlight the cursor's bracket and its match when either falls on `line`.
@@ -281,7 +379,7 @@ fn draw_bracket_pair(
     surface: &mut Surface,
     body_row: Rect,
     line: usize,
-    start_col: usize,
+    win: RowWindow,
 ) {
     let Some((a, b)) = ctx.bracket_pair else {
         return;
@@ -289,7 +387,7 @@ fn draw_bracket_pair(
     let style = ctx.editor.config.theme.match_bracket;
     for pos in [a, b] {
         if ctx.text.char_to_line(pos) == line {
-            style_span(ctx, surface, body_row, (pos, pos + 1), start_col, style);
+            style_span(ctx, surface, body_row, (pos, pos + 1), win, style);
         }
     }
 }
@@ -300,13 +398,17 @@ fn draw_indent_guides(
     surface: &mut Surface,
     row: Rect,
     line: usize,
-    start_col: usize,
+    win: RowWindow,
 ) {
     let tab = ctx.editor.config.options.tab_width.max(1);
-    let indent = leading_indent(ctx.text, line, tab);
+    let (limit, start_col) = if win.first_subrow {
+        (leading_indent(ctx.text, line, tab), win.col_start)
+    } else {
+        (win.indent_cols, 0)
+    };
     let style = ctx.editor.config.theme.indent_guide;
     let mut col = 0;
-    while col < indent {
+    while col < limit {
         if col >= start_col && col - start_col < usize::from(row.w) {
             let x = row.x + u16::try_from(col - start_col).unwrap_or(0);
             surface.set_str(x, row.y, "│", style, row.right());
@@ -347,7 +449,7 @@ fn draw_selections(
     surface: &mut Surface,
     row: Rect,
     line: usize,
-    start_col: usize,
+    win: RowWindow,
 ) {
     let Mode::Visual(kind) = ctx.editor.mode else {
         return;
@@ -361,7 +463,7 @@ fn draw_selections(
                 row,
                 line,
                 span,
-                start_col,
+                win,
                 ctx.editor.config.theme.selection,
             );
         }
@@ -374,7 +476,7 @@ fn draw_search_matches(
     surface: &mut Surface,
     row: Rect,
     line: usize,
-    start_col: usize,
+    win: RowWindow,
 ) {
     let editor = ctx.editor;
     let last = editor
@@ -389,7 +491,7 @@ fn draw_search_matches(
                 surface,
                 row,
                 (start, end),
-                start_col,
+                win,
                 editor.config.theme.search_match,
             );
         }
@@ -402,7 +504,7 @@ fn draw_secondary_cursors(
     surface: &mut Surface,
     row: Rect,
     line: usize,
-    start_col: usize,
+    win: RowWindow,
 ) {
     let primary = ctx.view.cursors.primary_index();
     for (i, cursor) in ctx.view.cursors.iter().enumerate() {
@@ -413,7 +515,7 @@ fn draw_secondary_cursors(
                 surface,
                 row,
                 (pos, pos + 1),
-                start_col,
+                win,
                 ctx.editor.config.theme.secondary_cursor,
             );
         }
@@ -428,15 +530,19 @@ fn style_line_part(
     row: Rect,
     line: usize,
     span: Span,
-    start_col: usize,
+    win: RowWindow,
     style: Style,
 ) {
     let line_start = ctx.text.line_to_char(line);
     let line_end = line_end_char(ctx.text, line);
     let (start, end) = (span.start.max(line_start), span.end.min(line_end));
     if start < end {
-        style_span(ctx, surface, row, (start, end), start_col, style);
-    } else if span.start <= line_start && span.end > line_end && start_col == 0 {
+        style_span(ctx, surface, row, (start, end), win, style);
+    } else if span.start <= line_start
+        && span.end > line_end
+        && win.first_subrow
+        && win.col_start == 0
+    {
         surface.set_style(Rect::new(row.x, row.y, 1.min(row.w), 1), style);
     }
 }
@@ -447,22 +553,25 @@ fn style_span(
     surface: &mut Surface,
     row: Rect,
     (start, end): (usize, usize),
-    left: usize,
+    win: RowWindow,
     style: Style,
 ) {
     let tab = ctx.editor.config.options.tab_width;
+    let text_rect = win.text_rect(row);
     let line = ctx.text.char_to_line(start);
     let line_start = ctx.text.line_to_char(line);
-    let from = display_col(ctx.text, line, start - line_start, tab).max(left) - left;
-    let to = display_col(ctx.text, line, end - line_start, tab)
-        .saturating_sub(left)
-        .min(usize::from(row.w));
-    if to > from {
+    let from_col = display_col(ctx.text, line, start - line_start, tab).max(win.col_start);
+    let max_col = win
+        .col_end
+        .unwrap_or(usize::MAX)
+        .min(win.col_start.saturating_add(usize::from(text_rect.w)));
+    let to_col = display_col(ctx.text, line, end - line_start, tab).min(max_col);
+    if to_col > from_col {
         let (x, w) = (
-            u16::try_from(from).unwrap_or(0),
-            u16::try_from(to - from).unwrap_or(0),
+            u16::try_from(from_col - win.col_start).unwrap_or(0),
+            u16::try_from(to_col - from_col).unwrap_or(0),
         );
-        surface.set_style(Rect::new(row.x + x, row.y, w, 1), style);
+        surface.set_style(Rect::new(text_rect.x + x, text_rect.y, w, 1), style);
     }
 }
 
@@ -514,18 +623,11 @@ fn help_links(
 }
 
 /// Paint the syntax spans that touch `line`, each clipped to the line.
-fn draw_syntax(ctx: &ViewCtx<'_>, surface: &mut Surface, row: Rect, line: usize, start_col: usize) {
+fn draw_syntax(ctx: &ViewCtx<'_>, surface: &mut Surface, row: Rect, line: usize, win: RowWindow) {
     let (start, end) = (ctx.text.line_to_char(line), line_end_char(ctx.text, line));
     for &(s, e, style) in &ctx.highlights {
         if s < end && e > start && style != Style::new() {
-            style_span(
-                ctx,
-                surface,
-                row,
-                (s.max(start), e.min(end)),
-                start_col,
-                style,
-            );
+            style_span(ctx, surface, row, (s.max(start), e.min(end)), win, style);
         }
     }
 }
@@ -539,37 +641,43 @@ pub fn severity_style(theme: &crate::ui::theme::Theme, severity: Severity) -> St
     }
 }
 
-/// Draw the text of `line` into the one-row rect `row`, from display column
-/// `left_col`. Return true if live `:s` preview edits were drawn on this line.
+/// Draw the text of `line` into the one-row rect `row`, mapped by `win`.
+/// Return true if live `:s` preview edits were drawn on this line.
 fn draw_line(
     ctx: &ViewCtx<'_>,
     surface: &mut Surface,
     line: usize,
     row: Rect,
-    left_col: usize,
+    win: RowWindow,
 ) -> bool {
+    let text_rect = win.text_rect(row);
     if ctx.focused
         && !ctx.editor.sub_preview.is_empty()
         && let Some(segments) = preview_segments(ctx, line)
     {
-        draw_segments(ctx, surface, &segments, row, left_col);
+        let limit = if win.last_subrow { None } else { win.col_end };
+        draw_segments(ctx, surface, &segments, text_rect, win.col_start, limit);
         return true;
     }
     let line_start = ctx.text.line_to_char(line);
     let len = line_len_no_eol(ctx.text, line);
     let content = ctx.text.slice(line_start..line_start + len).to_string();
     let segs = [(content, Style::new())];
-    let col = draw_segments(ctx, surface, &segs, row, left_col);
+    let col = draw_segments(ctx, surface, &segs, text_rect, win.col_start, win.col_end);
     let opts = &ctx.editor.config.options;
-    if opts.show_whitespace && col >= left_col && ctx.text.line(line).chars().last() == Some('\n') {
-        let dx = u16::try_from(col - left_col).unwrap_or(u16::MAX);
-        if row.x.saturating_add(dx) < row.right() {
+    if win.last_subrow
+        && opts.show_whitespace
+        && col >= win.col_start
+        && ctx.text.line(line).chars().last() == Some('\n')
+    {
+        let dx = u16::try_from(col - win.col_start).unwrap_or(u16::MAX);
+        if text_rect.x.saturating_add(dx) < text_rect.right() {
             surface.set_str(
-                row.x + dx,
-                row.y,
+                text_rect.x + dx,
+                text_rect.y,
                 "⏎",
                 ctx.editor.config.theme.whitespace,
-                row.right(),
+                text_rect.right(),
             );
         }
     }
@@ -610,13 +718,15 @@ fn preview_segments(ctx: &ViewCtx<'_>, line: usize) -> Option<Vec<(String, Style
     Some(out)
 }
 
-/// Draw styled text segments by extended grapheme cluster starting at `left_col`.
+/// Draw styled text segments by extended grapheme cluster from `left_col`
+/// up to `col_end` (if bounded).
 fn draw_segments(
     ctx: &ViewCtx<'_>,
     surface: &mut Surface,
     segments: &[(String, Style)],
     row: Rect,
     left_col: usize,
+    col_end: Option<usize>,
 ) -> usize {
     let opts = &ctx.editor.config.options;
     let ws_style = ctx.editor.config.theme.whitespace;
@@ -624,6 +734,9 @@ fn draw_segments(
     let mut x = row.x;
     for (text, base_style) in segments {
         for g in text.graphemes(true) {
+            if col_end.is_some_and(|end| col >= end) {
+                return col;
+            }
             let w = grapheme_width(g, opts.tab_width, col);
             if col + w > left_col {
                 if col < left_col {

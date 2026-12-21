@@ -102,9 +102,23 @@ fn click_in_a_wrapped_line() {
     let mut h = Harness::with_size("|alpha beta gamma delta epsilon zeta\nsecond\n", 24, 8);
     h.app.editor.config.options.soft_wrap = true;
     h.app.render().expect("render");
+    // Row 0: "alpha beta gamma " (chars 0..17).
+    // Row 1: "↪ delta epsilon zeta" ("↪ " takes cols 0..2, 'd' is at col 2, 'e' at col 3).
+    mouse(&mut h, MouseKind::Down, 3, 1);
+    assert_eq!(pos(&h), 18, "second screen row after wrap indicator");
+    // Clicking on the wrap indicator clamps to the first char of that row ('d').
+    mouse(&mut h, MouseKind::Down, 0, 1);
+    assert_eq!(pos(&h), 17, "wrap indicator clamps to row start");
+
+    // With column wrapping (no linebreak or indicator), row 1 starts at body width.
+    let opts = &mut h.app.editor.config.options;
+    opts.linebreak = false;
+    opts.breakindent = false;
+    opts.wrap_indicator = None;
+    h.app.render().expect("render");
     let width = 24 - gutter(&h);
     mouse(&mut h, MouseKind::Down, 3, 1);
-    assert_eq!(pos(&h), usize::from(width) + 3, "second screen row");
+    assert_eq!(pos(&h), usize::from(width) + 3, "column-wrapped second row");
 }
 
 #[test]

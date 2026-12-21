@@ -784,13 +784,7 @@ impl Editor {
         for view in self.views.values_mut() {
             if let Some(doc) = self.docs.get(&view.doc) {
                 let gutter = View::gutter_width_for(doc, &opts);
-                view.scroll_to_cursor_opts(
-                    &doc.text,
-                    opts.scrolloff,
-                    opts.tab_width,
-                    gutter,
-                    opts.soft_wrap,
-                );
+                view.scroll_to_cursor_opts(&doc.text, &opts, gutter);
             }
         }
     }
@@ -824,13 +818,7 @@ impl Editor {
         let opts = self.config.options.clone();
         let (view, doc) = self.current_mut();
         let gutter = View::gutter_width_for(doc, &opts);
-        view.scroll_to_cursor_opts(
-            &doc.text,
-            opts.scrolloff,
-            opts.tab_width,
-            gutter,
-            opts.soft_wrap,
-        );
+        view.scroll_to_cursor_opts(&doc.text, &opts, gutter);
     }
 }
 

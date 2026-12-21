@@ -12,10 +12,13 @@
 //! A popup or the command line owns the mouse while it is open: the app
 //! ignores mouse events then.
 
+use ropey::Rope;
+
 use super::App;
 use crate::commands::scroll::scroll_lines;
-use crate::core::position::{clamp_normal, last_line, line_len_no_eol};
-use crate::core::width::{char_col_at_display, display_col};
+use crate::core::position::{clamp_normal, last_line};
+use crate::core::width::char_col_at_display;
+use crate::core::wrap::{WrapConfig, char_col_at_row_x, wrap_line};
 use crate::editor::Editor;
 use crate::editor::mode::{Mode, VisualKind};
 use crate::editor::view::{View, ViewId};
@@ -140,36 +143,29 @@ pub fn text_pos(editor: &Editor, id: ViewId, x: u16, y: u16) -> Option<usize> {
     let row = usize::from(y - body.y);
     let col = usize::from(x - body.x);
     let text = &doc.text;
-    let (line, display) = if opts.soft_wrap {
-        wrapped_cell(editor, view, row, col)
-    } else {
-        (view.top_line + row, view.left_col + col)
-    };
-    let line = line.min(last_line(text));
-    let chars = char_col_at_display(text, line, display, opts.tab_width);
+    if opts.soft_wrap {
+        let cfg = opts.wrap_config(usize::from(body.w));
+        return Some(wrapped_pos(text, view.top_line, row, col, cfg));
+    }
+    let line = (view.top_line + row).min(last_line(text));
+    let chars = char_col_at_display(text, line, view.left_col + col, opts.tab_width);
     Some(text.line_to_char(line) + chars)
 }
 
-/// The line and display column of screen row `row`, column `col` of a
-/// wrapped view. A line takes `ceil(width / body width)` rows, at least 1,
-/// as in `ui::editor_view`.
-fn wrapped_cell(editor: &Editor, view: &View, row: usize, col: usize) -> (usize, usize) {
-    let doc = &editor.docs[&view.doc];
-    let tab = editor.config.options.tab_width;
-    let (_, body) = view
-        .text_area()
-        .split_left(View::gutter_width_for(doc, &editor.config.options));
-    let width = usize::from(body.w).max(1);
-    let (mut line, mut left) = (view.top_line, row);
-    let last = last_line(&doc.text);
-    while line < last {
-        let w = display_col(&doc.text, line, line_len_no_eol(&doc.text, line), tab);
-        let rows = w.max(1).div_ceil(width);
-        if left < rows {
-            break;
+/// The char index under screen row `row`, body column `col` of a wrapped view,
+/// using the shared `core::wrap` layout.
+fn wrapped_pos(text: &Rope, top_line: usize, row: usize, col: usize, cfg: WrapConfig) -> usize {
+    let mut line = top_line;
+    let mut left = row;
+    let last = last_line(text);
+    loop {
+        let rows = wrap_line(text, line, cfg);
+        if left < rows.len() || line >= last {
+            let sub = left.min(rows.len() - 1);
+            let char_col = char_col_at_row_x(text, line, &rows, sub, col, cfg.tab_width);
+            return text.line_to_char(line) + char_col;
         }
-        left -= rows;
+        left -= rows.len();
         line += 1;
     }
-    (line, left * width + col)
 }

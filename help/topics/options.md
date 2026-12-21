@@ -10,6 +10,8 @@ good (|config|).
 |'relativenumber'|  `rnu`  relative line numbers
 |'cursorline'|      `cul`  highlight the cursor line
 |'wrap'|            `wrap` wrap long lines
+|'linebreak'|       `lbr`  wrap at word boundaries
+|'breakindent'|     `bri`  indent wrapped continuation rows
 |'list'|            `list` show whitespace
 |'indentguides'|    `ig`   vertical indent guides
 |'matchbrackets'|   `mb`   highlight matching brackets

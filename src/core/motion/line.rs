@@ -6,6 +6,7 @@ use super::{Motion, MotionKind, MotionResult, ViewInfo};
 use crate::core::cursor::Cursor;
 use crate::core::position::{clamp_normal, last_line, line_end_char, line_len_no_eol};
 use crate::core::width::{char_col_at_display, display_col};
+use crate::core::wrap::{WrapConfig, WrapRow, char_col_at_row_x, cursor_in_rows, wrap_line};
 
 /// `h`: move left by up to `n` grapheme clusters. Never leave the line.
 pub fn left(text: &Rope, pos: usize, n: usize) -> Option<usize> {
@@ -80,64 +81,60 @@ pub fn vertical_screen(
     if !view.soft_wrap || view.body_width == 0 {
         return vertical(text, cursor, n, down, tab);
     }
-    let w = view.body_width;
+    let cfg = view.wrap_config(tab);
     let pos = cursor.pos.min(text.len_chars());
     let mut line = text.char_to_line(pos).min(last_line(text));
-    let col = display_col(text, line, pos - text.line_to_char(line), tab);
-    let mut sub = col / w;
-    let x = cursor.want_col.unwrap_or(col) % w;
+    let char_col = pos - text.line_to_char(line);
+    let logical_col = display_col(text, line, char_col, tab);
+    let mut rows = wrap_line(text, line, cfg);
+    let (mut sub, cur_x) = cursor_in_rows(&rows, char_col, logical_col, view.body_width);
+    let want_x = cursor.want_col.unwrap_or(cur_x);
     let last = last_line(text);
     let mut moved = false;
     for _ in 0..n {
-        let Some((next_line, next_sub)) = step_screen_row(text, line, sub, down, tab, w, last)
-        else {
+        let Some((nl, ns, nr)) = step_screen_row(text, line, sub, &rows, down, cfg, last) else {
             break;
         };
-        (line, sub) = (next_line, next_sub);
+        (line, sub) = (nl, ns);
+        rows = nr.unwrap_or(rows);
         moved = true;
     }
-    if !moved {
-        return None;
-    }
-    let target_col = char_col_at_display(text, line, sub * w + x, tab);
+    let target_col = moved.then(|| char_col_at_row_x(text, line, &rows, sub, want_x, tab))?;
     Some(MotionResult {
         pos: clamp_normal(text, text.line_to_char(line) + target_col),
         kind: MotionKind::Exclusive,
-        want_col: Some(x),
+        want_col: Some(want_x),
     })
 }
 
-/// Move one visual row down or up, returning the next `(line, sub_row)`.
+/// Move one visual row down or up, returning `(line, sub_row, new_rows)`.
 fn step_screen_row(
     text: &Rope,
     line: usize,
     sub: usize,
+    rows: &[WrapRow],
     down: bool,
-    tab: usize,
-    w: usize,
+    cfg: WrapConfig,
     last: usize,
-) -> Option<(usize, usize)> {
+) -> Option<(usize, usize, Option<Vec<WrapRow>>)> {
     if down {
-        if sub + 1 < line_screen_rows(text, line, tab, w) {
-            Some((line, sub + 1))
+        if sub + 1 < rows.len() {
+            Some((line, sub + 1, None))
         } else if line < last {
-            Some((line + 1, 0))
+            let next = wrap_line(text, line + 1, cfg);
+            Some((line + 1, 0, Some(next)))
         } else {
             None
         }
     } else if sub > 0 {
-        Some((line, sub - 1))
+        Some((line, sub - 1, None))
     } else if line > 0 {
-        Some((line - 1, line_screen_rows(text, line - 1, tab, w) - 1))
+        let prev = wrap_line(text, line - 1, cfg);
+        let prev_sub = prev.len() - 1;
+        Some((line - 1, prev_sub, Some(prev)))
     } else {
         None
     }
-}
-
-/// Number of visual rows a buffer line uses at wrap width `w`.
-fn line_screen_rows(text: &Rope, line: usize, tab: usize, w: usize) -> usize {
-    let width = display_col(text, line, line_len_no_eol(text, line), tab);
-    width.max(1).div_ceil(w)
 }
 
 /// `0`: the first char of the line.

@@ -45,6 +45,42 @@ x:      0     1     2     3
 
 The caller expands tabs and shows control chars as `^X` before it calls `set_str`.
 
+### Smart soft wrap
+
+Code: `src/core/wrap.rs`, `src/ui/editor_view.rs`, `src/core/motion/line.rs`, `src/app/mouse.rs`,
+`src/editor/view.rs`.
+
+Column-based soft wrap splits a line at the right window edge, even in the middle of a word, and
+starts every continuation row at column 0. Smart soft wrap changes only how long lines display; it
+never modifies the buffer text:
+
+```text
+Column wrap:                           Smart soft wrap:
+  1     if let Some(config) = load_co    1     if let Some(config) =
+    nfig(path) && config.is_valid() {          ↪ load_config(path) &&
+  2         start(config);                     ↪ config.is_valid() {
+                                         2         start(config);
+```
+
+- **Word boundaries (`linebreak`):** `src/core/wrap.rs:wrap_line` breaks after the last whitespace
+  that fits on the row. If a single word is wider than the row, it falls back to a grapheme split.
+  Leading indentation on row 0 is never a break point, so an indented over-long word does not leave
+  a blank first row.
+- **Hanging indent (`breakindent`):** continuation rows repeat the line's leading indentation in
+  display columns. On narrow windows or deeply indented lines, the prefix is capped so text keeps
+  at least `min(20, ceil(body_width / 2))` columns (minimum 2 when the window permits).
+- **Wrap indicator (`wrap_indicator`):** continuation rows draw the indicator string (default `↪ `)
+  after the hanging indent in `Theme::wrap_indicator`.
+- **Single source of truth:** `src/core/wrap.rs:wrap_line`, `src/core/wrap.rs:cursor_in_rows`, and
+  `src/core/wrap.rs:char_col_at_row_x` drive `src/ui/editor_view.rs:render_wrapped`,
+  `src/core/motion/line.rs:vertical_screen` (`gj`/`gk`), `src/app/mouse.rs:text_pos`, and
+  `src/editor/view.rs:scroll_to_cursor_opts`.
+- **Decorations:** each wrapped row renders through a `RowWindow` with `(col_start, col_end,
+  prefix_cols)`. Syntax spans, visual selections, search matches, bracket matches, diagnostic
+  undercurls, and secondary cursors clip to `[col_start, col_end)` and shift right by
+  `prefix_cols`. Indent guides continue down the hanging indent, and inline diagnostics and `⏎`
+  markers draw on the last subrow only.
+
 ### Styles in layers
 
 Each part of a `Style` is optional. `None` means "keep the value below". The UI draws in layers,

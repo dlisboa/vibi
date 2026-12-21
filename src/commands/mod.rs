@@ -387,8 +387,10 @@ impl MotionInputs {
             .options
             .scrolloff
             .min(height.saturating_sub(1) / 2);
+        let opts = &editor.config.options;
+        let wrap_cfg = opts.wrap_config(body_width);
         Self {
-            tab_width: editor.config.options.tab_width,
+            tab_width: opts.tab_width,
             last_find: editor.last_find,
             search: editor
                 .search
@@ -400,7 +402,10 @@ impl MotionInputs {
                 height,
                 scrolloff,
                 body_width,
-                soft_wrap: editor.config.options.soft_wrap,
+                soft_wrap: opts.soft_wrap,
+                linebreak: wrap_cfg.linebreak,
+                breakindent: wrap_cfg.breakindent,
+                wrap_indicator_width: wrap_cfg.indicator_width,
             },
         }
     }

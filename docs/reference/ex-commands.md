@@ -83,6 +83,8 @@ These commands are in the code, but they are hidden: they do not run, and they a
 | `relativenumber` | `rnu` | off | Show relative line numbers |
 | `cursorline` | `cul` | on | Highlight the cursor line |
 | `wrap` | `wrap` | off | Wrap long lines across screen rows |
+| `linebreak` | `lbr` | on | Wrap at word boundaries when wrap is on |
+| `breakindent` | `bri` | on | Indent wrapped continuation rows to match the line |
 | `autopairs` | `ap` | on | Insert the closing bracket or quote when you type the opening one |
 | `mouse` | `mouse` | on | Use the mouse: click, drag and wheel |
 | `list` | `list` | off | Show whitespace markers (spaces, tabs, line breaks) |
@@ -100,6 +102,8 @@ These commands are in the code, but they are hidden: they do not run, and they a
 | `relativenumber` | `rnu` | on/off | Show relative line numbers |
 | `cursorline` | `cul` | on/off | Highlight the cursor line |
 | `wrap` | `wrap` | on/off | Wrap long lines across screen rows |
+| `linebreak` | `lbr` | on/off | Wrap at word boundaries when wrap is on |
+| `breakindent` | `bri` | on/off | Indent wrapped continuation rows to match the line |
 | `autopairs` | `ap` | on/off | Insert the closing bracket or quote when you type the opening one |
 | `mouse` | `mouse` | on/off | Use the mouse: click, drag and wheel |
 | `list` | `list` | on/off | Show whitespace markers (spaces, tabs, line breaks) |

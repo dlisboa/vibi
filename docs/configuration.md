@@ -54,6 +54,9 @@ flowchart LR
 | `show_whitespace` | `false` | Show spaces (`·`), tabs (`→`) and line breaks (`⏎`). |
 | `colorcolumn` | `None` | Highlight a 1-based vertical guide column. |
 | `soft_wrap` | `false` | Wrap long lines onto multiple screen rows (`gj`/`gk`). |
+| `linebreak` | `true` | Wrap at whitespace word boundaries when `soft_wrap` is on. |
+| `breakindent` | `true` | Align wrapped continuation rows with the line's leading indent. |
+| `wrap_indicator` | `Some("↪ ")` | Muted prefix drawn before wrapped continuation text (`None` hides it). |
 | `autopairs` | `true` | Typing `(`, `[`, `{`, `"`, `'` or `` ` `` also inserts the closing char. Typing the closing char moves over it. |
 | `mouse` | `true` | Click moves the cursor, drag selects, the wheel scrolls. Turn it off to give the mouse back to the terminal. |
 | `inline_diagnostics` | `CursorLine` | End-of-line `■ message`: `Off`, `CursorLine` or `All`. |
