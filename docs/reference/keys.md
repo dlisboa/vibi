@@ -127,6 +127,7 @@
 | `gU` | Uppercase (operator) |
 | `g_` | Last non-blank char of line |
 | `ga` | Show the code of the char under the cursor (ga) |
+| `gcc` | Toggle line comment (gcc) |
 | `gd` | Go to the definition (gd) |
 | `ge` | Previous word end |
 | `gg` | First line (or line N) |

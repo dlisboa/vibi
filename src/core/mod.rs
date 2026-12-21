@@ -5,6 +5,7 @@ pub mod autopair;
 pub mod case;
 pub mod changeset;
 pub mod chars;
+pub mod comment;
 pub mod cursor;
 pub mod grapheme;
 pub mod grid;

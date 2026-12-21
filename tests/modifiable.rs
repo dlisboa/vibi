@@ -69,7 +69,8 @@ fn read_only_file_refuses_insert_and_edits() {
     for keys in [
         "i", "a", "I", "A", "o", "O", "R", "x", "X", "D", "C", "siw)", "S(", "dd", "dw", "cw",
         "cc", ">>", "<<", "==", "gUw", "~", "rx", "J", "gJ", "p", "P", "u", "<C-r>", "<C-a>",
-        "<C-x>", "gi", "ds(", "siw(", "!!", "vd", "vc", "vU", "vp", "Vr-", "VJ", "V>", "<C-v>I",
+        "<C-x>", "gi", "gcc", "ds(", "siw(", "!!", "vd", "vc", "vU", "vp", "Vr-", "VJ", "V>",
+        "<C-v>I",
     ] {
         assert_refused(&mut h, keys);
     }
