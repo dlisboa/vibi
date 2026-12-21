@@ -6,7 +6,7 @@ task that removes it.
 | Issue | Planned fix |
 |---|---|
 | A blockwise yank is stored as charwise text, so `p` pastes it as lines of text, not as a block. | open |
-| A search pattern cannot cross a line break. | open |
+| A search pattern cannot cross a line break. | — (by design, [ADR 0015](adr/0015-single-line-search.md)) |
 | `:g` follows each marked line by the position of its start. If an earlier command deletes a marked line that `:g` has not reached yet, `:g` runs on the line that took its place. | open |
 | A count on an insert command (`3ihi<Esc>`) repeats only the typed text, not arrow keys in the session. `.` repeats the full session. | open |
 | `.` does not repeat a visual-mode command or a `/` search after an operator. | open |
