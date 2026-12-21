@@ -1,17 +1,17 @@
 cursor: Some((4, 0)) Block
-  1 fn main() {
   ╭─ goto ─────────────────────────────────────────────────────────────╮
   │ +  Newer text state, across undo  i  Insert where the last insert  │
-~ │ -  Older text state, across undo  J  Join the line below to this l │
+  │ -  Older text state, across undo  J  Join the line below to this l │
 ~ │ _  Last non-blank char of line    j  Down a screen line (gj)       │
 ~ │ a  Show the code of the char und  k  Up a screen line (gk)         │
 ~ │ C  Select every match of the wor  q  Format with the language serv │
-~ │ D  Go to the declaration (gD)     r  List the references in the qu │
-~ │ d  Go to the definition (gd)      U  Uppercase (operator)          │
-~ │ E  Previous WORD end              u  Lowercase (operator)          │
-~ │ e  Previous word end              v  Select the last visual select │
-~ │ g  First line (or line N)         y  Go to the type definition (gy │
-~ │ I  Go to the implementation (gI)  ~  Toggle case (operator)        │
+~ │ c  +comment                       r  List the references in the qu │
+~ │ D  Go to the declaration (gD)     U  Uppercase (operator)          │
+~ │ d  Go to the definition (gd)      u  Lowercase (operator)          │
+~ │ E  Previous WORD end              v  Select the last visual select │
+~ │ e  Previous word end              y  Go to the type definition (gy │
+~ │ g  First line (or line N)         ~  Toggle case (operator)        │
+~ │ I  Go to the implementation (gI)                                   │
 ~ ╰────────────────────────────────────────────────────────────────────╯
  NOR  [No Name]                                                 1:1 33%
 

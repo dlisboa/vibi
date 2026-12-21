@@ -77,6 +77,8 @@ pub struct Document {
     pub sign_column: bool,
     /// The syntax tree, for a language with a grammar (`crate::syntax`).
     pub syntax: Option<Syntax>,
+    /// The explicit LSP language id from `set_language`, if any.
+    language: Option<String>,
     /// For a help document (`:help`): its title. A help document is never
     /// modified, so `:q` closes it without a warning.
     pub help: Option<String>,
@@ -129,6 +131,7 @@ impl Document {
             git_branch: None,
             diff_marks: BTreeMap::new(),
             syntax: None,
+            language: None,
             saved_revision: 0,
         }
     }
@@ -186,22 +189,27 @@ impl Document {
         }
     }
 
-    /// The language id of this document, from its path and first line.
-    pub fn language(&self) -> Option<&'static str> {
-        let path = self.path.as_deref()?;
-        let first = self.text.line(0).to_string();
-        language_for(path, first.trim_end_matches('\n'))
-    }
-
     /// Parse the text with the grammar of `language` (an LSP language id).
     /// Return false if the language has a grammar but the text is too
     /// large for it.
     pub fn set_language(&mut self, language: Option<&str>) -> bool {
+        self.language = language.map(str::to_string);
         self.syntax = language.and_then(|l| Syntax::parse(&self.text, l));
         let has_grammar = language
             .and_then(crate::syntax::languages::for_id)
             .is_some();
         self.syntax.is_some() || !has_grammar
+    }
+
+    /// The LSP language id of the document, from `set_language` or from
+    /// the path and first line.
+    pub fn language(&self) -> Option<&str> {
+        if let Some(lang) = self.language.as_deref() {
+            return Some(lang);
+        }
+        let path = self.path.as_deref().unwrap_or(Path::new(""));
+        let first = self.text.line(0).to_string();
+        language_for(path, &first)
     }
 
     /// Undo one step. Return the cursors from before it.

@@ -16,7 +16,7 @@
 //! commands) work as usual. `:g` and `:normal` need no guard: each
 //! command or key that they run passes through the guard.
 
-use crate::commands::{Command, Operator, edit, insert, leader, lsp, normal, replace};
+use crate::commands::{Command, Operator, comment, edit, insert, leader, lsp, normal, replace};
 use crate::commands::{surround, visual};
 use crate::input::pending::Resolution;
 
@@ -41,6 +41,8 @@ pub static EDITS: &[&Command] = &[
     &edit::increment,
     &edit::decrement,
     &edit::insert_at_last_insert,
+    &comment::toggle_comment,
+    &comment::visual_toggle_comment,
     &insert::insert_before,
     &insert::insert_after,
     &insert::insert_line_start,

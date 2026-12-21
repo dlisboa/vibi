@@ -404,6 +404,7 @@ always shows the text that an operator changes.
 | `u` `U` `~` | lowercase, uppercase, toggle case |
 | `r{c}` | replace each char (not the line breaks) with `c` |
 | `J` | join the selected lines |
+| `gc` | toggle line comments on all selected lines (charwise, linewise, blockwise) |
 | `p` `P` | replace the selection with the register; the old text goes to the register |
 | `o` | go to the other end of the selection |
 | `I` `A` | block only: insert before or after the block on each line |
@@ -582,6 +583,7 @@ window as in vim. Thus `<C-o>` in a help window can go back to the file window.
 | `=` | Reindent operator. With a language server that can format a range, it formats the lines (`textDocument/rangeFormatting`). Else each line gets the indent of the first non-blank line above the range. |
 | `gq` | Format operator (`gq{motion}`, `gqq`, visual `gq`). With a language server that can format a range, it formats the lines. Else it reflows prose, comments, blockquotes and lists to `text_width` (or 80) via `src/core/reflow.rs:reflow_text`. |
 | `gJ` | Join without changing spaces or indent. |
+| `gcc` | Toggle line comments on `count` lines from the document language (`core::comment`). It strips doc-comment tokens (`///`, `//!`, `---`), keeps the common indent, skips blank lines, and uses one undo step. |
 | `R` | Replace mode: typed chars overwrite; at the end of a line they are added. `<BS>` restores the overwritten char. One undo step. |
 | `<C-a>` `<C-x>` | Add or subtract the count to the number at or after the cursor: decimal (with `-`) or hex (`0x`). |
 | `gi` | Insert where the last insert ended. |
