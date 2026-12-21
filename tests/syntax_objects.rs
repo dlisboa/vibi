@@ -1,4 +1,5 @@
 //! Syntax-aware `<C-9>`, text objects and function motions.
+#![cfg(feature = "static-grammars")]
 
 use std::path::PathBuf;
 

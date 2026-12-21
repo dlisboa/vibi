@@ -28,7 +28,7 @@ use crate::editor::editorconfig;
 use crate::editor::git::{self, DiffKind};
 use crate::editor::language::language_for;
 use crate::editor::lsp_state::{Diagnostic, DocLsp, InlayHint, LspChange};
-use crate::syntax::Syntax;
+use crate::syntax::{ParseOutcome, Syntax};
 
 /// A unique id for a document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -219,12 +219,27 @@ impl Document {
     /// Return false if the language has a grammar but the text is too
     /// large for it.
     pub fn set_language(&mut self, language: Option<&str>) -> bool {
+        self.apply_language(language) != Some(" (too large for syntax colors)".to_string())
+    }
+
+    /// Parse the text with the grammar of `language` and return an optional
+    /// status note for `Document::open` (too large, missing pack, or error).
+    fn apply_language(&mut self, language: Option<&str>) -> Option<String> {
         self.language = language.map(str::to_string);
-        self.syntax = language.and_then(|l| Syntax::parse(&self.text, l));
-        let has_grammar = language
-            .and_then(crate::syntax::languages::for_id)
-            .is_some();
-        self.syntax.is_some() || !has_grammar
+        self.syntax = None;
+        let lang = language?;
+        match Syntax::open(&self.text, lang) {
+            ParseOutcome::Parsed(syntax) => {
+                self.syntax = Some(syntax);
+                None
+            }
+            ParseOutcome::TooLarge => Some(" (too large for syntax colors)".to_string()),
+            ParseOutcome::NotInstalled(pack) => {
+                Some(format!(" (no {pack} grammar: :grammar install {pack})"))
+            }
+            ParseOutcome::LoadError(err) => Some(format!(" (grammar error: {err})")),
+            ParseOutcome::NoGrammar => None,
+        }
     }
 
     /// The LSP language id of the document, from `set_language` or from
@@ -645,11 +660,7 @@ fn finish_open_doc(id: DocId, path: &Path, raw: &str, ec: EditorConfig) -> (Docu
     doc.refresh_git_branch();
     crate::startup::mark("file: git branch read");
     let language = language_for(path, doc.text.line(0).to_string().trim_end_matches('\n'));
-    let note = if doc.set_language(language) {
-        ""
-    } else {
-        " (too large for syntax colors)"
-    };
+    let note = doc.apply_language(language).unwrap_or_default();
     let message = format!(
         "\"{}\" {}{note}{charset_note}",
         doc.display_name(),

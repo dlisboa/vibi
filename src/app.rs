@@ -13,6 +13,7 @@
 
 mod ex_requests;
 pub mod file_list;
+pub mod grammar_job;
 pub mod lsp;
 mod lsp_edits;
 mod lsp_features;
@@ -107,6 +108,10 @@ pub struct App<B: Backend> {
     events: Option<Sender<Event>>,
     /// Lists the files for the file picker. Tests put a fake here.
     pub file_lister: file_list::FileLister,
+    /// Running `:grammar install` worker, if any.
+    grammar_job: Option<crate::job::Job<grammar_job::GrammarEvent>>,
+    /// Counts `(installed, failed)` for the active `:grammar install` batch.
+    grammar_progress: (usize, usize),
 }
 
 impl<B: Backend> App<B> {
@@ -140,6 +145,8 @@ impl<B: Backend> App<B> {
             insert_ctrl_x: false,
             events: None,
             file_lister: file_list::FileLister::default(),
+            grammar_job: None,
+            grammar_progress: (0, 0),
         }
     }
 
@@ -156,12 +163,13 @@ impl<B: Backend> App<B> {
     pub fn settle(&mut self, timeout: Duration) -> bool {
         let end = Instant::now() + timeout;
         loop {
+            self.poll_grammar_job();
             self.layers.poll(self.clock.now());
             if let Some(at) = self.layers.deadline() {
                 self.clock.wait_until(at);
                 continue;
             }
-            if !self.layers.is_loading() {
+            if !self.layers.is_loading() && self.grammar_job.is_none() {
                 return true;
             }
             if Instant::now() >= end {
@@ -210,6 +218,7 @@ impl<B: Backend> App<B> {
         self.sync_lsp();
         self.layers.prune(&self.editor);
         self.layers.poll(self.clock.now());
+        self.poll_grammar_job();
     }
 
     fn dispatch(&mut self, event: Event) {
@@ -586,7 +595,19 @@ const HEADLESS_SETTLE: Duration = Duration::from_secs(10);
 /// # Errors
 ///
 /// Fails if stdin or stdout is not a terminal, or if a terminal call fails.
-pub fn run_in_terminal(mut editor: Editor) -> io::Result<()> {
+pub fn run_in_terminal(editor: Editor) -> io::Result<()> {
+    run_in_terminal_with(|| editor)
+}
+
+/// Run an editor built by `build_editor` in the real terminal until the
+/// user quits. `build_editor` (file read, grammar load, query compile and
+/// initial parse) runs concurrently with raw-mode setup and the terminal
+/// background probe so startup overlaps I/O wait with syntax work.
+///
+/// # Errors
+///
+/// Fails if stdin or stdout is not a terminal, or if a terminal call fails.
+pub fn run_in_terminal_with(build_editor: impl FnOnce() -> Editor + Send) -> io::Result<()> {
     if !sys::is_tty(0) || !sys::is_tty(1) {
         return Err(io::Error::other(
             "vibi needs a terminal on stdin and stdout",
@@ -595,16 +616,7 @@ pub fn run_in_terminal(mut editor: Editor) -> io::Result<()> {
     raw::install_panic_hook();
     let raw_mode = RawMode::enable()?;
     crate::startup::mark("terminal: raw mode on");
-    let mut out = io::stdout();
-    write!(
-        out,
-        "{ENTER_ALT_SCREEN}{ENABLE_BRACKETED_PASTE}{ENABLE_KEY_REPORTING}{ENABLE_FOCUS_EVENTS}{ENABLE_SCHEME_EVENTS}"
-    )?;
-    out.flush()?;
-    let size = sys::terminal_size();
-    crate::startup::mark("terminal: alternate screen entered");
-    let background = crate::term::probe::query_background();
-    crate::startup::mark("terminal: background color probed");
+    let (mut editor, size, background) = setup_terminal_and_editor(build_editor)?;
     let choice = editor.config.options.theme;
     editor.config.theme =
         crate::config::themes::resolve(&choice, background, crate::term::probe::appearance_is_dark);
@@ -627,6 +639,30 @@ pub fn run_in_terminal(mut editor: Editor) -> io::Result<()> {
     raw::restore_terminal();
     drop(raw_mode);
     result
+}
+
+/// Enter the alternate screen and probe the terminal background while
+/// `build_editor` reads files and parses syntax on a scoped thread.
+fn setup_terminal_and_editor(
+    build_editor: impl FnOnce() -> Editor + Send,
+) -> io::Result<(Editor, (u16, u16), Option<crate::ui::theme::Rgb>)> {
+    std::thread::scope(|scope| {
+        let handle = scope.spawn(build_editor);
+        let mut out = io::stdout();
+        write!(
+            out,
+            "{ENTER_ALT_SCREEN}{ENABLE_BRACKETED_PASTE}{ENABLE_KEY_REPORTING}{ENABLE_FOCUS_EVENTS}{ENABLE_SCHEME_EVENTS}"
+        )?;
+        out.flush()?;
+        let size = sys::terminal_size();
+        crate::startup::mark("terminal: alternate screen entered");
+        let background = crate::term::probe::query_background();
+        crate::startup::mark("terminal: background color probed");
+        let editor = handle
+            .join()
+            .map_err(|_| io::Error::other("editor initialization panicked"))?;
+        Ok((editor, size, background))
+    })
 }
 
 /// Run `editor` without a terminal: send `keys` (Vim notation), stop

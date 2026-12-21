@@ -193,6 +193,7 @@ fn every_line_fits_the_help_window() {
 }
 
 /// The style of the first cell of `needle` on the help screen.
+#[cfg(feature = "lang-markdown")]
 fn style_of(h: &Harness, needle: &str) -> vibi::ui::style::Style {
     let screen = h.screen();
     let (y, line) = screen
@@ -207,6 +208,7 @@ fn style_of(h: &Harness, needle: &str) -> vibi::ui::style::Style {
     cell.expect("a cell").style
 }
 
+#[cfg(feature = "lang-markdown")]
 #[test]
 fn help_text_is_highlighted() {
     let mut h = Harness::with_size("|", 80, 40);

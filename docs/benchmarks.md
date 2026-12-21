@@ -47,6 +47,23 @@ release (`tests/pickers.rs::picker_100k_items_under_16ms`). The picker keeps onl
 rows (`select_nth_unstable_by`, then a sort of 200), so the filter no longer sorts all matches.
 The file list and grep run on a worker thread, so their time does not count against a frame.
 
+## Runtime tree-sitter grammars (ADR 0015, 2026-12-20)
+
+| Measure | Static (`main`) | Runtime grammars | Delta |
+|---|---|---|---|
+| release binary | 12.95 MB | 2.91 MB | -77.5% (-10.04 MB) |
+| `cargo xtask bench` (PTY, `sample.rs`, highlighted) | 21.6 ms | 20.3 ms | -1.3 ms |
+| `--startuptime` (PTY, `sample.rs`, highlighted) | 21.8 ms | 14.5 ms | -7.3 ms (-33%) |
+| `--startuptime` (headless, `src/app.rs`, 25 KB) | 20.6 ms | 15.1 ms | -5.5 ms (-27%) |
+| `--startuptime` (headless, `README.md`, 2 layers) | 8.3 ms | 7.6 ms | -0.7 ms |
+| peak RSS, 10 MB file | 35.0 MB | 35.1 MB | +0.1 MB |
+
+Loading a warmed runtime pack (`dlopen` + `dlsym` + ABI check + read `highlights.scm`) takes
+0.25–0.35 ms. Moving grammars out of the binary drops the binary from 12.95 MB to 2.91 MB and
+eliminates paging in unused parse tables at startup. Concurrent query compilation and parsing
+(plus overlapping editor startup with the terminal background probe) further cuts time to the
+first highlighted frame.
+
 ## Find where startup time goes
 
 Run `vibi --startuptime startup.out FILE`. The file lists each step of the startup with its time

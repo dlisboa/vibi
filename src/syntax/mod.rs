@@ -14,9 +14,12 @@
 //! Parsing runs on the main thread. A file over `MAX_BYTES` gets no
 //! syntax tree.
 
+pub mod builder;
 mod inline;
 pub mod languages;
+pub mod loader;
 pub mod objects;
+pub mod registry;
 
 use std::ops::Range;
 
@@ -24,7 +27,7 @@ use ropey::Rope;
 use tree_sitter::{InputEdit, Parser, Point, QueryCursor, StreamingIterator, Tree};
 
 use crate::core::changeset::{ChangeSet, Op};
-use languages::{LanguageConfig, for_id};
+use languages::{LanguageConfig, LookupError, for_id_result};
 
 /// The largest file that gets a syntax tree (5 MB).
 pub const MAX_BYTES: usize = 5 << 20;
@@ -57,24 +60,79 @@ pub struct Highlight {
     pub capture: u32,
 }
 
+/// The result of trying to parse a document for a language id.
+#[derive(Debug)]
+pub enum ParseOutcome {
+    /// Parsed cleanly with an active syntax tree.
+    Parsed(Syntax),
+    /// The file exceeds [`MAX_BYTES`].
+    TooLarge,
+    /// A known catalog language whose pack is not installed yet.
+    NotInstalled(&'static str),
+    /// A pack is on disk but failed to load or compile.
+    LoadError(String),
+    /// A language with no grammar in the catalog or on disk.
+    NoGrammar,
+}
+
 impl Syntax {
     /// Parse `text` as the language with LSP id `language`. `None` for a
-    /// language without a grammar, or a text over `MAX_BYTES`.
+    /// language without an available grammar, or a text over `MAX_BYTES`.
     pub fn parse(text: &Rope, language: &str) -> Option<Syntax> {
+        match Self::open(text, language) {
+            ParseOutcome::Parsed(syntax) => Some(syntax),
+            _ => None,
+        }
+    }
+
+    /// Parse `text` as `language`, reporting why no syntax tree was built
+    /// so `Document::open` can tell the user when a grammar is missing.
+    pub fn open(text: &Rope, language: &str) -> ParseOutcome {
         if text.len_bytes() > MAX_BYTES {
-            return None;
+            return if languages::for_id(language).is_some() {
+                ParseOutcome::TooLarge
+            } else {
+                ParseOutcome::NoGrammar
+            };
         }
-        let config = for_id(language)?;
-        config.query()?;
+        let config = match for_id_result(language) {
+            Ok(config) => config,
+            Err(LookupError::Unknown) => return ParseOutcome::NoGrammar,
+            Err(LookupError::NotInstalled(pack)) => return ParseOutcome::NotInstalled(pack),
+            Err(LookupError::Load(err)) => return ParseOutcome::LoadError(err.to_string()),
+        };
         if crate::startup::is_on() {
-            crate::startup::mark(&format!("syntax: {language} grammar and queries loaded"));
+            crate::startup::mark(&format!("syntax: {language} grammar loaded"));
         }
-        let mut parser = Parser::new();
-        parser.set_language(&config.language).ok()?;
-        let tree = parse_rope(&mut parser, text, None)?;
-        if crate::startup::is_on() {
-            crate::startup::mark(&format!("syntax: {language} text parsed"));
+        match Self::parse_with_config(text, config, language) {
+            Some(syntax) => ParseOutcome::Parsed(syntax),
+            None => {
+                ParseOutcome::LoadError(format!("{language} highlight query failed to compile"))
+            }
         }
+    }
+
+    /// Parse `text` with a resolved `LanguageConfig`.
+    ///
+    /// On the first load of a grammar, overlaps highlight query compilation
+    /// with parsing (for files >= 4 KB) and with Markdown's inline query
+    /// compilation so startup pays only the slower step.
+    pub fn parse_with_config(
+        text: &Rope,
+        config: &'static LanguageConfig,
+        language: &str,
+    ) -> Option<Syntax> {
+        let has_inline = config.inline_language().is_some();
+        let overlap = !config.has_compiled_query() && (has_inline || text.len_bytes() >= 4096);
+        let (parser, tree) = if overlap {
+            compile_and_parse_parallel(text, config, language, has_inline)?
+        } else {
+            config.query()?;
+            mark_if_on(language, "query compiled");
+            let (parser, tree) = parse_new(text, config)?;
+            mark_if_on(language, "text parsed");
+            (parser, tree)
+        };
         let mut syntax = Syntax {
             config,
             parser,
@@ -272,6 +330,46 @@ pub fn canonical_scope(name: &'static str) -> &'static str {
         "escape" => "string.escape",
         other => other,
     }
+}
+
+/// Record a syntax startup mark when `--startuptime` is enabled.
+fn mark_if_on(language: &str, step: &str) {
+    if crate::startup::is_on() {
+        crate::startup::mark(&format!("syntax: {language} {step}"));
+    }
+}
+
+/// Create a fresh parser for `config` and parse `text`.
+fn parse_new(text: &Rope, config: &'static LanguageConfig) -> Option<(Parser, Tree)> {
+    let mut parser = Parser::new();
+    parser.set_language(&config.language).ok()?;
+    let tree = parse_rope(&mut parser, text, None)?;
+    Some((parser, tree))
+}
+
+/// Compile the main highlight query, optional inline query, and initial
+/// syntax tree concurrently.
+fn compile_and_parse_parallel(
+    text: &Rope,
+    config: &'static LanguageConfig,
+    language: &str,
+    has_inline: bool,
+) -> Option<(Parser, Tree)> {
+    std::thread::scope(|scope| {
+        let inline_job = has_inline.then(|| scope.spawn(|| config.inline_query()));
+        let parse_job = scope.spawn(|| {
+            let parsed = parse_new(text, config);
+            mark_if_on(language, "text parsed");
+            parsed
+        });
+        let query_ok = config.query().is_some();
+        mark_if_on(language, "query compiled");
+        let parsed = parse_job.join().ok().flatten();
+        if let Some(job) = inline_job {
+            let _ = job.join();
+        }
+        query_ok.then_some(parsed).flatten()
+    })
 }
 
 /// Parse `text`, reading it chunk by chunk.

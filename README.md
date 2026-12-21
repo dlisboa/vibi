@@ -53,7 +53,7 @@ popup, multiple cursors, syntax-aware selection widening, and a good-looking def
 | **vi, for real** | Operators and motions, text objects, visual modes (`v`, `V`, `<C-v>`), registers, macros, dot repeat, marks, the jump list. |
 | **Windows** | `:sp`, `:vsp`, `<C-w>`, or `<Space>w`: several views of one buffer. |
 | **LSP built in** | Definition, references, hover, rename, code actions, completion, diagnostics, formatting. It starts the server if it is on your `PATH` (`rust-analyzer`, `gopls`, `typescript-language-server`, `pyright`, `clangd`, `ruby-lsp` and more). `vibi --health` lists them. |
-| **Syntax colors** | tree-sitter for Rust, TOML, Markdown, JSON, Python, JavaScript, TypeScript, Go, Bash, Fish, C, Lua, HTML, CSS, YAML, Ruby and Dockerfile. |
+| **Syntax colors** | tree-sitter grammars loaded at run time (`:grammar install` or `cargo xtask grammars`) for Rust, TOML, Markdown, JSON, Python, JavaScript, TypeScript, Go, Bash, Fish, C, Lua, HTML, CSS, YAML, Ruby, Dockerfile and custom packs. |
 | **Surround** | `ys`, `ds`, `cs` and visual `S`, without a plugin. |
 | **Multiple cursors** | `<C-n>` picks the next match, `<A-n>` picks them all, `<A-j>` adds a cursor below. |
 | **Widen the selection** | `<C-9>` (or `<A-o>`) grows the selection by syntax node, `<C-0>` (or `<A-i>`) shrinks it. |
@@ -61,7 +61,7 @@ popup, multiple cursors, syntax-aware selection widening, and a good-looking def
 | **Pickers** | Fuzzy pickers for files, recent files, buffers, symbols, diagnostics, the jump list and live grep, with a highlighted preview. |
 | **Live `:s`** | See the substitution on screen while you type it. |
 | **Looks good by default** | Dark and light themes that follow your terminal. No Nerd Fonts, no setup. |
-| **Fast and small** | About 20 ms to the first frame on a Rust file. A 10 MB file takes 35 MB of memory. |
+| **Fast and small** | 2.9 MB binary; ~15 ms (`--startuptime`) to the first highlighted frame on a Rust file. A 10 MB file takes 35 MB of memory. |
 
 Built on a rope (`ropey`) with changesets and an undo history, a hand-written terminal layer, and
 very few dependencies.
@@ -74,6 +74,7 @@ You need a Rust toolchain and the Xcode command-line tools.
 git clone https://github.com/dlisboa/vibi
 cd vibi
 cargo build --release
+cargo xtask grammars     # build runtime tree-sitter packs (or run :grammar install inside vibi)
 ./target/release/vibi src/main.rs
 ```
 

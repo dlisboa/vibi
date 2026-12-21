@@ -30,12 +30,15 @@ fn markdown_render_code_block() {
     let heading_span = &lines[0].spans[0];
     assert!(heading_span.style.mods.contains(Modifiers::BOLD));
 
-    let fn_span = lines
-        .iter()
-        .flat_map(|l| &l.spans)
-        .find(|s| s.text == "fn")
-        .expect("highlighted `fn` span");
-    assert_eq!(fn_span.style.fg, theme.get("keyword").fg);
+    #[cfg(feature = "lang-rust")]
+    {
+        let fn_span = lines
+            .iter()
+            .flat_map(|l| &l.spans)
+            .find(|s| s.text == "fn")
+            .expect("highlighted `fn` span");
+        assert_eq!(fn_span.style.fg, theme.get("keyword").fg);
+    }
 }
 
 /// The text rows of rendered Markdown, without the rules.

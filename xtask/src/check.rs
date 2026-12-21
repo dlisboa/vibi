@@ -22,6 +22,23 @@ pub fn run() -> Result<(), String> {
         "-D",
         "warnings",
     ])?;
+    cargo(&[
+        "clippy",
+        "--workspace",
+        "--all-targets",
+        "--features",
+        "static-grammars",
+        "--",
+        "-D",
+        "warnings",
+    ])?;
+    cargo(&[
+        "test",
+        "--workspace",
+        "--features",
+        "static-grammars",
+        "--quiet",
+    ])?;
     cargo(&["test", "--workspace", "--quiet"])?;
     check_doc_references()?;
     docs::check_up_to_date()?;

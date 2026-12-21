@@ -132,12 +132,14 @@ fn editor_with(files: &Files) -> Editor {
 
 /// Start the editor in the terminal.
 fn edit(files: &Files) -> Result<(), String> {
-    vibi::app::run_in_terminal(editor_with(files)).map_err(|e| e.to_string())
+    vibi::app::run_in_terminal_with(|| editor_with(files)).map_err(|e| e.to_string())
 }
 
-/// `vibi --health`: print the language servers and their roots for the
-/// working directory.
+/// `vibi --health`: print the tree-sitter grammar packs, then the
+/// language servers and their roots for the working directory.
 fn health() -> Result<bool, String> {
+    let dir = vibi::syntax::loader::grammars_dir();
+    println!("{}", vibi::syntax::registry::health(dir.as_deref()));
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     let root = vibi::editor::root::project_root(None, &cwd);
     let config = Config::load().lsp;

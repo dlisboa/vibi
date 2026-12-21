@@ -170,6 +170,7 @@ fn ctrl_o_returns_from_the_file_picker() {
     assert_eq!((name(&h), line(&h)), ("a.txt".into(), 2));
 }
 
+#[cfg(feature = "lang-rust")]
 #[test]
 fn ctrl_o_returns_from_the_symbol_picker() {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sample.rs");
