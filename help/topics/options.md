@@ -19,5 +19,6 @@ good (|config|).
 |'autopairs'|       `ap`   insert closing brackets and quotes
 |'mouse'|           `mouse` click, drag and wheel
 |'editorconfig'|    `ec`   load and apply .editorconfig files
+|'inlayhints'|      `ih`   show LSP inlay hints inline
 
 `:set` alone lists the on/off options and whether each is on or off.

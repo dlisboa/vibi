@@ -153,6 +153,7 @@ pub fn from_palette(p: &Palette) -> Theme {
         diff_change: Style::new().fg(rgb(p.blue)),
         diff_delete: Style::new().fg(rgb(p.red)),
         preview: Style::new().bg(mix(p.bg, p.green, 0.28)).bold(),
+        inlay_hint: Style::new().fg(rgb(p.comment)).italic(),
     }
 }
 
@@ -218,6 +219,13 @@ fn syntax_scopes(p: &Palette) -> Vec<(&'static str, Style)> {
             Style {
                 mods: Modifiers::ITALIC,
                 ..fg(p.yellow)
+            },
+        ),
+        (
+            "ui.virtual.inlay-hint",
+            Style {
+                mods: Modifiers::ITALIC,
+                ..fg(p.comment)
             },
         ),
     ]

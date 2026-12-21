@@ -7,6 +7,7 @@ mod arglist;
 pub mod document;
 pub mod editorconfig;
 pub mod git;
+pub mod inlay;
 pub mod jumplist;
 pub mod language;
 pub mod layout;
@@ -273,6 +274,10 @@ pub struct Editor {
     pub lsp_requests: Vec<lsp_state::LspRequest>,
     /// Active LSP progress notification for the status line spinner.
     pub lsp_activity: LspActivity,
+    /// Temporary inlay-hint visibility override (`<Space>i`). Flips
+    /// `Options::inlay_hints` without changing the saved setting; `<Esc>`
+    /// or `:set inlayhints` resets it.
+    pub inlay_hints_override: bool,
     /// Planned `:s` edits previewed in place while typing in command-line mode.
     pub sub_preview: Vec<crate::core::changeset::Edit>,
     /// True when vibi started with no file and the start screen is visible.
@@ -345,6 +350,7 @@ impl Editor {
             picker_request: None,
             lsp_requests: Vec::new(),
             lsp_activity: LspActivity::default(),
+            inlay_hints_override: false,
             sub_preview: Vec::new(),
             show_start_screen: false,
             recent_files: Vec::new(),
@@ -488,6 +494,12 @@ impl Editor {
         let (doc, _) = open_with_root(id, path, self.config.options.editorconfig)?;
         self.docs.insert(id, doc);
         Ok(id)
+    }
+
+    /// True if inlay hints are currently visible (the configured option
+    /// flipped by the temporary `<Space>i` override).
+    pub fn inlay_hints_active(&self) -> bool {
+        self.config.options.inlay_hints ^ self.inlay_hints_override
     }
 
     /// True if the current document has a language server.
@@ -785,11 +797,24 @@ impl Editor {
         }
         self.update_sign_columns();
         let opts = self.config.options.clone();
+        let show_inlay = self.inlay_hints_active();
         for view in self.views.values_mut() {
             if let Some(doc) = self.docs.get(&view.doc) {
                 let gutter = View::gutter_width_for(doc, &opts);
                 let tab = doc.effective_tab_width(&opts);
-                view.scroll_to_cursor_opts(&doc.text, opts.scrolloff, tab, gutter, opts.soft_wrap);
+                let hints = if show_inlay {
+                    doc.inlay_hints.as_slice()
+                } else {
+                    &[]
+                };
+                view.scroll_to_cursor_inlay(
+                    &doc.text,
+                    hints,
+                    opts.scrolloff,
+                    tab,
+                    gutter,
+                    opts.soft_wrap,
+                );
             }
         }
     }
@@ -821,10 +846,23 @@ impl Editor {
     /// view otherwise scrolls only before the next frame.
     pub fn scroll_focused(&mut self) {
         let opts = self.config.options.clone();
+        let show_inlay = self.inlay_hints_active();
         let (view, doc) = self.current_mut();
         let gutter = View::gutter_width_for(doc, &opts);
         let tab = doc.effective_tab_width(&opts);
-        view.scroll_to_cursor_opts(&doc.text, opts.scrolloff, tab, gutter, opts.soft_wrap);
+        let hints = if show_inlay {
+            doc.inlay_hints.as_slice()
+        } else {
+            &[]
+        };
+        view.scroll_to_cursor_inlay(
+            &doc.text,
+            hints,
+            opts.scrolloff,
+            tab,
+            gutter,
+            opts.soft_wrap,
+        );
     }
 
     /// Effective tab width for `doc`: `.editorconfig`, buffer-local override,

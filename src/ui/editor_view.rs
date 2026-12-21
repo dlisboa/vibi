@@ -18,10 +18,13 @@ use crate::core::position::{last_line, line_end_char, line_len_no_eol};
 use crate::core::rect::Rect;
 use crate::core::search::matches_in_line;
 use crate::core::selection::{Span, selection_spans};
-use crate::core::width::{char_width, display_col};
+use crate::core::width::char_width;
 use crate::editor::Editor;
 use crate::editor::document::Document;
-use crate::editor::lsp_state::Severity;
+use crate::editor::inlay::{
+    LinePiece, hints_on_line, line_layout, visual_col_at, visual_line_width, visual_spans,
+};
+use crate::editor::lsp_state::{InlayHint, Severity};
 use crate::editor::mode::Mode;
 use crate::editor::view::View;
 
@@ -53,6 +56,7 @@ pub fn render(
         cursor_line: doc.text.char_to_line(primary),
         bracket_pair,
         focused,
+        show_inlay: editor.inlay_hints_active(),
     };
     let cursor = if opts.soft_wrap && body.w > 0 {
         render_wrapped(&ctx, surface, primary)
@@ -61,7 +65,7 @@ pub fn render(
             let line = view.top_line + usize::from(row);
             draw_screen_row(&ctx, surface, row, line, view.left_col, true);
         }
-        cursor_cell(&doc.text, view, body, doc.effective_tab_width(opts))
+        cursor_cell(&ctx)
     };
     statusline::render(editor, view, doc, surface, focused);
     cursor
@@ -82,6 +86,34 @@ struct ViewCtx<'a> {
     /// Matching bracket positions `(cursor, partner)` when `match_brackets` is on.
     bracket_pair: Option<(usize, usize)>,
     focused: bool,
+    show_inlay: bool,
+}
+
+impl<'a> ViewCtx<'a> {
+    fn line_hints(&self, line: usize) -> &'a [InlayHint] {
+        if self.show_inlay {
+            hints_on_line(self.text, line, &self.doc.inlay_hints)
+        } else {
+            &[]
+        }
+    }
+}
+
+/// One styled text run fed to `draw_segments`.
+struct Segment {
+    text: String,
+    style: Style,
+    is_virtual: bool,
+}
+
+impl Segment {
+    fn real(text: String, style: Style) -> Self {
+        Self {
+            text,
+            style,
+            is_virtual: false,
+        }
+    }
 }
 
 /// Draw lines with `soft_wrap` on and return the primary cursor screen cell.
@@ -90,10 +122,11 @@ fn render_wrapped(ctx: &ViewCtx<'_>, surface: &mut Surface, primary: usize) -> O
     let body_w = usize::from(ctx.body.w).max(1);
     let last = last_line(ctx.text);
     let p_line = ctx.text.char_to_line(primary);
-    let p_col = display_col(
+    let p_col = visual_col_at(
         ctx.text,
         p_line,
         primary - ctx.text.line_to_char(p_line),
+        ctx.line_hints(p_line),
         tab,
     );
     let (mut screen_row, mut line, mut cursor) = (0u16, ctx.view.top_line, None);
@@ -110,7 +143,7 @@ fn render_wrapped(ctx: &ViewCtx<'_>, surface: &mut Surface, primary: usize) -> O
             screen_row += 1;
             continue;
         }
-        let line_w = display_col(ctx.text, line, line_len_no_eol(ctx.text, line), tab);
+        let line_w = visual_line_width(ctx.text, line, ctx.line_hints(line), tab);
         for sub in 0..line_w.max(1).div_ceil(body_w) {
             if screen_row >= ctx.text_area.h {
                 break;
@@ -255,7 +288,7 @@ fn draw_inline_diagnostic(
         return;
     };
     let tab = ctx.doc.effective_tab_width(&ctx.editor.config.options);
-    let end_col = display_col(ctx.text, line, line_len_no_eol(ctx.text, line), tab) + 2;
+    let end_col = visual_line_width(ctx.text, line, ctx.line_hints(line), tab) + 2;
     let Some(dx) = end_col.checked_sub(start_col) else {
         return;
     };
@@ -456,16 +489,19 @@ fn style_span(
     let tab = ctx.doc.effective_tab_width(&ctx.editor.config.options);
     let line = ctx.text.char_to_line(start);
     let line_start = ctx.text.line_to_char(line);
-    let from = display_col(ctx.text, line, start - line_start, tab).max(left) - left;
-    let to = display_col(ctx.text, line, end - line_start, tab)
-        .saturating_sub(left)
-        .min(usize::from(row.w));
-    if to > from {
-        let (x, w) = (
-            u16::try_from(from).unwrap_or(0),
-            u16::try_from(to - from).unwrap_or(0),
-        );
-        surface.set_style(Rect::new(row.x + x, row.y, w, 1), style);
+    let line_len = line_len_no_eol(ctx.text, line);
+    let s = (start - line_start).min(line_len);
+    let e = (end - line_start).min(line_len);
+    for (vis_from, vis_to) in visual_spans(ctx.text, line, s, e, ctx.line_hints(line), tab) {
+        let from = vis_from.max(left) - left;
+        let to = vis_to.saturating_sub(left).min(usize::from(row.w));
+        if to > from {
+            let (x, w) = (
+                u16::try_from(from).unwrap_or(0),
+                u16::try_from(to - from).unwrap_or(0),
+            );
+            surface.set_style(Rect::new(row.x + x, row.y, w, 1), style);
+        }
     }
 }
 
@@ -558,10 +594,7 @@ fn draw_line(
         draw_segments(ctx, surface, &segments, row, left_col);
         return true;
     }
-    let line_start = ctx.text.line_to_char(line);
-    let len = line_len_no_eol(ctx.text, line);
-    let content = ctx.text.slice(line_start..line_start + len).to_string();
-    let segs = [(content, Style::new())];
+    let segs = line_segments(ctx, line);
     let col = draw_segments(ctx, surface, &segs, row, left_col);
     let opts = &ctx.editor.config.options;
     if opts.show_whitespace && col >= left_col && ctx.text.line(line).chars().last() == Some('\n') {
@@ -579,8 +612,46 @@ fn draw_line(
     false
 }
 
+/// Build real-text and virtual inlay-hint segments for `line`.
+fn line_segments(ctx: &ViewCtx<'_>, line: usize) -> Vec<Segment> {
+    let line_start = ctx.text.line_to_char(line);
+    let line_hints = ctx.line_hints(line);
+    if line_hints.is_empty() {
+        let len = line_len_no_eol(ctx.text, line);
+        return vec![Segment {
+            text: ctx.text.slice(line_start..line_start + len).to_string(),
+            style: Style::new(),
+            is_virtual: false,
+        }];
+    }
+    let hint_style = ctx.editor.config.theme.inlay_hint;
+    let tab = ctx.doc.effective_tab_width(&ctx.editor.config.options);
+    line_layout(ctx.text, line, line_hints, tab)
+        .into_iter()
+        .map(|piece| match piece {
+            LinePiece::Text {
+                char_start,
+                char_end,
+                ..
+            } => Segment {
+                text: ctx
+                    .text
+                    .slice(line_start + char_start..line_start + char_end)
+                    .to_string(),
+                style: Style::new(),
+                is_virtual: false,
+            },
+            LinePiece::Hint { text, .. } => Segment {
+                text,
+                style: hint_style,
+                is_virtual: true,
+            },
+        })
+        .collect()
+}
+
 /// Build `(text, style)` pieces for `line` with planned `:s` edits applied in memory.
-fn preview_segments(ctx: &ViewCtx<'_>, line: usize) -> Option<Vec<(String, Style)>> {
+fn preview_segments(ctx: &ViewCtx<'_>, line: usize) -> Option<Vec<Segment>> {
     let start = ctx.text.line_to_char(line);
     let end = line_end_char(ctx.text, line);
     let line_edits: Vec<_> = ctx
@@ -596,19 +667,24 @@ fn preview_segments(ctx: &ViewCtx<'_>, line: usize) -> Option<Vec<(String, Style
     let mut at = start;
     let style = ctx.editor.config.theme.preview;
     for edit in line_edits {
-        let s = edit.start.max(at).min(end);
-        let e = edit.end.min(end);
+        let (s, e) = (edit.start.max(at).min(end), edit.end.min(end));
         if s > at {
-            out.push((ctx.text.slice(at..s).to_string(), Style::new()));
+            out.push(Segment::real(
+                ctx.text.slice(at..s).to_string(),
+                Style::new(),
+            ));
         }
         let rep = edit.text.as_deref().unwrap_or("").replace('\n', "⏎");
         if !rep.is_empty() {
-            out.push((rep, style));
+            out.push(Segment::real(rep, style));
         }
         at = e;
     }
     if at < end {
-        out.push((ctx.text.slice(at..end).to_string(), Style::new()));
+        out.push(Segment::real(
+            ctx.text.slice(at..end).to_string(),
+            Style::new(),
+        ));
     }
     Some(out)
 }
@@ -617,7 +693,7 @@ fn preview_segments(ctx: &ViewCtx<'_>, line: usize) -> Option<Vec<(String, Style
 fn draw_segments(
     ctx: &ViewCtx<'_>,
     surface: &mut Surface,
-    segments: &[(String, Style)],
+    segments: &[Segment],
     row: Rect,
     left_col: usize,
 ) -> usize {
@@ -626,20 +702,21 @@ fn draw_segments(
     let ws_style = ctx.editor.config.theme.whitespace;
     let mut col = 0usize;
     let mut x = row.x;
-    for (text, base_style) in segments {
-        for g in text.graphemes(true) {
+    for seg in segments {
+        let show_ws = opts.show_whitespace && !seg.is_virtual;
+        for g in seg.text.graphemes(true) {
             let w = grapheme_width(g, tab, col);
             if col + w > left_col {
                 if col < left_col {
                     let pad = " ".repeat(col + w - left_col);
-                    x = surface.set_str(x, row.y, &pad, *base_style, row.right());
+                    x = surface.set_str(x, row.y, &pad, seg.style, row.right());
                 } else if g.chars().count() == 1 {
                     let c = g.chars().next().unwrap_or(' ');
-                    let (shown, st) = cell_text(c, w, opts.show_whitespace, ws_style);
-                    x = surface.set_str(x, row.y, &shown, base_style.patch(st), row.right());
+                    let (shown, st) = cell_text(c, w, show_ws, ws_style);
+                    x = surface.set_str(x, row.y, &shown, seg.style.patch(st), row.right());
                 } else {
                     let wu = u16::try_from(w).unwrap_or(1);
-                    x = surface.set_grapheme(x, row.y, g, wu, *base_style, row.right());
+                    x = surface.set_grapheme(x, row.y, g, wu, seg.style, row.right());
                 }
             }
             col += w;
@@ -668,17 +745,24 @@ fn cell_text(c: char, w: usize, show_ws: bool, ws_style: Style) -> (String, Styl
 }
 
 /// The screen cell of the primary cursor, if it is inside `body`.
-fn cursor_cell(text: &Rope, view: &View, body: Rect, tab: usize) -> Option<(u16, u16)> {
-    let pos = view.cursors.primary().pos.min(text.len_chars());
-    let line = text.char_to_line(pos);
-    let col = display_col(text, line, pos - text.line_to_char(line), tab);
-    let row = line.checked_sub(view.top_line)?;
-    let x = col.checked_sub(view.left_col)?;
-    if row >= usize::from(body.h) || x >= usize::from(body.w) {
+fn cursor_cell(ctx: &ViewCtx<'_>) -> Option<(u16, u16)> {
+    let tab = ctx.doc.effective_tab_width(&ctx.editor.config.options);
+    let pos = ctx.view.cursors.primary().pos.min(ctx.text.len_chars());
+    let line = ctx.text.char_to_line(pos);
+    let col = visual_col_at(
+        ctx.text,
+        line,
+        pos - ctx.text.line_to_char(line),
+        ctx.line_hints(line),
+        tab,
+    );
+    let row = line.checked_sub(ctx.view.top_line)?;
+    let x = col.checked_sub(ctx.view.left_col)?;
+    if row >= usize::from(ctx.body.h) || x >= usize::from(ctx.body.w) {
         return None;
     }
     Some((
-        body.x + u16::try_from(x).ok()?,
-        body.y + u16::try_from(row).ok()?,
+        ctx.body.x + u16::try_from(x).ok()?,
+        ctx.body.y + u16::try_from(row).ok()?,
     ))
 }

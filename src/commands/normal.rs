@@ -7,6 +7,7 @@ command!(
     "Keep only the primary cursor and clear the message",
     |cx| {
         cx.editor.current_mut().0.cursors.collapse_to_primary();
+        cx.editor.inlay_hints_override = false;
         cx.editor.message = None;
     }
 );

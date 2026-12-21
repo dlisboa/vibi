@@ -52,7 +52,7 @@ pub struct OptionSpec {
 }
 
 /// All options that `:set` knows.
-pub static OPTION_SPECS: [OptionSpec; 16] = [
+pub static OPTION_SPECS: [OptionSpec; 17] = [
     OptionSpec {
         name: "tabstop",
         short: "ts",
@@ -155,6 +155,12 @@ pub static OPTION_SPECS: [OptionSpec; 16] = [
         kind: OptionKind::Bool(|o| o.editorconfig, |o, v| o.editorconfig = v),
         doc: "Load and apply .editorconfig files",
     },
+    OptionSpec {
+        name: "inlayhints",
+        short: "ih",
+        kind: OptionKind::Bool(|o| o.inlay_hints, |o, v| o.inlay_hints = v),
+        doc: "Show LSP inlay hints inline",
+    },
 ];
 
 /// The option with long or short name `name`.
@@ -246,6 +252,8 @@ fn after_bool_set(editor: &mut Editor, name: &str, next: bool, was_ec: bool) {
                 doc.load_editorconfig();
             }
         }
+    } else if name == "inlayhints" {
+        editor.inlay_hints_override = false;
     }
 }
 

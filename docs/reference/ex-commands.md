@@ -92,6 +92,7 @@ These commands are in the code, but they are hidden: they do not run, and they a
 | `matchbrackets` | `mb` | on | Highlight matching brackets under the cursor |
 | `autowrap` | `aw` | on | Hard-wrap lines while typing past textwidth |
 | `editorconfig` | `ec` | on | Load and apply .editorconfig files |
+| `inlayhints` | `ih` | off | Show LSP inlay hints inline |
 
 ## Options for `:set`
 
@@ -113,3 +114,4 @@ These commands are in the code, but they are hidden: they do not run, and they a
 | `textwidth` | `tw` | number | Maximum line width for hard-wrap and :reflow (0 disables) |
 | `autowrap` | `aw` | on/off | Hard-wrap lines while typing past textwidth |
 | `editorconfig` | `ec` | on/off | Load and apply .editorconfig files |
+| `inlayhints` | `ih` | on/off | Show LSP inlay hints inline |

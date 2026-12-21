@@ -27,7 +27,7 @@ use crate::core::position::clamp_normal;
 use crate::editor::editorconfig;
 use crate::editor::git::{self, DiffKind};
 use crate::editor::language::language_for;
-use crate::editor::lsp_state::{Diagnostic, DocLsp, LspChange};
+use crate::editor::lsp_state::{Diagnostic, DocLsp, InlayHint, LspChange};
 use crate::syntax::Syntax;
 
 /// A unique id for a document.
@@ -82,6 +82,8 @@ pub struct Document {
     pub change_log: Vec<ChangeSet>,
     /// The diagnostics of the language server. Every edit maps them.
     pub diagnostics: Vec<Diagnostic>,
+    /// The inline LSP inlay hints of the document, sorted by `pos`.
+    pub inlay_hints: Vec<InlayHint>,
     /// The sync state, while a language server has the document open.
     pub lsp: Option<DocLsp>,
     /// Keep the sign column of the gutter, even without a diagnostic. True
@@ -140,6 +142,7 @@ impl Document {
             tracked: Vec::new(),
             change_log: Vec::new(),
             diagnostics: Vec::new(),
+            inlay_hints: Vec::new(),
             lsp: None,
             sign_column: false,
             help: None,
@@ -194,6 +197,9 @@ impl Document {
             let start = cs.map_pos(diag.range.0, Assoc::After);
             let end = cs.map_pos(diag.range.1, Assoc::Before).max(start);
             diag.range = (start, end);
+        }
+        for hint in &mut self.inlay_hints {
+            hint.pos = cs.map_pos(hint.pos, Assoc::After);
         }
         self.change_log.push(cs.clone());
     }

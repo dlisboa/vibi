@@ -7,11 +7,12 @@
 use ropey::Rope;
 
 use super::document::{DocId, Document};
+use super::inlay::{hints_on_line, visual_col_at};
+use super::lsp_state::InlayHint;
 use crate::config::options::{GutterKind, Options};
 use crate::core::cursor::Cursors;
 use crate::core::position::last_line;
 use crate::core::rect::Rect;
-use crate::core::width::display_col;
 
 /// A unique id for a view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -121,6 +122,20 @@ impl View {
         gutter: u16,
         soft_wrap: bool,
     ) {
+        self.scroll_to_cursor_inlay(text, &[], scrolloff, tab_width, gutter, soft_wrap);
+    }
+
+    /// Scroll so that the primary cursor is visible, accounting for active
+    /// inline inlay `hints` and `soft_wrap`.
+    pub fn scroll_to_cursor_inlay(
+        &mut self,
+        text: &Rope,
+        hints: &[InlayHint],
+        scrolloff: usize,
+        tab_width: usize,
+        gutter: u16,
+        soft_wrap: bool,
+    ) {
         let area = self.text_area();
         let pos = self.cursors.primary().pos.min(text.len_chars());
         let line = text.char_to_line(pos).min(last_line(text));
@@ -128,7 +143,14 @@ impl View {
         if soft_wrap {
             self.left_col = 0;
         } else {
-            let col = display_col(text, line, pos - text.line_to_char(line), tab_width);
+            let line_hints = hints_on_line(text, line, hints);
+            let col = visual_col_at(
+                text,
+                line,
+                pos - text.line_to_char(line),
+                line_hints,
+                tab_width,
+            );
             self.scroll_horizontal(col, usize::from(area.w.saturating_sub(gutter)));
         }
     }

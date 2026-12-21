@@ -14,9 +14,9 @@
 
 use super::App;
 use crate::commands::scroll::scroll_lines;
-use crate::core::position::{clamp_normal, last_line, line_len_no_eol};
-use crate::core::width::{char_col_at_display, display_col};
+use crate::core::position::{clamp_normal, last_line};
 use crate::editor::Editor;
+use crate::editor::inlay::{char_col_at_visual, hints_on_line, visual_line_width};
 use crate::editor::mode::{Mode, VisualKind};
 use crate::editor::view::{View, ViewId};
 use crate::input::mouse::{MouseEvent, MouseKind};
@@ -146,7 +146,12 @@ pub fn text_pos(editor: &Editor, id: ViewId, x: u16, y: u16) -> Option<usize> {
         (view.top_line + row, view.left_col + col)
     };
     let line = line.min(last_line(text));
-    let chars = char_col_at_display(text, line, display, doc.effective_tab_width(opts));
+    let hints = if editor.inlay_hints_active() {
+        hints_on_line(text, line, &doc.inlay_hints)
+    } else {
+        &[]
+    };
+    let chars = char_col_at_visual(text, line, display, hints, doc.effective_tab_width(opts));
     Some(text.line_to_char(line) + chars)
 }
 
@@ -163,7 +168,12 @@ fn wrapped_cell(editor: &Editor, view: &View, row: usize, col: usize) -> (usize,
     let (mut line, mut left) = (view.top_line, row);
     let last = last_line(&doc.text);
     while line < last {
-        let w = display_col(&doc.text, line, line_len_no_eol(&doc.text, line), tab);
+        let hints = if editor.inlay_hints_active() {
+            hints_on_line(&doc.text, line, &doc.inlay_hints)
+        } else {
+            &[]
+        };
+        let w = visual_line_width(&doc.text, line, hints, tab);
         let rows = w.max(1).div_ceil(width);
         if left < rows {
             break;

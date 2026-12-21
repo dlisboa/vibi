@@ -92,6 +92,24 @@ command!(
     }
 );
 
+command!(
+    toggle_inlay_hints,
+    "Temporarily toggle LSP inlay hints without changing 'inlayhints' (<Space>i)",
+    |cx| {
+        cx.editor.inlay_hints_override = !cx.editor.inlay_hints_override;
+        let msg = match (
+            cx.editor.inlay_hints_override,
+            cx.editor.inlay_hints_active(),
+        ) {
+            (true, true) => "Inlay hints shown (Esc or <Space>i to hide)",
+            (true, false) => "Inlay hints hidden (Esc or <Space>i to restore)",
+            (false, true) => "Inlay hints restored",
+            (false, false) => "Inlay hints hidden",
+        };
+        cx.editor.set_info(msg);
+    }
+);
+
 command!(quickfix_next, "Go to the next quickfix item (]q)", |cx| {
     quickfix_step(cx.editor, cx.count_or(1), true);
 });

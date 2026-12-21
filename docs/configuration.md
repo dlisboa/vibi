@@ -61,6 +61,7 @@ flowchart LR
 | `mouse` | `true` | Click moves the cursor, drag selects, the wheel scrolls. Turn it off to give the mouse back to the terminal. |
 | `editorconfig` | `true` | Load and apply `.editorconfig` files for each document. |
 | `inline_diagnostics` | `CursorLine` | End-of-line `■ message`: `Off`, `CursorLine` or `All`. |
+| `inlay_hints` | `false` | Show LSP inlay hints inline (`:set inlayhints`, temporary peek `<Space>i`). |
 | `shell_popup` | `Center` | Where the `:sh` output popup goes: `Center`, or `AboveCmdline` (over the full width, at most a third of the screen). |
 | `statusline` | `StatusLayout::default()` | Left, center and right `StatusSegment` lists. |
 | `gutters` | `[Diagnostics, LineNumbers, Diff]` | Ordered `GutterKind` columns. |
