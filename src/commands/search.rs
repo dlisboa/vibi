@@ -11,7 +11,7 @@ use crate::command;
 use crate::core::cursor::Cursor;
 use crate::core::motion::Motion;
 use crate::core::position::clamp_normal;
-use crate::core::search::{Pattern, find};
+use crate::core::search::{Match, Pattern, find};
 use crate::editor::{Editor, SearchState};
 
 command!(
@@ -88,7 +88,7 @@ pub fn preview(editor: &mut Editor, text: &str, forward: bool, origin: usize) {
         .flatten();
     let found = pattern
         .as_ref()
-        .and_then(|p| find(&editor.current().1.text, p, origin, forward, true));
+        .and_then(|p| step_match(&editor.current().1.text, p, origin, forward));
     editor.search_preview = pattern;
     let (view, doc) = editor.current_mut();
     let pos = found.map_or(origin, |m| m.start);
@@ -154,6 +154,16 @@ fn pattern_exists(editor: &mut Editor) -> bool {
     found
 }
 
+/// Find the next match from `pos`. If a forward match starts on a line
+/// ending that clamps back to `pos`, advance past it so `n` does not stall.
+fn step_match(text: &ropey::Rope, pattern: &Pattern, pos: usize, forward: bool) -> Option<Match> {
+    let m = find(text, pattern, pos, forward, true)?;
+    if forward && !m.wrapped && m.start > pos && clamp_normal(text, m.start) == pos {
+        return find(text, pattern, m.start, true, true);
+    }
+    Some(m)
+}
+
 /// Move the primary cursor to the `count`-th next match. `reverse` is for
 /// `N`. Show a message when the search wraps or finds nothing.
 fn jump(editor: &mut Editor, reverse: bool, count: usize) {
@@ -166,7 +176,7 @@ fn jump(editor: &mut Editor, reverse: bool, count: usize) {
     let mut pos = view.cursors.primary().pos;
     let mut wrapped = false;
     for _ in 0..count {
-        let Some(m) = find(&doc.text, &search.pattern, pos, forward, true) else {
+        let Some(m) = step_match(&doc.text, &search.pattern, pos, forward) else {
             editor.set_error(format!(
                 "E486: Pattern not found: {}",
                 search.pattern.source()

@@ -17,7 +17,7 @@ use crate::commands::operators::{OpRange, line_range, run_operator, yank_text};
 use crate::core::changeset::ChangeSet;
 use crate::core::cursor::Cursor;
 use crate::core::position::last_line;
-use crate::core::search::{Pattern, matches_in_line};
+use crate::core::search::{Pattern, matching_lines};
 use crate::editor::register::YankKind;
 use crate::editor::{Editor, ExRequest, SearchState};
 
@@ -340,8 +340,8 @@ fn global_impl(editor: &mut Editor, args: &ExArgs, matching: bool) -> Result<(),
         end: last_line(&editor.current().1.text),
     });
     let doc = editor.current_mut().1;
-    doc.tracked = (range.start..=range.end)
-        .filter(|&l| matches_in_line(&doc.text, l, &pattern).is_empty() != matching)
+    doc.tracked = matching_lines(&doc.text, range.start..=range.end, &pattern, matching)
+        .into_iter()
         .map(|l| doc.text.line_to_char(l))
         .collect();
     editor.registers.last_search = pattern.source().to_string();

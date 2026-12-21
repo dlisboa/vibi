@@ -23,7 +23,8 @@ use super::ExArgs;
 use super::range::LineRange;
 use crate::core::changeset::{ChangeSet, Edit};
 use crate::core::cursor::Cursor;
-use crate::core::search::Pattern;
+use crate::core::position::{last_line, line_end_char};
+use crate::core::search::{Pattern, slice_text};
 use crate::editor::{ConfirmState, Editor, SearchState, SubstituteState};
 
 /// The flags of a substitute.
@@ -61,9 +62,10 @@ pub fn preview_edits(editor: &Editor, cmdline: &str, visible: std::ops::Range<us
     if raw.end < visible.start || raw.start > vis_end {
         return Vec::new();
     }
+    let pad = 16usize;
     let range = LineRange {
-        start: raw.start.max(visible.start),
-        end: raw.end.min(vis_end),
+        start: raw.start.max(visible.start.saturating_sub(pad)),
+        end: raw.end.min(vis_end.saturating_add(pad)),
     };
     let (pattern_str, replacement, flags) = parse(&parsed.args);
     let source = if pattern_str.is_empty() {
@@ -239,30 +241,43 @@ struct Plan {
     lines: usize,
 }
 
-/// Find the matches in each line of `range` and build their replacements.
+/// Find matches across `range` (supporting multiline patterns) and build
+/// their replacements. Without `g`, keep only the first match starting on
+/// each line.
 fn plan(editor: &Editor, range: LineRange, pattern: &Pattern, state: &SubstituteState) -> Plan {
     let text = &editor.current().1.text;
+    let end_line = range.end.min(last_line(text));
+    if range.start > end_line {
+        return Plan {
+            edits: Vec::new(),
+            lines: 0,
+        };
+    }
+    let range_start = text.line_to_char(range.start);
+    let range_end = line_end_char(text, end_line);
+    let base_byte = text.char_to_byte(range_start);
+    let content = slice_text(text, range_start, range_end);
     let previous = editor.last_replacement.clone().unwrap_or_default();
     let mut edits = Vec::new();
     let mut lines = 0;
-    for line in range.start..=range.end.min(text.len_lines().saturating_sub(1)) {
-        let start = text.line_to_char(line);
-        let content = text.line(line).to_string();
-        let content = content.strip_suffix('\n').unwrap_or(&content);
-        let before = edits.len();
-        for caps in pattern.regex().captures_iter(content) {
-            let m = caps.get(0).expect("group 0 is the match");
-            let at = |byte: usize| start + content[..byte].chars().count();
-            edits.push(Edit {
-                start: at(m.start()),
-                end: at(m.end()),
-                text: Some(expand(&state.replacement, &caps, &previous)),
-            });
-            if !state.flags.global {
-                break;
-            }
+    let mut last_matched_line = None;
+    for caps in pattern.regex().captures_iter(&content) {
+        let m = caps.get(0).expect("group 0 is the match");
+        let start = text.byte_to_char(base_byte + m.start());
+        let match_line = text.char_to_line(start);
+        if !state.flags.global && last_matched_line == Some(match_line) {
+            continue;
         }
-        lines += usize::from(edits.len() > before);
+        if last_matched_line != Some(match_line) {
+            lines += 1;
+            last_matched_line = Some(match_line);
+        }
+        let end = text.byte_to_char(base_byte + m.end());
+        edits.push(Edit {
+            start,
+            end,
+            text: Some(expand(&state.replacement, &caps, &previous)),
+        });
     }
     Plan { edits, lines }
 }
@@ -279,7 +294,10 @@ pub fn apply(editor: &mut Editor, edits: Vec<Edit>, lines: usize) {
         ChangeSet::from_edits(doc.text.len_chars(), edits),
         &mut view.cursors,
     );
-    let line = doc.text.char_to_line(last.min(doc.text.len_chars()));
+    let line = doc
+        .text
+        .char_to_line(last.min(doc.text.len_chars()))
+        .min(last_line(&doc.text));
     let pos = crate::commands::first_non_blank_at(&doc.text, doc.text.line_to_char(line));
     *view.cursors.primary_mut() = Cursor::at(pos);
     if count > 1 {

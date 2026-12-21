@@ -109,3 +109,66 @@ fn count_only_flag() {
     assert_eq!(h.text(), "a a\na\n");
     assert_eq!(h.message().as_deref(), Some("3 matches on 2 lines"));
 }
+
+#[test]
+fn multiline_substitute_and_ranges() {
+    assert_eq!(
+        text_after("|foo\nbar\nx\nfoo\nbar\n", ":%s/foo\\nbar/baz/g<CR>"),
+        "baz\nx\nbaz\n"
+    );
+    assert_eq!(
+        text_after("|one\ntwo\nthree\n", ":%s/\\n/ /g<CR>"),
+        "one two three\n"
+    );
+    assert_eq!(
+        text_after("|john\nsmith\n", ":%s/(\\w+)\\n(\\w+)/\\2 \\1/<CR>"),
+        "smith john\n"
+    );
+    assert_eq!(
+        text_after("|foo\nbar\nfoo\nbar\n", ":1,2s/foo\\nbar/baz/<CR>"),
+        "baz\nfoo\nbar\n"
+    );
+    assert_eq!(
+        text_after("|a a\na a\n", ":%s/a/b/<CR>"),
+        "b a\nb a\n",
+        "without g, only the first match per line is replaced"
+    );
+}
+
+#[test]
+fn multiline_substitute_respects_anchors_and_trailing_newline() {
+    assert_eq!(text_after("|a\nb\n", ":%s/^/x/<CR>"), "xa\nxb\n");
+    assert_eq!(text_after("|a\nb\n", ":%s/$/x/<CR>"), "ax\nbx\n");
+}
+
+#[test]
+fn multiline_substitute_confirm_count_and_preview() {
+    let mut h = Harness::new("|foo\nbar\nx\nfoo\nbar\n");
+    h.keys(":%s/foo\\nbar//gn<CR>");
+    assert_eq!(h.text(), "foo\nbar\nx\nfoo\nbar\n");
+    assert_eq!(h.message().as_deref(), Some("2 matches on 2 lines"));
+
+    assert_eq!(
+        text_after("|foo\nbar\nx\nfoo\nbar\n", ":%s/foo\\nbar/Z/gc<CR>ny"),
+        "foo\nbar\nx\nZ\n"
+    );
+
+    let mut h = Harness::with_size("|foo\nbar tail\n", 30, 5);
+    h.keys(":%s/foo\\nbar/X");
+    let screen = h.screen();
+    let rows: Vec<&str> = screen.lines().collect();
+    assert!(
+        rows[0].contains('X'),
+        "preview shows replacement:\n{screen}"
+    );
+    assert!(
+        !rows[1].contains("bar"),
+        "preview hides continuation text of multiline match:\n{screen}"
+    );
+    assert!(
+        rows[1].contains("tail"),
+        "preview keeps trailing text on second line:\n{screen}"
+    );
+    h.keys("<Esc>");
+    assert_eq!(h.text(), "foo\nbar tail\n");
+}

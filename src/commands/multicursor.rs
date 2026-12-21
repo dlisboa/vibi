@@ -16,7 +16,7 @@
 use crate::command;
 use crate::core::cursor::Cursor;
 use crate::core::motion::{Motion, MotionCtx, apply_motion};
-use crate::core::search::{Pattern, find, matches_in_line};
+use crate::core::search::{Pattern, find, matches_in_text};
 use crate::editor::Editor;
 use crate::editor::mode::{Mode, VisualKind};
 
@@ -193,9 +193,7 @@ fn select_all(editor: &mut Editor) {
         return;
     };
     let (view, doc) = editor.current_mut();
-    let matches: Vec<(usize, usize)> = (0..doc.text.len_lines())
-        .flat_map(|l| matches_in_line(&doc.text, l, &pattern))
-        .collect();
+    let matches = matches_in_text(&doc.text, &pattern);
     for (s, e) in &matches {
         let cursor = Cursor {
             pos: e - 1,

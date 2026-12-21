@@ -13,7 +13,7 @@ use super::surface::Surface;
 use crate::config::options::StatusSegment;
 use crate::core::line_ending::LineEnding;
 use crate::core::position::last_line;
-use crate::core::search::matches_in_line;
+use crate::core::search::match_count;
 use crate::editor::Editor;
 use crate::editor::document::Document;
 use crate::editor::language::language_for;
@@ -187,17 +187,8 @@ fn search_count(editor: &Editor, view: &View, doc: &Document) -> Option<String> 
             .map(|s| &s.pattern)
     })?;
     let pos = view.cursors.primary().pos.min(doc.text.len_chars());
-    let mut total = 0usize;
-    let mut current = 0usize;
-    for line in 0..=last_line(&doc.text) {
-        for (start, end) in matches_in_line(&doc.text, line, pattern) {
-            total += 1;
-            if pos >= start && pos < end.max(start + 1) {
-                current = total;
-            }
-        }
-    }
-    (total > 0).then(|| format!("[{current}/{total}]"))
+    let (current, total) = match_count(&doc.text, pattern, pos)?;
+    Some(format!("[{current}/{total}]"))
 }
 
 fn file_type(doc: &Document) -> Option<&'static str> {

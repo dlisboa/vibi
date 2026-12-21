@@ -92,3 +92,15 @@ fn global_is_one_undo() {
     h.keys(":g/a/d<CR>u");
     assert_eq!(h.text(), "a1\nb\na2\n");
 }
+
+#[test]
+fn multiline_global_and_range_pattern() {
+    case(
+        "|foo\nbar\nfoo\nbaz\n",
+        ":g/foo\\nbar/d<CR>",
+        "|bar\nfoo\nbaz\n",
+    );
+    case("|foo\nbar\nfoo\nbaz\n", ":v/foo\\nbar/d<CR>", "|foo\n");
+    case("|x\nfoo\nbar\nz\n", ":/foo\\nbar/d<CR>", "x\n|bar\nz\n");
+    case("|a\na\na\n", ":g/a\\na/norm A!<CR>", "a!\na|!\na\n");
+}

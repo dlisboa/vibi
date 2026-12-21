@@ -16,7 +16,7 @@ use crate::core::grapheme::grapheme_width;
 use crate::core::motion::bracket_match;
 use crate::core::position::{last_line, line_end_char, line_len_no_eol};
 use crate::core::rect::Rect;
-use crate::core::search::matches_in_line;
+use crate::core::search::{Pattern, matches_in_lines};
 use crate::core::selection::{Span, selection_spans};
 use crate::core::width::{char_width, display_col};
 use crate::editor::Editor;
@@ -41,11 +41,14 @@ pub fn render(
         .then(|| bracket_match(&doc.text, primary).map(|m| (primary, m)))
         .flatten();
     let rows = view.top_line..view.top_line + usize::from(text_area.h);
+    let search_matches = active_search_pattern(editor)
+        .map_or_default(|p| matches_in_lines(&doc.text, rows.clone(), p));
     let ctx = ViewCtx {
         editor,
         doc,
         view,
         highlights: syntax_styles(editor, doc, rows),
+        search_matches,
         text: &doc.text,
         text_area,
         gutter: gutter_rect,
@@ -74,6 +77,8 @@ struct ViewCtx<'a> {
     view: &'a View,
     /// The syntax spans on the screen, in paint order, with their styles.
     highlights: Vec<(usize, usize, Style)>,
+    /// The search matches touching the visible rows, in text order.
+    search_matches: Vec<(usize, usize)>,
     text: &'a Rope,
     text_area: Rect,
     gutter: Rect,
@@ -368,7 +373,20 @@ fn draw_selections(
     }
 }
 
+/// The active search pattern: the incremental preview, or the last search
+/// while `hlsearch` is on.
+fn active_search_pattern(editor: &Editor) -> Option<&Pattern> {
+    let last = editor
+        .search
+        .as_ref()
+        .filter(|_| editor.hlsearch)
+        .map(|s| &s.pattern);
+    editor.search_preview.as_ref().or(last)
+}
+
 /// The matches of the search preview, or of the last search while `hlsearch` is on.
+/// Multiline matches are clipped to `line` (start col to EOL on the first
+/// line, full line on middle lines, col 0 to end col on the last line).
 fn draw_search_matches(
     ctx: &ViewCtx<'_>,
     surface: &mut Surface,
@@ -376,23 +394,43 @@ fn draw_search_matches(
     line: usize,
     start_col: usize,
 ) {
-    let editor = ctx.editor;
-    let last = editor
-        .search
-        .as_ref()
-        .filter(|_| editor.hlsearch)
-        .map(|s| &s.pattern);
-    if let Some(pattern) = editor.search_preview.as_ref().or(last) {
-        for (start, end) in matches_in_line(ctx.text, line, pattern) {
-            style_span(
-                ctx,
-                surface,
-                row,
-                (start, end),
-                start_col,
-                editor.config.theme.search_match,
-            );
+    let line_start = ctx.text.line_to_char(line);
+    let line_end = line_end_char(ctx.text, line);
+    let style = ctx.editor.config.theme.search_match;
+    for &(m_start, m_end) in &ctx.search_matches {
+        if m_start > line_end {
+            break;
         }
+        if m_end <= line_start {
+            continue;
+        }
+        let (s, e) = (m_start.max(line_start), m_end.min(line_end));
+        if s < e {
+            style_span(ctx, surface, row, (s, e), start_col, style);
+        } else if m_start <= line_end && m_end > line_end {
+            style_eol_cell(ctx, surface, row, line, line_end, start_col, style);
+        }
+    }
+}
+
+/// Highlight one cell at the end of `line` (or col 0 on an empty line) for
+/// a multiline match that covers the line break.
+fn style_eol_cell(
+    ctx: &ViewCtx<'_>,
+    surface: &mut Surface,
+    row: Rect,
+    line: usize,
+    line_end: usize,
+    start_col: usize,
+    style: Style,
+) {
+    let tab = ctx.editor.config.options.tab_width;
+    let col = display_col(ctx.text, line, line_end - ctx.text.line_to_char(line), tab);
+    if let Some(dx) = col.checked_sub(start_col)
+        && dx < usize::from(row.w)
+    {
+        let x = row.x + u16::try_from(dx).unwrap_or(0);
+        surface.set_style(Rect::new(x, row.y, 1, 1), style);
     }
 }
 
@@ -584,7 +622,7 @@ fn preview_segments(ctx: &ViewCtx<'_>, line: usize) -> Option<Vec<(String, Style
         .editor
         .sub_preview
         .iter()
-        .filter(|e| e.start >= start && e.start <= end)
+        .filter(|e| (e.start >= start && e.start <= end) || (e.start < start && e.end > start))
         .collect();
     if line_edits.is_empty() {
         return None;
@@ -593,6 +631,10 @@ fn preview_segments(ctx: &ViewCtx<'_>, line: usize) -> Option<Vec<(String, Style
     let mut at = start;
     let style = ctx.editor.config.theme.preview;
     for edit in line_edits {
+        if edit.start < start {
+            at = edit.end.min(end).max(at);
+            continue;
+        }
         let s = edit.start.max(at).min(end);
         let e = edit.end.min(end);
         if s > at {
@@ -602,7 +644,7 @@ fn preview_segments(ctx: &ViewCtx<'_>, line: usize) -> Option<Vec<(String, Style
         if !rep.is_empty() {
             out.push((rep, style));
         }
-        at = e;
+        at = e.max(at);
     }
     if at < end {
         out.push((ctx.text.slice(at..end).to_string(), Style::new()));

@@ -6,7 +6,6 @@ task that removes it.
 | Issue | Planned fix |
 |---|---|
 | A blockwise yank is stored as charwise text, so `p` pastes it as lines of text, not as a block. | open |
-| A search pattern cannot cross a line break. | open |
 | `:g` follows each marked line by the position of its start. If an earlier command deletes a marked line that `:g` has not reached yet, `:g` runs on the line that took its place. | open |
 | Without a language server (or with one that cannot format a range), `=` copies the indent of the line above; it does not understand code. | — (needs a server) |
 | A count on an insert command (`3ihi<Esc>`) repeats only the typed text, not arrow keys in the session. `.` repeats the full session. | open |

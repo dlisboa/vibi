@@ -22,7 +22,8 @@ the highlight and `n` do not compile it again.
 
 - `(`, `)`, `|`, `+` and `?` are operators, as in Vim's "very magic" mode, not literal chars as
   in Vim's default mode. Write `\(` for a literal `(`.
-- A match never crosses a line break: vibi searches one line at a time.
+- Patterns run with `(?m)` enabled so `^` and `$` match line starts and ends. Matches can cross
+  line breaks with `\n`, `\s+`, `(?s)` or negated classes such as `[^x]+`.
 - One more crate, with its own dependencies (`regex-syntax`, `aho-corasick`, `memchr`).
 - vibi builds `regex` with only the features `std`, `perf`, `unicode-case` and `unicode-perl`
   (added at the Phase 2 gate). Case folding and `\w`, `\d`, `\s`, `\b` stay Unicode-aware. The

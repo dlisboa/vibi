@@ -5,10 +5,11 @@ tags: :s/
 
 `:[range]s/{pattern}/{replacement}/[flags]`
 
-Replace the matches of {pattern} in each line of [range] (the cursor line
-by default) with {replacement}. The first char after `s` is the delimiter:
-`:s#a/b#c#` works. An empty {pattern} uses the last search. `:s` alone
-repeats the last `:s` without its flags.
+Replace the matches of {pattern} in [range] (the cursor line by default)
+with {replacement}. Patterns can cross line breaks inside [range]. The
+first char after `s` is the delimiter: `:s#a/b#c#` works. An empty
+{pattern} uses the last search. `:s` alone repeats the last `:s` without
+its flags.
 
 Flags:
 

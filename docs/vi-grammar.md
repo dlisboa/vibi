@@ -341,7 +341,8 @@ Search uses regular expressions (ADR [0006](adr/0006-regex-crate-for-search.md))
 `regex` crate, plus `\<` and `\>` for word boundaries, `\c` and `\C` to force the case, and
 smartcase (a pattern with no upper-case letter ignores case). `core::search::Pattern` compiles a
 pattern once; `SearchState` keeps it for `n`, `N` and the highlight. An invalid pattern gives
-`E383`. A match never crosses a line break. `/` and `?` are `Action::Search` in
+`E383`. Patterns run with `(?m)` so `^` and `$` match each line, while `\n`, `\s+`, `(?s)` and
+negated classes match across line breaks. `/` and `?` are `Action::Search` in
 the keymap. `Pending` resolves them to `Resolution::Search`, and `App` opens the command line. If an
 operator was pending (`d/foo`), `App` keeps it in `search_wait` until `<CR>`.
 

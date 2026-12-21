@@ -66,8 +66,9 @@ and `>`.
 
 How it runs:
 
-1. `plan` finds the matches line by line and expands the replacement for each. The result is a list
-   of `Edit`s with absolute char positions.
+1. `plan` finds the matches across the range text (including matches that cross line breaks) and
+   expands the replacement for each. Without `g`, it keeps only the first match starting on each
+   line. The result is a list of `Edit`s with absolute char positions.
 2. Without `c`, `apply` applies all edits as one `ChangeSet::from_edits`. One `u` undoes the whole
    substitute.
 3. With `c`, the edits go to `Editor::confirm`. `App::confirm_key` asks for each one, then applies the
