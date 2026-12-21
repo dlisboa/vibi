@@ -217,3 +217,119 @@ fn gc_is_not_an_operator_and_shows_in_which_key() {
     h.keys("c");
     assert_eq!(h.text(), "// let x = 1;\nlet y = 2;\n");
 }
+
+#[test]
+fn gcc_uncomments_rust_doc_comments_cleanly() {
+    let mut inner = with_path(
+        "|//! vibi --headless\n//!     --size WxH\n//!\n//! end\n",
+        "main.rs",
+    );
+    inner.keys("4gcc");
+    assert_eq!(inner.text(), "vibi --headless\n    --size WxH\n\nend\n");
+
+    let mut outer = with_path(
+        "    |/// Remove `--startuptime`.\n    ///\n    ///     code();\n",
+        "main.rs",
+    );
+    outer.keys("3gcc");
+    assert_eq!(
+        outer.text(),
+        "    Remove `--startuptime`.\n    \n        code();\n"
+    );
+
+    let mut tight = with_path("|//!foo\n///bar\n", "main.rs");
+    tight.keys("2gcc");
+    assert_eq!(tight.text(), "foo\nbar\n");
+
+    // Four slashes is a regular comment, not a doc comment.
+    let mut four = with_path("|//// sep\n", "main.rs");
+    four.keys("gcc");
+    assert_eq!(four.text(), "// sep\n");
+
+    // Mixed doc comment and code comments both layers, then restores both.
+    let mut mixed = with_path("|//! doc\nfn main() {}\n", "main.rs");
+    mixed.keys("2gcc");
+    assert_eq!(mixed.text(), "// //! doc\n// fn main() {}\n");
+    mixed.keys("2gcc");
+    assert_eq!(mixed.text(), "//! doc\nfn main() {}\n");
+}
+
+#[test]
+fn gcc_uncomments_luadoc_and_doxygen_comments() {
+    let mut lua = with_path("|--- LuaDoc\n---- rule\n", "init.lua");
+    lua.keys("2gcc");
+    assert_eq!(lua.text(), "LuaDoc\n-- rule\n");
+
+    let mut cpp = with_path("|/// Doxygen\n//! Inner\n", "main.cpp");
+    cpp.keys("2gcc");
+    assert_eq!(cpp.text(), "Doxygen\nInner\n");
+}
+
+#[test]
+fn visual_gc_toggles_comments_in_line_char_and_block_modes() {
+    // Visual line (V)
+    let mut line = with_path(
+        "match arg {\n    |\"-O\" => vertical(),\n    \"-o\" => horizontal(),\n}\n",
+        "main.rs",
+    );
+    line.keys("Vjgc");
+    assert_eq!(
+        line.text(),
+        "match arg {\n    // \"-O\" => vertical(),\n    // \"-o\" => horizontal(),\n}\n"
+    );
+    assert_eq!(line.mode(), vibi::editor::mode::Mode::Normal);
+    line.keys("Vjgc");
+    assert_eq!(
+        line.text(),
+        "match arg {\n    \"-O\" => vertical(),\n    \"-o\" => horizontal(),\n}\n"
+    );
+
+    // Visual char (v), selecting upwards
+    let mut ch = with_path("let a = 1;\nlet |b = 2;\nlet c = 3;\n", "main.rs");
+    ch.keys("vkgc");
+    assert_eq!(ch.text(), "// let a = 1;\n// let b = 2;\nlet c = 3;\n");
+    assert_eq!(ch.mode(), vibi::editor::mode::Mode::Normal);
+    ch.keys("u");
+    assert_eq!(ch.text(), "let a = 1;\nlet b = 2;\nlet c = 3;\n");
+
+    // Visual block (<C-v>), including a shorter middle line
+    let mut block = with_path("    let |alpha = 1;\n    x\n    let beta = 2;\n", "main.rs");
+    block.keys("<C-v>jjgc");
+    assert_eq!(
+        block.text(),
+        "    // let alpha = 1;\n    // x\n    // let beta = 2;\n"
+    );
+    assert_eq!(block.mode(), vibi::editor::mode::Mode::Normal);
+    block.keys("<C-v>jjgc");
+    assert_eq!(
+        block.text(),
+        "    let alpha = 1;\n    x\n    let beta = 2;\n"
+    );
+}
+
+#[test]
+fn visual_gc_handles_doc_comments_unsupported_and_which_key() {
+    let mut docs = with_path("|//! one\n//! two\n", "main.rs");
+    docs.keys("Vjgc");
+    assert_eq!(docs.text(), "one\ntwo\n");
+
+    let mut plain = Harness::new("|hello\nworld\n");
+    plain.keys("Vjgc");
+    assert_eq!(plain.text(), "hello\nworld\n");
+    assert_eq!(plain.mode(), vibi::editor::mode::Mode::Normal);
+    assert_eq!(
+        plain.message().as_deref(),
+        Some("No comment syntax for this buffer")
+    );
+
+    let mut wk = with_path("|a\nb\n", "main.rs");
+    wk.keys("Vjg");
+    wk.tick(300);
+    assert!(
+        wk.screen().contains("Toggle line comment"),
+        "{}",
+        wk.screen()
+    );
+    wk.keys("c");
+    assert_eq!(wk.text(), "// a\n// b\n");
+}

@@ -298,6 +298,7 @@ fn bind_visual_mode(map: &mut Keymap) {
         (">", &visual::visual_indent),
         ("<lt>", &visual::visual_dedent),
         ("=", &visual::visual_reindent),
+        ("gc", &comment::visual_toggle_comment),
     ];
     for (keys, command) in commands {
         map.bind(keys, Action::Command(command));

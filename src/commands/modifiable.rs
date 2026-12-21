@@ -42,6 +42,7 @@ pub static EDITS: &[&Command] = &[
     &edit::decrement,
     &edit::insert_at_last_insert,
     &comment::toggle_comment,
+    &comment::visual_toggle_comment,
     &insert::insert_before,
     &insert::insert_after,
     &insert::insert_line_start,

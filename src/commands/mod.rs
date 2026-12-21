@@ -291,6 +291,7 @@ pub static ALL: &[&Command] = &[
     &edit::insert_at_last_insert,
     &edit::show_char_code,
     &comment::toggle_comment,
+    &comment::visual_toggle_comment,
     &marks::set_mark,
     &marks::jump_back,
     &marks::jump_forward,
