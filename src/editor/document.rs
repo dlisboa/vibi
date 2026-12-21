@@ -16,6 +16,7 @@ use std::time::SystemTime;
 
 use ropey::Rope;
 
+use crate::config::options::Options;
 use crate::core::changeset::{Assoc, ChangeSet};
 use crate::core::cursor::Cursors;
 use crate::core::history::History;
@@ -225,14 +226,20 @@ impl Document {
         language_for(path, &first)
     }
 
-    /// Effective tab width for this document: detected width, else `default`.
-    pub fn tab_width(&self, default: usize) -> usize {
-        self.indent.tab_width.unwrap_or(default)
+    /// Effective tab width for this document: buffer-local override,
+    /// per-language default, then `options.tab_width`.
+    pub fn effective_tab_width(&self, options: &Options) -> usize {
+        self.indent
+            .tab_width
+            .unwrap_or_else(|| options.tab_width_for(self.language()))
     }
 
-    /// Effective `expand_tab` for this document: detected setting, else `default`.
-    pub fn expand_tab(&self, default: bool) -> bool {
-        self.indent.expand_tab.unwrap_or(default)
+    /// Effective `expand_tab` for this document: buffer-local override,
+    /// per-language default, then `options.expand_tab`.
+    pub fn effective_expand_tab(&self, options: &Options) -> bool {
+        self.indent
+            .expand_tab
+            .unwrap_or_else(|| options.expand_tab_for(self.language()))
     }
 
     /// True if char position `pos` sits inside a parsed string literal.

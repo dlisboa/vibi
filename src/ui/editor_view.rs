@@ -61,7 +61,7 @@ pub fn render(
             let line = view.top_line + usize::from(row);
             draw_screen_row(&ctx, surface, row, line, view.left_col, true);
         }
-        cursor_cell(&doc.text, view, body, doc.tab_width(opts.tab_width))
+        cursor_cell(&doc.text, view, body, doc.effective_tab_width(opts))
     };
     statusline::render(editor, view, doc, surface, focused);
     cursor
@@ -86,7 +86,7 @@ struct ViewCtx<'a> {
 
 /// Draw lines with `soft_wrap` on and return the primary cursor screen cell.
 fn render_wrapped(ctx: &ViewCtx<'_>, surface: &mut Surface, primary: usize) -> Option<(u16, u16)> {
-    let tab = ctx.doc.tab_width(ctx.editor.config.options.tab_width);
+    let tab = ctx.doc.effective_tab_width(&ctx.editor.config.options);
     let body_w = usize::from(ctx.body.w).max(1);
     let last = last_line(ctx.text);
     let p_line = ctx.text.char_to_line(primary);
@@ -254,7 +254,7 @@ fn draw_inline_diagnostic(
     let Some(diag) = worst else {
         return;
     };
-    let tab = ctx.doc.tab_width(ctx.editor.config.options.tab_width);
+    let tab = ctx.doc.effective_tab_width(&ctx.editor.config.options);
     let end_col = display_col(ctx.text, line, line_len_no_eol(ctx.text, line), tab) + 2;
     let Some(dx) = end_col.checked_sub(start_col) else {
         return;
@@ -304,7 +304,7 @@ fn draw_indent_guides(
 ) {
     let tab = ctx
         .doc
-        .tab_width(ctx.editor.config.options.tab_width)
+        .effective_tab_width(&ctx.editor.config.options)
         .max(1);
     let indent = leading_indent(ctx.text, line, tab);
     let style = ctx.editor.config.theme.indent_guide;
@@ -355,7 +355,7 @@ fn draw_selections(
     let Mode::Visual(kind) = ctx.editor.mode else {
         return;
     };
-    let tab = ctx.doc.tab_width(ctx.editor.config.options.tab_width);
+    let tab = ctx.doc.effective_tab_width(&ctx.editor.config.options);
     for cursor in ctx.view.cursors.iter() {
         for span in selection_spans(ctx.text, cursor, kind, tab) {
             style_line_part(
@@ -453,7 +453,7 @@ fn style_span(
     left: usize,
     style: Style,
 ) {
-    let tab = ctx.doc.tab_width(ctx.editor.config.options.tab_width);
+    let tab = ctx.doc.effective_tab_width(&ctx.editor.config.options);
     let line = ctx.text.char_to_line(start);
     let line_start = ctx.text.line_to_char(line);
     let from = display_col(ctx.text, line, start - line_start, tab).max(left) - left;
@@ -622,7 +622,7 @@ fn draw_segments(
     left_col: usize,
 ) -> usize {
     let opts = &ctx.editor.config.options;
-    let tab = ctx.doc.tab_width(opts.tab_width);
+    let tab = ctx.doc.effective_tab_width(opts);
     let ws_style = ctx.editor.config.theme.whitespace;
     let mut col = 0usize;
     let mut x = row.x;

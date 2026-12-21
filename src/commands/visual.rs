@@ -225,7 +225,7 @@ fn take_selection(editor: &mut Editor) -> (VisualKind, Vec<Span>) {
         _ => VisualKind::Char,
     };
     let (view, doc) = editor.current();
-    let tab = doc.tab_width(editor.config.options.tab_width);
+    let tab = doc.effective_tab_width(&editor.config.options);
     let spans = selection_spans(&doc.text, view.cursors.primary(), kind, tab);
     exit(editor);
     (kind, spans)
@@ -250,7 +250,7 @@ pub(super) fn selection_ranges(editor: &Editor) -> Vec<(OpRange, bool)> {
         _ => VisualKind::Char,
     };
     let (view, doc) = editor.current();
-    let tab = doc.tab_width(editor.config.options.tab_width);
+    let tab = doc.effective_tab_width(&editor.config.options);
     let primary = view.cursors.primary_index();
     let spans = view.cursors.iter().enumerate().filter_map(|(i, cursor)| {
         let spans = selection_spans(&doc.text, cursor, kind, tab);
@@ -357,7 +357,7 @@ fn edit_spans(editor: &mut Editor, spans: &[Span], f: impl Fn(&str) -> Option<St
 /// the end of a line that ends inside the block.
 fn block_cursors(editor: &mut Editor, append: bool) {
     let (view, doc) = editor.current();
-    let tab = doc.tab_width(editor.config.options.tab_width);
+    let tab = doc.effective_tab_width(&editor.config.options);
     let cursor = *view.cursors.primary();
     let text = &doc.text;
     let anchor = cursor.anchor.unwrap_or(cursor.pos);

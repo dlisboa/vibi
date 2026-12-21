@@ -188,7 +188,7 @@ fn apply_editor(editor: &mut Editor, word: &str) -> Result<Option<String>, Strin
             .map_err(|_| format!("E521: Number required after =: {word}"))?;
         set_val(&mut editor.config.options, n);
         if spec.name == "tabstop" {
-            editor.current_mut().1.indent.tab_width = None;
+            editor.current_mut().1.indent.tab_width = Some(n.max(1));
         }
         return Ok(None);
     }
@@ -205,9 +205,10 @@ fn apply_editor(editor: &mut Editor, word: &str) -> Result<Option<String>, Strin
             } else {
                 get(&editor.config.options)
             };
-            set_val(&mut editor.config.options, change.unwrap_or(!cur));
+            let next = change.unwrap_or(!cur);
+            set_val(&mut editor.config.options, next);
             if spec.name == "expandtab" {
-                editor.current_mut().1.indent.expand_tab = None;
+                editor.current_mut().1.indent.expand_tab = Some(next);
             }
         }
         OptionKind::Number(..) => return Ok(Some(show_effective(editor, spec))),
@@ -220,9 +221,9 @@ fn show_effective(editor: &Editor, spec: &OptionSpec) -> String {
     let doc = editor.current().1;
     let options = &editor.config.options;
     match spec.name {
-        "tabstop" => format!("tabstop={}", doc.tab_width(options.tab_width)),
+        "tabstop" => format!("tabstop={}", doc.effective_tab_width(options)),
         "expandtab" => {
-            if doc.expand_tab(options.expand_tab) {
+            if doc.effective_expand_tab(options) {
                 "expandtab".to_string()
             } else {
                 "noexpandtab".to_string()

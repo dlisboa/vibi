@@ -279,8 +279,8 @@ impl<B: Backend> App<B> {
         let doc = self.editor.current().1;
         let opts = &self.editor.config.options;
         let options = obj! {
-            "tabSize" => doc.tab_width(opts.tab_width),
-            "insertSpaces" => doc.expand_tab(opts.expand_tab),
+            "tabSize" => doc.effective_tab_width(opts),
+            "insertSpaces" => doc.effective_expand_tab(opts),
         };
         let mut params = obj! { "textDocument" => doc_id(&t.uri), "options" => options };
         let text = &doc.text;
@@ -293,8 +293,8 @@ impl<B: Backend> App<B> {
         let doc = self.editor.current().1;
         let opts = &self.editor.config.options;
         let options = obj! {
-            "tabSize" => doc.tab_width(opts.tab_width),
-            "insertSpaces" => doc.expand_tab(opts.expand_tab),
+            "tabSize" => doc.effective_tab_width(opts),
+            "insertSpaces" => doc.effective_expand_tab(opts),
         };
         let params = obj! { "textDocument" => doc_id(&t.uri), "options" => options };
         ("textDocument/formatting", params)

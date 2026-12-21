@@ -1,5 +1,5 @@
-//! Indentation detection, block auto-indent, `=` reindent and comment
-//! continuation across `<CR>`, `o`, `O` and undo.
+//! Indentation detection, per-language defaults, block auto-indent, `=`
+//! reindent and comment continuation across `<CR>`, `o`, `O` and undo.
 
 use std::fs;
 use std::path::PathBuf;
@@ -28,13 +28,56 @@ fn with_lang(markup: &str, language: &str) -> Harness {
 }
 
 #[test]
+fn global_default_is_noexpandtab_width_4_and_ruby_json_are_2_spaces() {
+    // Global default: tabs, width 4
+    let mut h = Harness::new("|");
+    assert!(!h.app.editor.config.options.expand_tab);
+    assert_eq!(h.app.editor.config.options.tab_width, 4);
+    h.keys(":set et?<CR>");
+    assert_eq!(h.message().as_deref(), Some("noexpandtab"));
+    h.keys(":set ts?<CR>");
+    assert_eq!(h.message().as_deref(), Some("tabstop=4"));
+
+    // Rust uses default tabs (width 4)
+    let mut h = with_lang("fn main() {|", "rust");
+    h.keys("olet x = 1;<Esc>");
+    assert_eq!(h.text(), "fn main() {\n\tlet x = 1;");
+
+    // Ruby defaults to expandtab + tabstop 2
+    let mut h = with_lang("def greet|", "ruby");
+    h.keys(":set et?<CR>");
+    assert_eq!(h.message().as_deref(), Some("expandtab"));
+    h.keys(":set ts?<CR>");
+    assert_eq!(h.message().as_deref(), Some("tabstop=2"));
+    h.keys("oputs 'hi'<Esc>");
+    assert_eq!(h.text(), "def greet\n  puts 'hi'");
+
+    // JSON defaults to expandtab + tabstop 2
+    let mut h = with_lang("{|", "json");
+    h.keys(":set et?<CR>");
+    assert_eq!(h.message().as_deref(), Some("expandtab"));
+    h.keys(":set ts?<CR>");
+    assert_eq!(h.message().as_deref(), Some("tabstop=2"));
+    h.keys("o\"a\": 1<Esc>");
+    assert_eq!(h.text(), "{\n  \"a\": 1");
+
+    // `:set` overrides a per-language default for the current buffer
+    let mut h = with_lang("def greet|", "ruby");
+    h.keys(":set noet ts=4<CR>");
+    h.keys("oputs 'hi'<Esc>");
+    assert_eq!(h.text(), "def greet\n\tputs 'hi'");
+}
+
+#[test]
 fn detects_two_space_indent_on_open_without_changing_global_default() {
     let content = "function demo() {\n  if (x) {\n    return 1;\n  }\n}\n";
     let (mut h, dir) = open_file("two_spaces", "app.js", content);
     assert_eq!(h.app.editor.config.options.tab_width, 4);
-    assert!(h.app.editor.config.options.expand_tab);
+    assert!(!h.app.editor.config.options.expand_tab);
     h.keys(":set ts?<CR>");
     assert_eq!(h.message().as_deref(), Some("tabstop=2"));
+    h.keys(":set et?<CR>");
+    assert_eq!(h.message().as_deref(), Some("expandtab"));
     h.keys("jo<Tab>let y = 2;<Esc>");
     assert_eq!(
         h.text(),
@@ -47,7 +90,7 @@ fn detects_two_space_indent_on_open_without_changing_global_default() {
 fn detects_tabs_on_open_and_tab_key_inserts_tab() {
     let content = "func main() {\n\tif x {\n\t\tprintln(\"hi\")\n\t}\n}\n";
     let (mut h, dir) = open_file("tabs_go", "main.go", content);
-    assert!(h.app.editor.config.options.expand_tab);
+    assert!(!h.app.editor.config.options.expand_tab);
     h.keys(":set et?<CR>");
     assert_eq!(h.message().as_deref(), Some("noexpandtab"));
     h.keys("joa := 1<Esc>");
@@ -74,38 +117,43 @@ fn set_tabstop_overrides_detected_indent() {
 fn auto_indent_after_braces_parens_brackets_and_colon() {
     let mut h = with_lang("fn main() {|", "rust");
     h.keys("olet x = 1;<Esc>");
-    assert_eq!(h.text(), "fn main() {\n    let x = 1;");
+    assert_eq!(h.text(), "fn main() {\n\tlet x = 1;");
 
     let mut h = with_lang("let v = vec![|", "rust");
     h.keys("a<CR>1,<Esc>");
-    assert_eq!(h.text(), "let v = vec![\n    1,");
+    assert_eq!(h.text(), "let v = vec![\n\t1,");
 
     let mut h = with_lang("foo(|", "rust");
     h.keys("a<CR>bar,<Esc>");
-    assert_eq!(h.text(), "foo(\n    bar,");
+    assert_eq!(h.text(), "foo(\n\tbar,");
 
     // Trailing comment after `{` still opens a block
     let mut h = with_lang("if x { // check|", "rust");
     h.keys("orun();<Esc>");
-    assert_eq!(h.text(), "if x { // check\n    run();");
+    assert_eq!(h.text(), "if x { // check\n\trun();");
 
     // Python `:` opens a block
     let mut h = with_lang("def greet(name):|", "python");
     h.keys("oprint(name)<Esc>");
-    assert_eq!(h.text(), "def greet(name):\n    print(name)");
+    assert_eq!(h.text(), "def greet(name):\n\tprint(name)");
 
     let mut h = with_lang("def greet(name):|", "python");
     h.keys("a<CR>return name<Esc>");
-    assert_eq!(h.text(), "def greet(name):\n    return name");
+    assert_eq!(h.text(), "def greet(name):\n\treturn name");
 }
 
 #[test]
 fn enter_between_matching_brackets_expands_block() {
-    let mut h = with_lang("  fn f() {|}", "rust");
+    let mut h = with_lang("\tfn f() {|}", "rust");
     h.keys("i<CR>let x = 1;<Esc>");
-    assert_eq!(h.text(), "  fn f() {\n      let x = 1;\n  }");
+    assert_eq!(h.text(), "\tfn f() {\n\t\tlet x = 1;\n\t}");
     h.keys("u");
-    assert_eq!(h.text(), "  fn f() {}");
+    assert_eq!(h.text(), "\tfn f() {}");
+
+    // JSON expands with 2 spaces
+    let mut h = with_lang("{|}", "json");
+    h.keys("i<CR>\"k\": 1<Esc>");
+    assert_eq!(h.text(), "{\n  \"k\": 1\n}");
 }
 
 #[test]
@@ -120,13 +168,13 @@ fn closing_brace_on_blank_line_aligns_with_opener() {
 fn capital_o_inside_empty_block_indents() {
     let mut h = with_lang("fn main() {\n|}", "rust");
     h.keys("Olet x = 1;<Esc>");
-    assert_eq!(h.text(), "fn main() {\n    let x = 1;\n}");
+    assert_eq!(h.text(), "fn main() {\n\tlet x = 1;\n}");
 }
 
 #[test]
 fn reindent_operator_without_lsp_indents_blocks() {
     let raw = "|fn main() {\nlet x = 1;\nif x > 0 {\nprintln!(\"hi\");\n} else {\nprintln!(\"lo\");\n}\n}\n";
-    let expected = "fn main() {\n    let x = 1;\n    if x > 0 {\n        println!(\"hi\");\n    } else {\n        println!(\"lo\");\n    }\n}\n";
+    let expected = "fn main() {\n\tlet x = 1;\n\tif x > 0 {\n\t\tprintln!(\"hi\");\n\t} else {\n\t\tprintln!(\"lo\");\n\t}\n}\n";
     let mut h = with_lang(raw, "rust");
     h.keys("=G");
     assert_eq!(h.text(), expected);
@@ -135,12 +183,19 @@ fn reindent_operator_without_lsp_indents_blocks() {
 }
 
 #[test]
-fn reindent_python_blocks_and_else() {
+fn reindent_python_and_ruby_blocks() {
     let raw = "|def f(x):\nif x:\nreturn 1\nelse:\nreturn 2\n";
-    let expected = "def f(x):\n    if x:\n        return 1\n    else:\n        return 2\n";
+    let expected = "def f(x):\n\tif x:\n\t\treturn 1\n\telse:\n\t\treturn 2\n";
     let mut h = with_lang(raw, "python");
     h.keys("=G");
     assert_eq!(h.text(), expected);
+
+    // Ruby uses 2-space indent by default
+    let rb_raw = "|def f(x)\nif x\n1\nelse\n2\nend\nend\n";
+    let rb_expected = "def f(x)\n  if x\n    1\n  else\n    2\n  end\nend\n";
+    let mut h = with_lang(rb_raw, "ruby");
+    h.keys("=G");
+    assert_eq!(h.text(), rb_expected);
 }
 
 #[test]
