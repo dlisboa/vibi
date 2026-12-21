@@ -22,6 +22,9 @@ use crate::core::position::{line_end_char, line_len_no_eol};
 pub struct CommentStyle {
     /// The token inserted before the line content, for example `"//"` or `"<!--"`.
     pub open: &'static str,
+    /// Longer line-comment tokens recognized when uncommenting, such as
+    /// Rust's `"//!"` and `"///"`.
+    pub extra_open: &'static [&'static str],
     /// The token appended after the line content, if the language uses
     /// paired delimiters such as `/* ... */` or `<!-- ... -->`.
     pub close: Option<&'static str>,
@@ -30,16 +33,24 @@ pub struct CommentStyle {
 /// The line comment style for an LSP language id, or `None` if the
 /// language has no comment syntax.
 pub fn style_for(language: &str) -> Option<CommentStyle> {
-    let line = |open| CommentStyle { open, close: None };
+    let line = |open, extra_open| CommentStyle {
+        open,
+        extra_open,
+        close: None,
+    };
     let wrap = |open, close| CommentStyle {
         open,
+        extra_open: &[],
         close: Some(close),
     };
     Some(match language {
-        "rust" | "typescript" | "typescriptreact" | "javascript" | "javascriptreact" | "go"
-        | "c" | "cpp" => line("//"),
-        "python" | "ruby" | "shellscript" | "fish" | "toml" | "yaml" | "dockerfile" => line("#"),
-        "lua" => line("--"),
+        "rust" | "c" | "cpp" => line("//", &["//!", "///"]),
+        "typescript" | "typescriptreact" | "javascript" | "javascriptreact" => line("//", &["///"]),
+        "go" => line("//", &[]),
+        "python" | "ruby" | "shellscript" | "fish" | "toml" | "yaml" | "dockerfile" => {
+            line("#", &[])
+        }
+        "lua" => line("--", &["---"]),
         "css" => wrap("/*", "*/"),
         "html" | "markdown" => wrap("<!--", "-->"),
         _ => return None,
@@ -90,16 +101,41 @@ fn is_blank(text: &Rope, line: usize) -> bool {
         .all(|c| c == ' ' || c == '\t')
 }
 
+/// The opening token that starts `trimmed`, preferring longer doc-comment
+/// tokens in `style.extra_open`.
+fn matched_open(trimmed: &str, style: CommentStyle) -> Option<&'static str> {
+    for &token in style.extra_open {
+        if let Some(rest) = trimmed.strip_prefix(token)
+            && !is_continued_run(token, rest)
+        {
+            return Some(token);
+        }
+    }
+    trimmed.starts_with(style.open).then_some(style.open)
+}
+
+/// True if `token` repeats one char (such as `///` or `---`) and `rest`
+/// starts with that same char, so `////` stays a regular `//` comment.
+fn is_continued_run(token: &str, rest: &str) -> bool {
+    let Some(first) = token.chars().next() else {
+        return false;
+    };
+    token.chars().all(|c| c == first) && rest.starts_with(first)
+}
+
 /// True if `line` already carries the tokens of `style`.
 fn is_commented(text: &Rope, line: usize, style: CommentStyle) -> bool {
     let content = line_content(text, line);
     let trimmed = content.trim_matches([' ', '\t']);
+    let Some(open) = matched_open(trimmed, style) else {
+        return false;
+    };
     match style.close {
         Some(close) => trimmed
-            .strip_prefix(style.open)
+            .strip_prefix(open)
             .and_then(|rest| rest.strip_suffix(close))
             .is_some(),
-        None => trimmed.starts_with(style.open),
+        None => true,
     }
 }
 
@@ -160,8 +196,10 @@ fn uncomment_line(text: &Rope, line: usize, style: CommentStyle, edits: &mut Vec
         .chars()
         .take_while(|&c| c == ' ' || c == '\t')
         .count();
+    let trimmed = content.trim_matches([' ', '\t']);
+    let open = matched_open(trimmed, style).unwrap_or(style.open);
     let open_start = start + lead;
-    let mut open_end = open_start + style.open.chars().count();
+    let mut open_end = open_start + open.chars().count();
     if let Some(close) = style.close {
         uncomment_wrapped(text, &content, end, open_start, open_end, close, edits);
         return;
@@ -227,6 +265,7 @@ mod tests {
             style_for("rust"),
             Some(CommentStyle {
                 open: "//",
+                extra_open: &["//!", "///"],
                 close: None
             })
         );
@@ -234,6 +273,7 @@ mod tests {
             style_for("python"),
             Some(CommentStyle {
                 open: "#",
+                extra_open: &[],
                 close: None
             })
         );
@@ -241,6 +281,7 @@ mod tests {
             style_for("lua"),
             Some(CommentStyle {
                 open: "--",
+                extra_open: &["---"],
                 close: None
             })
         );
@@ -248,6 +289,7 @@ mod tests {
             style_for("css"),
             Some(CommentStyle {
                 open: "/*",
+                extra_open: &[],
                 close: Some("*/")
             })
         );
@@ -255,6 +297,7 @@ mod tests {
             style_for("html"),
             Some(CommentStyle {
                 open: "<!--",
+                extra_open: &[],
                 close: Some("-->")
             })
         );
