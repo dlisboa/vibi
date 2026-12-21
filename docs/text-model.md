@@ -59,8 +59,10 @@ flowchart LR
 ```
 
 - `detect` examines the first 100 line breaks. The majority wins. A tie gives `Lf`.
-- A lone `\r` (not before `\n`) stays in the text as an ordinary char.
-- The `Document` stores the detected `LineEnding`, and `:w` uses it (Task 1.11).
+- A lone `\r` (not before `\n`) stays in the text as an ordinary char, unless `.editorconfig` sets
+  `end_of_line = cr` on a CR-only file.
+- The `Document` stores the detected `LineEnding`, and `:w` uses `end_of_line` from `.editorconfig`
+  or the detected value (`Lf`, `Crlf` or `Cr`).
 
 ## 3. Display width
 

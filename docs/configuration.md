@@ -59,12 +59,43 @@ flowchart LR
 | `auto_wrap` | `true` | Hard-wrap lines in insert mode when typing past `text_width`. |
 | `autopairs` | `true` | Typing `(`, `[`, `{`, `"`, `'` or `` ` `` also inserts the closing char. Typing the closing char moves over it. |
 | `mouse` | `true` | Click moves the cursor, drag selects, the wheel scrolls. Turn it off to give the mouse back to the terminal. |
+| `editorconfig` | `true` | Load and apply `.editorconfig` files for each document. |
 | `inline_diagnostics` | `CursorLine` | End-of-line `■ message`: `Off`, `CursorLine` or `All`. |
 | `shell_popup` | `Center` | Where the `:sh` output popup goes: `Center`, or `AboveCmdline` (over the full width, at most a third of the screen). |
 | `statusline` | `StatusLayout::default()` | Left, center and right `StatusSegment` lists. |
 | `gutters` | `[Diagnostics, LineNumbers, Diff]` | Ordered `GutterKind` columns. |
 | `esc_timeout_ms` | `25` | The wait after a lone Esc byte (see [terminal.md](terminal.md)). |
 | `which_key_delay_ms` | `300` | The wait before the which-key popup (Phase 2). |
+
+## EditorConfig
+
+vibi reads `.editorconfig` files automatically when it opens a file or saves a new buffer to a path.
+It walks ancestor directories up to `/`, stops at the first file whose preamble sets `root = true`,
+and merges matching sections from farthest ancestor to nearest.
+
+Each `Document` stores its own resolved `EditorConfig`. Global `Options` and other open buffers do
+not change.
+
+| Property | Effect |
+|---|---|
+| `indent_style` | `space` or `tab` for `<Tab>`, `>`, `<`, `=` and LSP formatting. |
+| `indent_size` | Columns per indent level, or `tab` to follow `tab_width`. |
+| `tab_width` | Columns per tab stop in display and motions. Defaults to numeric `indent_size`. |
+| `end_of_line` | Line break written on save: `lf`, `crlf` or `cr`. |
+| `insert_final_newline` | `true` ensures a final newline on save; `false` omits it. |
+| `trim_trailing_whitespace` | `true` strips trailing spaces and tabs on save and in the buffer. |
+| `charset` | `utf-8` strips a leading BOM; `utf-8-bom` writes a BOM; other charsets warn and keep UTF-8. |
+| `max_line_length` | Stored on `Document::editorconfig` (`off` or `unset` clears it). |
+
+Precedence, from lowest to highest:
+
+1. Defaults and `user_config.rs` (including per-language `language_indent`).
+2. Auto-detected indentation from the file.
+3. `.editorconfig` for that buffer's path.
+4. Runtime `:set` (`:set ts=2`, `:set noet`), which overrides the current buffer and updates the global default for buffers without `.editorconfig`.
+
+To disable `.editorconfig` globally, set `cfg.options.editorconfig = false` in `user_config.rs` or
+run `:set noeditorconfig` (`:set noec`).
 
 ## Theme
 

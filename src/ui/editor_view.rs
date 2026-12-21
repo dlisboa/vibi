@@ -294,7 +294,8 @@ fn draw_bracket_pair(
     }
 }
 
-/// Draw `│` indent guides inside leading whitespace at multiples of `tab_width`.
+/// Draw `│` indent guides inside leading whitespace at multiples of the
+/// document's indent width.
 fn draw_indent_guides(
     ctx: &ViewCtx<'_>,
     surface: &mut Surface,
@@ -302,10 +303,9 @@ fn draw_indent_guides(
     line: usize,
     start_col: usize,
 ) {
-    let tab = ctx
-        .doc
-        .effective_tab_width(&ctx.editor.config.options)
-        .max(1);
+    let opts = &ctx.editor.config.options;
+    let tab = ctx.doc.effective_tab_width(opts);
+    let step = ctx.doc.effective_indent_width(opts);
     let indent = leading_indent(ctx.text, line, tab);
     let style = ctx.editor.config.theme.indent_guide;
     let mut col = 0;
@@ -314,7 +314,7 @@ fn draw_indent_guides(
             let x = row.x + u16::try_from(col - start_col).unwrap_or(0);
             surface.set_str(x, row.y, "│", style, row.right());
         }
-        col += tab;
+        col += step;
     }
 }
 

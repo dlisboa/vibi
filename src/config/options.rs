@@ -163,6 +163,8 @@ pub struct Options {
     /// Use the mouse: click to move the cursor, drag to select, wheel to
     /// scroll. When off, the terminal keeps the mouse.
     pub mouse: bool,
+    /// Load and apply `.editorconfig` files for each document.
+    pub editorconfig: bool,
     /// When to render inline diagnostic text at end of line.
     pub inline_diagnostics: InlineDiagnostics,
     /// Where the output popup of `:sh` goes.
@@ -228,6 +230,7 @@ impl Default for Options {
             auto_wrap: true,
             autopairs: true,
             mouse: true,
+            editorconfig: true,
             inline_diagnostics: InlineDiagnostics::CursorLine,
             shell_popup: ShellPopup::Center,
             esc_timeout_ms: 25,
