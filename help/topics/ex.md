@@ -25,7 +25,7 @@ Press |:| to type an ex command, then `<CR>`. `<Esc>` cancels.
 
 ## Lines
 
-|:delete| |:yank| |:move| |:copy| |:join| |:>| |:<| |:normal|
+|:delete| |:yank| |:move| |:copy| |:join| |:>| |:<| |:reflow| |:normal|
 
 ## Search and replace
 
@@ -38,6 +38,6 @@ Press |:| to type an ex command, then `<CR>`. `<Esc>` cancels.
 
 ## Other
 
-|:!| |:sh| |:cd| |:pwd| |:filepath| |:set| |:help|
+|:!| |:sh| |:suspend| |:cd| |:pwd| |:filepath| |:set| |:help|
 |:format|
 |:lsp-log| |:lsp-restart| |:lsp-stop|

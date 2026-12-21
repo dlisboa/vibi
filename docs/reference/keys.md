@@ -127,6 +127,7 @@
 | `gU` | Uppercase (operator) |
 | `g_` | Last non-blank char of line |
 | `ga` | Show the code of the char under the cursor (ga) |
+| `gcc` | Toggle line comment (gcc) |
 | `gd` | Go to the definition (gd) |
 | `ge` | Previous word end |
 | `gg` | First line (or line N) |
@@ -212,6 +213,7 @@
 | `zb` | Scroll so that the cursor line is at the bottom (zb) |
 | `zt` | Scroll so that the cursor line is at the top (zt) |
 | `zz` | Scroll so that the cursor line is in the middle (zz) |
+| `<C-z>` | Suspend vibi and return to the parent shell (<C-z>) |
 | `{` | Previous paragraph |
 | `\|` | Column N |
 | `}` | Next paragraph |
@@ -338,7 +340,7 @@
 | `<C-s>` | Write the buffer to its file, as :w (<C-s>, in normal and insert mode) |
 | `<C-u>` | Delete from the start of the line to the cursor |
 | `<C-w>` | Delete the word before the cursor |
-| `<CR>` | Insert a line break and keep the indent |
+| `<CR>` | Insert a line break, auto-indent, and continue comments |
 | `<BS>` | Delete the char before the cursor; at column 0, join the lines |
 | `<Tab>` | Insert spaces to the next tab stop, or a tab |
 | `<Up>` | Move up in insert mode |

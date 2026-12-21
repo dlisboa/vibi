@@ -17,9 +17,10 @@ use super::operators::{OpRange, run_operator};
 use crate::core::case::change_case;
 use crate::core::changeset::{Assoc, ChangeSet, Edit};
 use crate::core::cursor::{Cursor, Cursors};
-use crate::core::indent::{IndentOp, indent_edit, indent_unit, previous_indent};
+use crate::core::indent::{IndentOp, indent_edit, indent_unit, reindent_edits};
 use crate::core::position::{clamp_normal, last_line};
 use crate::editor::Editor;
+use crate::editor::language::indent_rules;
 use crate::editor::mode::Mode;
 use crate::editor::register::{Yank, YankKind};
 
@@ -238,15 +239,16 @@ fn case(editor: &mut Editor, op: Operator, ranges: &[(OpRange, bool)]) {
 }
 
 fn indent(editor: &mut Editor, op: Operator, ranges: &[(OpRange, bool)]) {
-    let options = &editor.config.options;
-    let unit = indent_unit(options.expand_tab, options.tab_width);
-    let tab = options.tab_width;
+    let doc = editor.current().1;
+    let tab = editor.doc_indent_width(doc);
+    let unit = indent_unit(editor.doc_expand_tab(doc), tab);
+    let rules = indent_rules(doc.language());
     let op = match op {
         Operator::Indent => IndentOp::Indent,
         Operator::Dedent => IndentOp::Dedent,
         _ => IndentOp::Reindent,
     };
-    let text = &editor.current().1.text;
+    let text = &doc.text;
     let mut lines: Vec<usize> = ranges
         .iter()
         .flat_map(|(r, _)| {
@@ -257,11 +259,14 @@ fn indent(editor: &mut Editor, op: Operator, ranges: &[(OpRange, bool)]) {
         })
         .collect();
     lines.dedup();
-    let target = previous_indent(text, lines[0]);
-    let edits: Vec<Edit> = lines
-        .iter()
-        .filter_map(|&l| indent_edit(text, l, op, &unit, tab, &target))
-        .collect();
+    let edits: Vec<Edit> = if op == IndentOp::Reindent {
+        reindent_edits(text, &lines, &unit, tab, rules)
+    } else {
+        lines
+            .iter()
+            .filter_map(|&l| indent_edit(text, l, op, &unit, tab, ""))
+            .collect()
+    };
     let starts: Vec<(usize, bool)> = ranges.iter().map(|(r, p)| (r.start, *p)).collect();
     let cs = apply(editor, edits);
     let text = &editor.current().1.text;

@@ -88,14 +88,19 @@ check.
 
 ### 6. Build the text for disk
 
-`disk_text` builds the bytes:
+`disk_text_with` builds the bytes, applying the buffer's `.editorconfig` when `editorconfig` is on:
 
-1. It appends the rope chunks to one `String` (`Rope::chunks`). It does not convert char by char.
-2. **The final line break.** If the file ended with `\n` when it was read (`had_final_newline`),
-   and the text does not end with `\n` now, it adds one. A new buffer counts as "ended with `\n`",
-   so a new file always gets a final line break. A file that had no final line break keeps that.
-3. **The line ending.** In the rope, the text is always LF. `line_ending::apply` converts it back
-   to CRLF if the file used CRLF.
+1. Append the rope chunks to one `String` (`Rope::chunks`).
+2. **Trailing whitespace.** If `.editorconfig` sets `trim_trailing_whitespace = true`, strip trailing
+   spaces and tabs from each line. After the write succeeds, `trim_trailing_in_place` applies the
+   same minimal edits to the rope and clamps the cursors.
+3. **The final line break.** Use `insert_final_newline` from `.editorconfig` if set, else
+   `had_final_newline`. When true, add `\n` if the non-empty text does not end with one. When
+   `insert_final_newline = false`, remove a trailing `\n`. A new buffer counts as "ended with `\n`"
+   when `.editorconfig` does not override it.
+4. **The line ending.** In the rope, the text is always LF. `line_ending::apply` converts it to
+   `end_of_line` from `.editorconfig`, or else the file's detected `LineEnding` (LF, CRLF or CR).
+5. **UTF-8 BOM.** If `.editorconfig` sets `charset = utf-8-bom`, prepend `\u{feff}` if absent.
 
 ### 7. Write atomically
 
@@ -156,5 +161,5 @@ Each failure is a message. The buffer does not change, and it stays modified.
 | command line | `src/commands/cmdline.rs:open`, `src/commands/cmdline.rs:handle_key` |
 | dispatch | `src/app.rs:command_key`, `src/commands/ex/mod.rs:execute` |
 | parse and match | `src/commands/ex/parser.rs:parse`, `src/commands/ex/mod.rs:find` |
-| save | `src/editor/document.rs:save`, `src/editor/document.rs:write_atomic` |
-| read | `src/editor/document.rs:open`, `src/editor/mod.rs:open_path` |
+| save | `src/editor/document.rs:save`, `src/editor/document.rs:save_with_options`, `src/editor/document.rs:write_atomic` |
+| read | `src/editor/document.rs:open`, `src/editor/editorconfig.rs:load`, `src/editor/mod.rs:open_path` |

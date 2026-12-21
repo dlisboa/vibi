@@ -117,7 +117,10 @@ fn write_command(editor: &mut Editor, args: &ExArgs, quit: bool) -> Result<(), S
             return Ok(());
         }
     }
-    let message = editor.current_mut().1.save(path.as_deref(), args.bang)?;
+    let use_ec = editor.config.options.editorconfig;
+    let (view, doc) = editor.current_mut();
+    let message =
+        doc.save_with_options(path.as_deref(), args.bang, use_ec, Some(&mut view.cursors))?;
     match format_error {
         Some(err) => editor.set_error(format!("{err} ({message})")),
         None => editor.set_info(message),

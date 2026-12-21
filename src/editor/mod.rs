@@ -5,6 +5,7 @@
 
 mod arglist;
 pub mod document;
+pub mod editorconfig;
 pub mod git;
 pub mod jumplist;
 pub mod language;
@@ -182,6 +183,8 @@ pub enum ExRequest {
         /// True for `:wq` and `:x`.
         quit: bool,
     },
+    /// Suspend the editor back to the parent shell (`<C-z>`, `:suspend`).
+    Suspend,
 }
 
 /// The message when a command tries to change a buffer that is not
@@ -490,7 +493,7 @@ impl Editor {
             return Ok(doc.id);
         }
         let id = self.next_doc_id();
-        let (doc, _) = open_with_root(id, path)?;
+        let (doc, _) = open_with_root(id, path, self.config.options.editorconfig)?;
         self.docs.insert(id, doc);
         Ok(id)
     }
@@ -529,7 +532,7 @@ impl Editor {
             return Ok(format!("\"{}\"", doc_name(self, id)));
         }
         let id = self.next_doc_id();
-        let (doc, message) = open_with_root(id, path)?;
+        let (doc, message) = open_with_root(id, path, self.config.options.editorconfig)?;
         self.docs.insert(id, doc);
         self.show_doc(id);
         self.show_start_screen = false;
@@ -578,7 +581,8 @@ impl Editor {
             .get(&id)
             .and_then(|d| d.path.clone())
             .ok_or("E32: No file name")?;
-        let (mut doc, message) = Document::open(id, &path)?;
+        let (mut doc, message) =
+            Document::open_with_editorconfig(id, &path, self.config.options.editorconfig)?;
         let old = self.docs.get_mut(&id);
         doc.root = old.as_ref().and_then(|d| d.root.clone());
         // A buffer that is not modifiable for a reason other than the
@@ -792,13 +796,8 @@ impl Editor {
         for view in self.views.values_mut() {
             if let Some(doc) = self.docs.get(&view.doc) {
                 let gutter = View::gutter_width_for(doc, &opts);
-                view.scroll_to_cursor_opts(
-                    &doc.text,
-                    opts.scrolloff,
-                    opts.tab_width,
-                    gutter,
-                    opts.soft_wrap,
-                );
+                let tab = doc.effective_tab_width(&opts);
+                view.scroll_to_cursor_opts(&doc.text, opts.scrolloff, tab, gutter, opts.soft_wrap);
             }
         }
     }
@@ -832,21 +831,38 @@ impl Editor {
         let opts = self.config.options.clone();
         let (view, doc) = self.current_mut();
         let gutter = View::gutter_width_for(doc, &opts);
-        view.scroll_to_cursor_opts(
-            &doc.text,
-            opts.scrolloff,
-            opts.tab_width,
-            gutter,
-            opts.soft_wrap,
-        );
+        let tab = doc.effective_tab_width(&opts);
+        view.scroll_to_cursor_opts(&doc.text, opts.scrolloff, tab, gutter, opts.soft_wrap);
+    }
+
+    /// Effective tab width for `doc`: `.editorconfig`, buffer-local override,
+    /// per-language default, then `Options::tab_width`.
+    pub fn doc_tab_width(&self, doc: &Document) -> usize {
+        doc.effective_tab_width(&self.config.options)
+    }
+
+    /// Effective indent width for `doc`: `.editorconfig` `indent_size`, else
+    /// [`Editor::doc_tab_width`].
+    pub fn doc_indent_width(&self, doc: &Document) -> usize {
+        doc.effective_indent_width(&self.config.options)
+    }
+
+    /// Effective `expand_tab` for `doc`: `.editorconfig`, buffer-local
+    /// override, per-language default, then `Options::expand_tab`.
+    pub fn doc_expand_tab(&self, doc: &Document) -> bool {
+        doc.effective_expand_tab(&self.config.options)
     }
 }
 
 /// `Document::open` with `Document::root` set: the walk starts at the
 /// file, and the working directory is the fallback. The open does not
 /// change the working directory.
-fn open_with_root(id: DocId, path: &std::path::Path) -> Result<(Document, String), String> {
-    let (mut doc, message) = Document::open(id, path)?;
+fn open_with_root(
+    id: DocId,
+    path: &std::path::Path,
+    use_editorconfig: bool,
+) -> Result<(Document, String), String> {
+    let (mut doc, message) = Document::open_with_editorconfig(id, path, use_editorconfig)?;
     doc.root = Some(root::project_root(Some(path), &root::working_dir()));
     Ok((doc, message))
 }

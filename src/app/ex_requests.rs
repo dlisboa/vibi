@@ -8,6 +8,7 @@
 //!   then end any unfinished mode as `<Esc>` would.
 //! - `Shell`: run `:!cmd` with the real terminal.
 //! - `ShellPopup`: run `:sh cmd` in a job and open its output popup.
+//! - `Suspend`: suspend vibi to the parent shell with `SIGTSTP`.
 //! - `Global`: for each position in `Document::tracked` (mapped through
 //!   every edit), put the cursor on its line and run the command. The
 //!   whole `:g` is one undo step.
@@ -34,7 +35,7 @@ impl<B: Backend> App<B> {
         self.drain_ex_requests();
     }
 
-    /// Run each queued `ExRequest` from ex commands or normal commands.
+    /// Run each queued `ExRequest` pushed by a command or ex command.
     pub(super) fn drain_ex_requests(&mut self) {
         for request in std::mem::take(&mut self.editor.ex_requests) {
             match request {
@@ -44,6 +45,7 @@ impl<B: Backend> App<B> {
                 ExRequest::ShellPopup { command } => self.run_shell_popup(&command),
                 ExRequest::Lsp(action) => self.run_lsp_action(action),
                 ExRequest::FormatAndSave { path, quit } => self.run_format_and_save(path, quit),
+                ExRequest::Suspend => self.run_suspend(),
             }
         }
     }
@@ -94,11 +96,36 @@ impl<B: Backend> App<B> {
             .status();
         wait_for_enter();
         let _ = self.backend.resume();
+        self.backend.refresh_size();
         crate::event::pause_input(false);
         self.prev = crate::ui::surface::Surface::new(crate::core::rect::Rect::default());
         if let Err(e) = status {
             self.editor
                 .set_error(format!("E282: Cannot run the shell: {e}"));
+        }
+    }
+
+    /// `<C-z>` and `:suspend`: restore the terminal, stop with `SIGTSTP`,
+    /// then resume, refresh the size and force a full redraw.
+    fn run_suspend(&mut self) {
+        if !self.backend.interactive() {
+            self.editor
+                .set_info("Suspend requires an interactive terminal");
+            return;
+        }
+        crate::event::pause_input(true);
+        let _ = self.backend.suspend();
+        let result = self.backend.stop_process();
+        let _ = self.backend.resume();
+        self.backend.refresh_size();
+        crate::event::pause_input(false);
+        self.prev = crate::ui::surface::Surface::new(crate::core::rect::Rect::default());
+        for doc in self.editor.docs.values_mut() {
+            doc.refresh_git_branch();
+        }
+        self.backend.request_background();
+        if let Err(e) = result {
+            self.editor.set_error(format!("Cannot suspend: {e}"));
         }
     }
 
@@ -200,5 +227,136 @@ fn wait_for_enter() {
         if matches!(buf[0], b'\r' | b'\n' | 0x1b | b' ') {
             break;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+
+    use crate::app::App;
+    use crate::config::Config;
+    use crate::core::rect::Rect;
+    use crate::editor::Editor;
+    use crate::editor::message::Level;
+    use crate::event::Event;
+    use crate::input::notation::parse_keys;
+    use crate::term::backend::Backend;
+    use crate::ui::cursor::CursorState;
+    use crate::ui::surface::Surface;
+
+    #[derive(Debug)]
+    struct FakeInteractiveBackend {
+        size: (u16, u16),
+        next_size: (u16, u16),
+        log: Vec<&'static str>,
+        last_draw_areas: Option<(Rect, Rect)>,
+        fail_stop: bool,
+    }
+
+    impl FakeInteractiveBackend {
+        fn new(size: (u16, u16), next_size: (u16, u16)) -> Self {
+            Self {
+                size,
+                next_size,
+                log: Vec::new(),
+                last_draw_areas: None,
+                fail_stop: false,
+            }
+        }
+    }
+
+    impl Backend for FakeInteractiveBackend {
+        fn size(&self) -> (u16, u16) {
+            self.size
+        }
+
+        fn draw(&mut self, frame: &Surface, prev: &Surface, _c: CursorState) -> io::Result<()> {
+            self.last_draw_areas = Some((frame.area, prev.area));
+            Ok(())
+        }
+
+        fn interactive(&self) -> bool {
+            true
+        }
+
+        fn suspend(&mut self) -> io::Result<()> {
+            self.log.push("suspend");
+            Ok(())
+        }
+
+        fn stop_process(&mut self) -> io::Result<()> {
+            self.log.push("stop_process");
+            if self.fail_stop {
+                return Err(io::Error::other("stop failed"));
+            }
+            Ok(())
+        }
+
+        fn resume(&mut self) -> io::Result<()> {
+            self.log.push("resume");
+            Ok(())
+        }
+
+        fn refresh_size(&mut self) {
+            self.log.push("refresh_size");
+            self.size = self.next_size;
+        }
+
+        fn request_background(&mut self) {
+            self.log.push("request_background");
+        }
+    }
+
+    #[test]
+    fn suspend_interactive_runs_lifecycle_refreshes_size_and_redraws() {
+        let editor = Editor::with_text(Config::default(), "hello\n");
+        let backend = FakeInteractiveBackend::new((40, 10), (30, 6));
+        let mut app = App::new(editor, backend);
+        app.render().expect("first frame");
+        for key in parse_keys("<C-z>").expect("keys") {
+            app.handle_event(Event::Key(key));
+        }
+        assert_eq!(
+            app.backend().log,
+            vec![
+                "suspend",
+                "stop_process",
+                "resume",
+                "refresh_size",
+                "request_background",
+            ]
+        );
+        app.render().expect("redraw after resume");
+        assert_eq!(
+            app.backend().last_draw_areas,
+            Some((Rect::new(0, 0, 30, 6), Rect::default()))
+        );
+        assert!(app.editor.message.is_none());
+    }
+
+    #[test]
+    fn suspend_stop_error_still_resumes_and_reports_error() {
+        let editor = Editor::with_text(Config::default(), "hello\n");
+        let mut backend = FakeInteractiveBackend::new((40, 10), (40, 10));
+        backend.fail_stop = true;
+        let mut app = App::new(editor, backend);
+        app.render().expect("first frame");
+        for key in parse_keys(":suspend<CR>").expect("keys") {
+            app.handle_event(Event::Key(key));
+        }
+        assert_eq!(
+            app.backend().log,
+            vec![
+                "suspend",
+                "stop_process",
+                "resume",
+                "refresh_size",
+                "request_background",
+            ]
+        );
+        let msg = app.editor.message.as_ref().expect("error message");
+        assert_eq!(msg.level, Level::Error);
+        assert!(msg.text.contains("Cannot suspend"), "{}", msg.text);
     }
 }

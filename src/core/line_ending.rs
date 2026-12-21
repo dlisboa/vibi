@@ -1,11 +1,12 @@
 //! Line endings. In the rope, text always uses LF.
 //!
-//! Files on disk can use LF or CRLF. vibi converts CRLF to LF when it reads
-//! a file, and converts back when it writes the file. With this rule, no
-//! other code must know about `\r`. The `Document` stores the line
+//! Files on disk can use LF, CRLF or CR. vibi converts CRLF to LF when it
+//! reads a file, and converts back when it writes the file. With this rule,
+//! no other code must know about `\r`. The `Document` stores the line
 //! ending of its file.
 //!
-//! A lone `\r` (not before `\n`) is kept as an ordinary char.
+//! A lone `\r` (not before `\n`) is kept as an ordinary char, unless a
+//! caller asks for CR normalization.
 
 /// The line ending of a file on disk.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -15,6 +16,8 @@ pub enum LineEnding {
     Lf,
     /// `\r\n`.
     Crlf,
+    /// `\r`.
+    Cr,
 }
 
 /// How many line breaks `detect` examines.
@@ -50,11 +53,22 @@ pub fn normalize_to_lf(s: String) -> String {
     }
 }
 
+/// Replace each `\r\n` and `\r` in `s` with `\n`. Used when `.editorconfig`
+/// declares `end_of_line = cr` and the file uses CR line breaks.
+pub fn normalize_cr_to_lf(s: String) -> String {
+    if s.contains('\r') {
+        s.replace("\r\n", "\n").replace('\r', "\n")
+    } else {
+        s
+    }
+}
+
 /// Convert LF text to the line ending `le`, for a write to disk.
 pub fn apply(le: LineEnding, s: &str) -> String {
     match le {
         LineEnding::Lf => s.to_string(),
         LineEnding::Crlf => s.replace('\n', "\r\n"),
+        LineEnding::Cr => s.replace('\n', "\r"),
     }
 }
 
@@ -82,5 +96,11 @@ mod tests {
     #[test]
     fn lone_cr_is_kept() {
         assert_eq!(normalize_to_lf("a\rb".to_string()), "a\rb");
+    }
+
+    #[test]
+    fn cr_apply_and_normalize() {
+        assert_eq!(apply(LineEnding::Cr, "a\nb\n"), "a\rb\r");
+        assert_eq!(normalize_cr_to_lf("a\rb\r".to_string()), "a\nb\n");
     }
 }

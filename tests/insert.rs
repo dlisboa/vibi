@@ -70,9 +70,11 @@ fn ctrl_w_and_ctrl_u() {
 }
 
 #[test]
-fn tab_expands_to_next_stop() {
-    case("a|b", "i<Tab><Esc>", "a  | b");
-    case("|", "i<Tab>x<Esc>", "    |x");
+fn tab_inserts_tab_by_default_and_expands_with_expandtab() {
+    case("a|b", "i<Tab><Esc>", "a|\tb");
+    case("|", "i<Tab>x<Esc>", "\t|x");
+    case("a|b", ":set et<CR>i<Tab><Esc>", "a  | b");
+    case("|", ":set et<CR>i<Tab>x<Esc>", "    |x");
 }
 
 #[test]

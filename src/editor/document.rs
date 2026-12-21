@@ -16,10 +16,15 @@ use std::time::SystemTime;
 
 use ropey::Rope;
 
+use crate::config::options::Options;
 use crate::core::changeset::{Assoc, ChangeSet};
 use crate::core::cursor::Cursors;
+use crate::core::editorconfig::{self as core_ec, Charset, EditorConfig};
 use crate::core::history::History;
+use crate::core::indent::{self, DetectedIndent};
 use crate::core::line_ending::{self, LineEnding};
+use crate::core::position::clamp_normal;
+use crate::editor::editorconfig;
 use crate::editor::git::{self, DiffKind};
 use crate::editor::language::language_for;
 use crate::editor::lsp_state::{Diagnostic, DocLsp, LspChange};
@@ -28,6 +33,15 @@ use crate::syntax::Syntax;
 /// A unique id for a document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct DocId(pub u32);
+
+/// Buffer-local indentation overrides, populated by auto-detection on open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct IndentConfig {
+    /// Spaces per indent level, or `None` to inherit `Options::tab_width`.
+    pub tab_width: Option<usize>,
+    /// Insert spaces for `<Tab>`, or `None` to inherit `Options::expand_tab`.
+    pub expand_tab: Option<bool>,
+}
 
 /// The text of one buffer, with its file and its undo history.
 #[derive(Debug)]
@@ -77,6 +91,10 @@ pub struct Document {
     pub sign_column: bool,
     /// The syntax tree, for a language with a grammar (`crate::syntax`).
     pub syntax: Option<Syntax>,
+    /// The explicit LSP language id from `set_language`, if any.
+    language: Option<String>,
+    /// Buffer-local indentation overrides detected from the file.
+    pub indent: IndentConfig,
     /// For a help document (`:help`): its title. A help document is never
     /// modified, so `:q` closes it without a warning.
     pub help: Option<String>,
@@ -89,6 +107,8 @@ pub struct Document {
     /// read-only file and the log of a language server. Then no command
     /// enters insert or replace mode (`Editor::refuse_edit`).
     pub modifiable: bool,
+    /// Resolved `.editorconfig` properties for this document.
+    pub editorconfig: EditorConfig,
     /// Cached git branch name read from `.git/HEAD`.
     pub git_branch: Option<String>,
     /// Cached git diff marks per 0-based line, refreshed on save.
@@ -127,9 +147,12 @@ impl Document {
             help_path: None,
             read_only: false,
             modifiable: true,
+            editorconfig: EditorConfig::default(),
             git_branch: None,
             diff_marks: BTreeMap::new(),
             syntax: None,
+            language: None,
+            indent: IndentConfig::default(),
             saved_revision: 0,
             save_count: 0,
         }
@@ -192,11 +215,74 @@ impl Document {
     /// Return false if the language has a grammar but the text is too
     /// large for it.
     pub fn set_language(&mut self, language: Option<&str>) -> bool {
+        self.language = language.map(str::to_string);
         self.syntax = language.and_then(|l| Syntax::parse(&self.text, l));
         let has_grammar = language
             .and_then(crate::syntax::languages::for_id)
             .is_some();
         self.syntax.is_some() || !has_grammar
+    }
+
+    /// The LSP language id of the document, from `set_language` or from
+    /// the path and first line.
+    pub fn language(&self) -> Option<&str> {
+        if let Some(lang) = self.language.as_deref() {
+            return Some(lang);
+        }
+        let path = self.path.as_deref().unwrap_or(Path::new(""));
+        let first = self.text.line(0).to_string();
+        language_for(path, &first)
+    }
+
+    /// Effective tab width for this document: `.editorconfig`,
+    /// buffer-local override (`:set` or detected), per-language default,
+    /// then `options.tab_width`.
+    pub fn effective_tab_width(&self, options: &Options) -> usize {
+        let fallback = self
+            .indent
+            .tab_width
+            .unwrap_or_else(|| options.tab_width_for(self.language()));
+        if options.editorconfig {
+            self.editorconfig.effective_tab_width(fallback)
+        } else {
+            fallback.max(1)
+        }
+    }
+
+    /// Effective indent width for this document (`indent_size` when set in
+    /// `.editorconfig`, else [`Document::effective_tab_width`]).
+    pub fn effective_indent_width(&self, options: &Options) -> usize {
+        let fallback = self
+            .indent
+            .tab_width
+            .unwrap_or_else(|| options.tab_width_for(self.language()));
+        if options.editorconfig {
+            self.editorconfig.effective_indent_size(fallback)
+        } else {
+            fallback.max(1)
+        }
+    }
+
+    /// Effective `expand_tab` for this document: `.editorconfig`,
+    /// buffer-local override (`:set` or detected), per-language default,
+    /// then `options.expand_tab`.
+    pub fn effective_expand_tab(&self, options: &Options) -> bool {
+        let fallback = self
+            .indent
+            .expand_tab
+            .unwrap_or_else(|| options.expand_tab_for(self.language()));
+        if options.editorconfig {
+            self.editorconfig.effective_expand_tab(fallback)
+        } else {
+            fallback
+        }
+    }
+
+    /// True if char position `pos` sits inside a parsed string literal.
+    pub fn is_in_string(&self, pos: usize) -> bool {
+        self.syntax
+            .as_ref()
+            .is_some_and(|s| s.is_in_string(&self.text, pos))
     }
 
     /// Undo one step. Return the cursors from before it.
@@ -259,6 +345,28 @@ impl Document {
         self.saved_revision = self.history.revision();
     }
 
+    /// Effective line ending written on save and shown in the status line.
+    pub fn effective_line_ending(&self, use_editorconfig: bool) -> LineEnding {
+        if use_editorconfig {
+            self.editorconfig.end_of_line.unwrap_or(self.line_ending)
+        } else {
+            self.line_ending
+        }
+    }
+
+    /// Effective charset declared by `.editorconfig`, if enabled.
+    pub fn effective_charset(&self, use_editorconfig: bool) -> Option<Charset> {
+        use_editorconfig.then_some(self.editorconfig.charset)?
+    }
+
+    /// Reload `.editorconfig` properties from the document's path.
+    pub fn load_editorconfig(&mut self) {
+        self.editorconfig = self
+            .path
+            .as_deref()
+            .map_or_else(EditorConfig::default, editorconfig::load);
+    }
+
     /// Read the file at `path`. Return the document and the message for the
     /// user. A missing file gives an empty document with that path.
     ///
@@ -267,17 +375,33 @@ impl Document {
     /// Returns a message if the path is a directory, cannot be read, or is
     /// not valid UTF-8.
     pub fn open(id: DocId, path: &Path) -> Result<(Document, String), String> {
+        Self::open_with_editorconfig(id, path, true)
+    }
+
+    /// As [`Document::open`], controlling whether `.editorconfig` is loaded.
+    ///
+    /// # Errors
+    ///
+    /// Returns a message if the path is a directory, cannot be read, or is
+    /// not valid UTF-8.
+    pub fn open_with_editorconfig(
+        id: DocId,
+        path: &Path,
+        use_editorconfig: bool,
+    ) -> Result<(Document, String), String> {
         let shown = path.display();
         if path.is_dir() {
             return Err(format!("\"{shown}\" is a directory"));
         }
+        let ec = if use_editorconfig {
+            editorconfig::load(path)
+        } else {
+            EditorConfig::default()
+        };
         let bytes = match fs::read(path) {
             Ok(bytes) => bytes,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                let mut doc = Document::scratch(id);
-                doc.path = Some(path.to_path_buf());
-                let message = format!("\"{}\" [New]", doc.display_name());
-                return Ok((doc, message));
+                return Ok(open_new_doc(id, path, ec));
             }
             Err(e) => return Err(format!("\"{shown}\" {e}")),
         };
@@ -286,31 +410,15 @@ impl Document {
         }
         let text =
             String::from_utf8(bytes).map_err(|_| format!("\"{shown}\" is not valid UTF-8"))?;
-        let mut doc = Document::from_str(id, &text);
-        doc.path = Some(path.to_path_buf());
-        doc.mtime = modified_time(path);
-        doc.read_only = !writable(path);
-        doc.modifiable = !doc.read_only;
-        doc.refresh_git_branch();
-        crate::startup::mark("file: git branch read");
-        let language = language_for(path, text.lines().next().unwrap_or(""));
-        let note = if doc.set_language(language) {
-            ""
-        } else {
-            " (too large for syntax colors)"
-        };
-        let message = format!("\"{}\" {}{note}", doc.display_name(), count_label(&text));
-        Ok((doc, message))
+        Ok(finish_open_doc(id, path, &text, ec))
     }
 
-    /// The LSP language id of this document, from its path or first line.
-    pub fn language(&self) -> Option<&'static str> {
-        self.language_for_path(None)
-    }
-
-    /// The LSP language id using `path` if given, else the document's path.
-    pub fn language_for_path(&self, path: Option<&Path>) -> Option<&'static str> {
-        let path = path.or(self.path.as_deref())?;
+    /// The LSP language id using `path` if given, else the document's language.
+    pub fn language_for_path(&self, path: Option<&Path>) -> Option<&str> {
+        if path.is_none() || path == self.path.as_deref() {
+            return self.language();
+        }
+        let path = path?;
         let first = self
             .text
             .lines()
@@ -351,35 +459,104 @@ impl Document {
     /// since the last read (without `force`), or the write fails. The
     /// buffer does not change on an error.
     pub fn save(&mut self, path: Option<&Path>, force: bool) -> Result<String, String> {
+        self.save_with_options(path, force, true, None)
+    }
+
+    /// As [`Document::save`], with explicit `.editorconfig` toggle and
+    /// optional focused view cursors to map through trailing-whitespace trim.
+    ///
+    /// # Errors
+    ///
+    /// Returns a message if there is no path, the file changed on disk
+    /// since the last read (without `force`), or the write fails. The
+    /// buffer does not change on an error.
+    pub fn save_with_options(
+        &mut self,
+        path: Option<&Path>,
+        force: bool,
+        use_editorconfig: bool,
+        cursors: Option<&mut Cursors>,
+    ) -> Result<String, String> {
         let target = self.check_save(path, force)?;
-        let content = self.disk_text();
+        let own_file = self.path.as_deref() == Some(target.as_path());
+        let ec = self.editorconfig_for_save(&target, own_file, use_editorconfig);
+        let le = ec.end_of_line.unwrap_or(self.line_ending);
+        let content = self.disk_text_with(&ec);
         write_atomic(&target, content.as_bytes()).map_err(|e| {
             format!(
                 "\"{}\" E212: Can't open file for writing: {e}",
                 target.display()
             )
         })?;
+        self.finish_save(&target, &ec, use_editorconfig, cursors);
+        let name = target
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        Ok(format!("\"{name}\" {} written", count_label(&content, le)))
+    }
+
+    fn editorconfig_for_save(
+        &self,
+        target: &Path,
+        own_file: bool,
+        use_editorconfig: bool,
+    ) -> EditorConfig {
+        if !use_editorconfig {
+            EditorConfig::default()
+        } else if own_file {
+            self.editorconfig.clone()
+        } else {
+            editorconfig::load(target)
+        }
+    }
+
+    fn finish_save(
+        &mut self,
+        target: &Path,
+        ec: &EditorConfig,
+        use_editorconfig: bool,
+        cursors: Option<&mut Cursors>,
+    ) {
         if self.path.is_none() {
             self.root = Some(crate::editor::root::project_root(
-                Some(&target),
+                Some(target),
                 &crate::editor::root::working_dir(),
             ));
-            self.path = Some(target.clone());
+            self.path = Some(target.to_path_buf());
+            if use_editorconfig {
+                self.editorconfig = ec.clone();
+            }
         }
-        if self.path.as_deref() == Some(target.as_path()) {
+        if self.path.as_deref() == Some(target) {
+            if ec.trim_trailing_whitespace == Some(true) {
+                self.trim_trailing_in_place(cursors);
+            }
             self.mark_saved();
             self.save_count += 1;
             if let Some(lsp) = &mut self.lsp {
                 lsp.saved = true;
             }
-            self.mtime = modified_time(&target);
+            self.mtime = modified_time(target);
             self.refresh_git_branch();
             self.refresh_diff();
         }
-        let name = target
-            .file_name()
-            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-        Ok(format!("\"{name}\" {} written", count_label(&content)))
+    }
+
+    fn trim_trailing_in_place(&mut self, cursors: Option<&mut Cursors>) {
+        let edits = core_ec::trim_trailing_edits(&self.text);
+        if edits.is_empty() {
+            return;
+        }
+        let cs = ChangeSet::from_edits(self.text.len_chars(), edits);
+        if let Some(cursors) = cursors {
+            self.apply(cs, cursors);
+            for cursor in cursors.iter_mut() {
+                cursor.pos = clamp_normal(&self.text, cursor.pos);
+            }
+        } else {
+            let mut dummy = Cursors::single(0);
+            self.apply(cs, &mut dummy);
+        }
     }
 
     /// True if the file at `path` is newer than the last read or save.
@@ -390,17 +567,30 @@ impl Document {
         }
     }
 
-    /// The text as it goes to disk: with the final line break rule and the
-    /// file's line ending.
-    fn disk_text(&self) -> String {
+    /// The text as it goes to disk: with whitespace trimming, the final
+    /// line break rule, the line ending and optional UTF-8 BOM.
+    fn disk_text_with(&self, ec: &EditorConfig) -> String {
         let mut text = String::with_capacity(self.text.len_bytes() + 1);
         for chunk in self.text.chunks() {
             text.push_str(chunk);
         }
-        if self.had_final_newline && !text.is_empty() && !text.ends_with('\n') {
-            text.push('\n');
+        if ec.trim_trailing_whitespace == Some(true) {
+            text = core_ec::trim_trailing_whitespace(&text);
         }
-        line_ending::apply(self.line_ending, &text)
+        let want_final = ec.insert_final_newline.unwrap_or(self.had_final_newline);
+        if want_final {
+            if !text.is_empty() && !text.ends_with('\n') {
+                text.push('\n');
+            }
+        } else if ec.insert_final_newline == Some(false) && text.ends_with('\n') {
+            text.pop();
+        }
+        let le = ec.end_of_line.unwrap_or(self.line_ending);
+        let mut out = line_ending::apply(le, &text);
+        if ec.charset == Some(Charset::Utf8Bom) && !out.starts_with('\u{feff}') {
+            out.insert(0, '\u{feff}');
+        }
+        out
     }
 
     /// Refresh the cached git branch name from `.git/HEAD`.
@@ -428,9 +618,92 @@ impl Document {
     }
 }
 
+/// Detect buffer-local indentation overrides from `text`.
+fn detected_indent_config(text: &Rope) -> IndentConfig {
+    match indent::detect_indent(text) {
+        Some(DetectedIndent::Tabs) => IndentConfig {
+            tab_width: None,
+            expand_tab: Some(false),
+        },
+        Some(DetectedIndent::Spaces(w)) => IndentConfig {
+            tab_width: Some(w),
+            expand_tab: Some(true),
+        },
+        None => IndentConfig::default(),
+    }
+}
+
+/// Build a new (not yet on disk) document with resolved `.editorconfig`.
+fn open_new_doc(id: DocId, path: &Path, ec: EditorConfig) -> (Document, String) {
+    let mut doc = Document::scratch(id);
+    doc.path = Some(path.to_path_buf());
+    doc.set_language(language_for(path, ""));
+    let charset_note = charset_warning(&ec);
+    doc.editorconfig = ec;
+    let message = format!("\"{}\" [New]{charset_note}", doc.display_name());
+    (doc, message)
+}
+
+/// Populate a loaded document from UTF-8 file text and `.editorconfig`.
+fn finish_open_doc(id: DocId, path: &Path, raw: &str, ec: EditorConfig) -> (Document, String) {
+    let stripped = if ec.charset.is_some_and(Charset::is_utf8) {
+        raw.strip_prefix('\u{feff}').unwrap_or(raw)
+    } else {
+        raw
+    };
+    let (mut doc, count_le) = if ec.end_of_line == Some(LineEnding::Cr)
+        && !stripped.contains('\n')
+        && stripped.contains('\r')
+    {
+        let had_final = stripped.ends_with('\r');
+        let normalized = line_ending::normalize_cr_to_lf(stripped.to_string());
+        let mut d = Document::from_str(id, &normalized);
+        d.line_ending = LineEnding::Cr;
+        d.had_final_newline = had_final;
+        (d, LineEnding::Cr)
+    } else {
+        (Document::from_str(id, stripped), LineEnding::Lf)
+    };
+    doc.path = Some(path.to_path_buf());
+    doc.mtime = modified_time(path);
+    doc.read_only = !writable(path);
+    doc.modifiable = !doc.read_only;
+    doc.indent = detected_indent_config(&doc.text);
+    let charset_note = charset_warning(&ec);
+    doc.editorconfig = ec;
+    doc.refresh_git_branch();
+    crate::startup::mark("file: git branch read");
+    let language = language_for(path, doc.text.line(0).to_string().trim_end_matches('\n'));
+    let note = if doc.set_language(language) {
+        ""
+    } else {
+        " (too large for syntax colors)"
+    };
+    let message = format!(
+        "\"{}\" {}{note}{charset_note}",
+        doc.display_name(),
+        count_label(raw, count_le)
+    );
+    (doc, message)
+}
+
+/// Warning suffix when `.editorconfig` asks for a non-UTF-8 charset.
+fn charset_warning(ec: &EditorConfig) -> String {
+    match ec.charset {
+        Some(c) if !c.is_utf8() => {
+            format!(
+                " (editorconfig charset={} unsupported; using UTF-8)",
+                c.as_str()
+            )
+        }
+        _ => String::new(),
+    }
+}
+
 /// `"3L, 42B"`: the number of lines and bytes of `text`, as vi shows them.
-fn count_label(text: &str) -> String {
-    let lines = text.matches('\n').count() + usize::from(!text.is_empty() && !text.ends_with('\n'));
+fn count_label(text: &str, le: LineEnding) -> String {
+    let sep = if le == LineEnding::Cr { '\r' } else { '\n' };
+    let lines = text.matches(sep).count() + usize::from(!text.is_empty() && !text.ends_with(sep));
     format!("{lines}L, {}B", text.len())
 }
 

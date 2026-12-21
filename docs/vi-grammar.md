@@ -297,7 +297,7 @@ Code: `src/commands/insert.rs`, `src/app.rs:insert_key`.
 |---|---|---|---|
 | `i` | stays | `a` | one char right (not on an empty line) |
 | `I` | first non-blank char | `A` | end of the line |
-| `o` | new line below, with the indent of this line | `O` | new line above, with the indent |
+| `o` | new line below, with block auto-indent or comment prefix | `O` | new line above, with block auto-indent or comment prefix |
 
 Each entry calls `begin_insert`: it opens a history step and starts an `InsertSession`. In insert
 mode, `insert_key` looks up the key in the insert keymap. A bound key runs its command. Any other
@@ -306,7 +306,7 @@ changeset, so typing at several cursors (Phase 2C) needs no new code.
 
 | Key | Action |
 |---|---|
-| `<CR>` | Line break, then the indent of the line before the cursor. |
+| `<CR>` | Line break with block auto-indent, bracket-pair expansion (`{\|}`) and comment continuation (`//`, `///`, `//!`, `#`, `--`, `/* */`). A second `<CR>` strips an empty continued comment. |
 | `<BS>`, `<C-h>` | Delete the char before. At column 0, join with the line above. |
 | `<Del>` | Delete the char under the cursor. |
 | `<Tab>` | Spaces to the next tab stop (`expand_tab`), else a tab. |
@@ -404,6 +404,7 @@ always shows the text that an operator changes.
 | `u` `U` `~` | lowercase, uppercase, toggle case |
 | `r{c}` | replace each char (not the line breaks) with `c` |
 | `J` | join the selected lines |
+| `gc` | toggle line comments on all selected lines (charwise, linewise, blockwise) |
 | `p` `P` | replace the selection with the register; the old text goes to the register |
 | `o` | go to the other end of the selection |
 | `I` `A` | block only: insert before or after the block on each line |
@@ -579,8 +580,10 @@ window as in vim. Thus `<C-o>` in a help window can go back to the file window.
 | `~` | Toggle the case of count chars and move right. |
 | `g~` `gu` `gU` | Case operators. `g~~`, `guu`, `gUU` (and `g~g~` …) act on lines: for a two-key operator, its last key repeated also means "whole lines". |
 | `>` `<` | Indent operators, always linewise. `>>` and `<<` act on lines. One level is `tab_width` spaces (`expand_tab`) or a tab. Empty lines stay empty. |
-| `=` | Reindent operator. With a language server that can format a range, it formats the lines (`textDocument/rangeFormatting`). Else each line gets the indent of the first non-blank line above the range. |
+| `=` | Reindent operator. With a language server that can format a range, it formats the lines (`textDocument/rangeFormatting`). Else `core::indent::reindent_edits` indents each line by matching brackets, block openers and block comments. |
+| `gq` | Format operator (`gq{motion}`, `gqq`, visual `gq`). With a language server that can format a range, it formats the lines. Else it reflows prose, comments, blockquotes and lists to `text_width` (or 80) via `src/core/reflow.rs:reflow_text`. |
 | `gJ` | Join without changing spaces or indent. |
+| `gcc` | Toggle line comments on `count` lines from the document language (`core::comment`). It strips doc-comment tokens (`///`, `//!`, `---`), keeps the common indent, skips blank lines, and uses one undo step. |
 | `R` | Replace mode: typed chars overwrite; at the end of a line they are added. `<BS>` restores the overwritten char. One undo step. |
 | `<C-a>` `<C-x>` | Add or subtract the count to the number at or after the cursor: decimal (with `-`) or hex (`0x`). |
 | `gi` | Insert where the last insert ended. |
