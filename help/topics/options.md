@@ -16,5 +16,6 @@ good (|config|).
 |'colorcolumn'|     `cc`   a vertical guide column
 |'autopairs'|       `ap`   insert closing brackets and quotes
 |'mouse'|           `mouse` click, drag and wheel
+|'inlayhints'|      `ih`   show LSP inlay hints inline
 
 `:set` alone lists the on/off options and whether each is on or off.

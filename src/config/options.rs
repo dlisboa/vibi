@@ -146,6 +146,8 @@ pub struct Options {
     pub mouse: bool,
     /// When to render inline diagnostic text at end of line.
     pub inline_diagnostics: InlineDiagnostics,
+    /// Show LSP inlay hints inline.
+    pub inlay_hints: bool,
     /// Where the output popup of `:sh` goes.
     pub shell_popup: ShellPopup,
     /// How long to wait after a lone Esc byte, in milliseconds.
@@ -192,6 +194,7 @@ impl Default for Options {
             autopairs: true,
             mouse: true,
             inline_diagnostics: InlineDiagnostics::CursorLine,
+            inlay_hints: false,
             shell_popup: ShellPopup::Center,
             esc_timeout_ms: 25,
             which_key_delay_ms: 300,

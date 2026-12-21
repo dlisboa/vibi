@@ -51,7 +51,7 @@ pub struct OptionSpec {
 }
 
 /// All options that `:set` knows.
-pub static OPTION_SPECS: [OptionSpec; 13] = [
+pub static OPTION_SPECS: [OptionSpec; 14] = [
     OptionSpec {
         name: "tabstop",
         short: "ts",
@@ -133,6 +133,12 @@ pub static OPTION_SPECS: [OptionSpec; 13] = [
         ),
         doc: "Highlight a vertical guide column (0 disables)",
     },
+    OptionSpec {
+        name: "inlayhints",
+        short: "ih",
+        kind: OptionKind::Bool(|o| o.inlay_hints, |o, v| o.inlay_hints = v),
+        doc: "Show LSP inlay hints inline",
+    },
 ];
 
 /// The option with long or short name `name`.
@@ -150,7 +156,11 @@ fn set(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
     }
     let mut shown = Vec::new();
     for word in args.args.split_whitespace() {
-        if let Some(text) = apply(&mut editor.config.options, word)? {
+        let (shown_text, touched_inlay) = apply(&mut editor.config.options, word)?;
+        if touched_inlay {
+            editor.inlay_hints_override = false;
+        }
+        if let Some(text) = shown_text {
             shown.push(text);
         }
     }
@@ -187,8 +197,8 @@ pub fn bool_listing(options: &Options) -> String {
     )
 }
 
-/// Apply one `:set` word. Return the text to show for a query.
-fn apply(options: &mut Options, word: &str) -> Result<Option<String>, String> {
+/// Apply one `:set` word. Return `(query_text, changed_inlayhints)`.
+fn apply(options: &mut Options, word: &str) -> Result<(Option<String>, bool), String> {
     let unknown = || format!("E518: Unknown option: {word}");
     if let Some((name, value)) = word.split_once('=') {
         let spec = find_option(name).ok_or_else(unknown)?;
@@ -199,19 +209,21 @@ fn apply(options: &mut Options, word: &str) -> Result<Option<String>, String> {
             .parse()
             .map_err(|_| format!("E521: Number required after =: {word}"))?;
         set(options, n);
-        return Ok(None);
+        return Ok((None, false));
     }
     if let Some(name) = word.strip_suffix('?') {
         let spec = find_option(name).ok_or_else(unknown)?;
-        return Ok(Some(show(options, spec)));
+        return Ok((Some(show(options, spec)), false));
     }
     let (name, change) = bool_change(word);
     let spec = find_option(name).ok_or_else(unknown)?;
     match spec.kind {
-        OptionKind::Bool(get, set) => set(options, change.unwrap_or(!get(options))),
-        OptionKind::Number(..) => return Ok(Some(show(options, spec))),
+        OptionKind::Bool(get, set) => {
+            set(options, change.unwrap_or(!get(options)));
+            Ok((None, spec.name == "inlayhints"))
+        }
+        OptionKind::Number(..) => Ok((Some(show(options, spec)), false)),
     }
-    Ok(None)
 }
 
 /// `nu` → on, `nonu` → off, `nu!` and `invnu` → toggle (`None`).

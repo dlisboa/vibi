@@ -16,6 +16,7 @@
 | `<Space>d` | Open the diagnostics picker (<Space>d) |
 | `<Space>f` | Open the file fuzzy picker (<Space>f) |
 | `<Space>g` | Search the project for text, live in a picker (<Space>/, <Space>g) |
+| `<Space>i` | Temporarily toggle LSP inlay hints without changing 'inlayhints' (<Space>i) |
 | `<Space>j` | Open the jumplist picker (<Space>j) |
 | `<Space>k` | Show the documentation of the symbol under the cursor (K) |
 | `<Space>o` | Open the recent-files picker (<Space>o) |

@@ -21,6 +21,7 @@ use std::sync::mpsc::Sender;
 
 use super::App;
 use super::lsp_features::{CompletionSession, PendingRequest};
+use super::lsp_inlay::InlayHintTracker;
 use crate::config::lsp::LspConfig;
 use crate::editor::document::{DocId, Document};
 use crate::editor::language::language_for;
@@ -66,6 +67,8 @@ pub struct LspState {
     pub(super) completion: Option<CompletionSession>,
     /// True while a completion request waits, so typing sends no more.
     pub(super) completion_waiting: bool,
+    /// Scheduling and deduplication state for `textDocument/inlayHint`.
+    pub(super) inlay: InlayHintTracker,
 }
 
 impl std::fmt::Debug for LspState {
@@ -94,6 +97,7 @@ impl<B: Backend> App<B> {
             code_actions: Vec::new(),
             completion: None,
             completion_waiting: false,
+            inlay: InlayHintTracker::default(),
         });
         self.sync_lsp();
     }
@@ -110,6 +114,12 @@ impl<B: Backend> App<B> {
                     .tokens
                     .retain(|t| !t.starts_with(&prefix));
                 if let Some(language) = lsp.registry.on_exit(id) {
+                    for doc in self.editor.docs.values_mut() {
+                        if doc.lsp.as_ref().is_some_and(|l| l.server == id.0) {
+                            doc.inlay_hints.clear();
+                            lsp.inlay.clear_doc(doc.id);
+                        }
+                    }
                     let detail = last_log_line(language).unwrap_or(reason);
                     let text = format!("The {language} language server exited: {detail}");
                     self.editor.set_error(text);
@@ -123,11 +133,14 @@ impl<B: Backend> App<B> {
                 result,
             }) => {
                 if let Some(pending) = lsp.pending.remove(&(id, request)) {
-                    self.on_reply(id, pending, result);
+                    self.on_reply(id, request, pending, result);
                 }
             }
             Some(Incoming::Notification { method, params }) => {
                 self.on_notification(id, &method, &params);
+            }
+            Some(Incoming::InlayHintRefresh) => {
+                self.on_inlay_hint_refresh(id);
             }
             Some(Incoming::Initialized) | None => {}
         }
@@ -259,6 +272,8 @@ impl<B: Backend> App<B> {
             if doc.lsp.as_ref().is_some_and(|l| l.server == id.0) {
                 doc.lsp = None;
                 doc.diagnostics.clear();
+                doc.inlay_hints.clear();
+                lsp.inlay.clear_doc(*doc_id);
                 if !restart {
                     lsp.no_server.insert(*doc_id);
                 }
@@ -294,6 +309,7 @@ impl<B: Backend> App<B> {
             .copied()
             .collect();
         for doc in closed {
+            lsp.inlay.clear_doc(doc);
             if let Some((server, uri)) = lsp.open.remove(&doc) {
                 lsp.registry.notify(
                     server,
@@ -302,6 +318,7 @@ impl<B: Backend> App<B> {
                 );
             }
         }
+        self.sync_inlay_hints();
     }
 }
 

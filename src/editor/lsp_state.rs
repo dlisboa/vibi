@@ -60,6 +60,53 @@ pub struct Diagnostic {
     pub code: Option<String>,
 }
 
+/// The kind of an LSP inlay hint (`InlayHintKind`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InlayHintKind {
+    /// 1: a type annotation, such as `: i32`.
+    Type,
+    /// 2: a parameter name, such as `count:`.
+    Parameter,
+}
+
+impl InlayHintKind {
+    /// The hint kind for an LSP `InlayHintKind` number.
+    pub fn from_lsp(n: Option<i64>) -> Option<Self> {
+        match n {
+            Some(1) => Some(Self::Type),
+            Some(2) => Some(Self::Parameter),
+            _ => None,
+        }
+    }
+}
+
+/// One inline LSP inlay hint on a document.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InlayHint {
+    /// The char index where the hint appears. Edits map it until a fresh
+    /// server reply replaces the list.
+    pub pos: usize,
+    /// The hint label without optional padding spaces.
+    pub label: String,
+    /// Type or parameter kind, if the server sent one.
+    pub kind: Option<InlayHintKind>,
+    /// Add a leading space before `label`.
+    pub padding_left: bool,
+    /// Add a trailing space after `label`.
+    pub padding_right: bool,
+}
+
+impl InlayHint {
+    /// The text drawn inline, including optional padding spaces. Line
+    /// breaks are flattened to spaces so a hint never splits a row.
+    pub fn display_text(&self) -> String {
+        let clean = self.label.replace(['\r', '\n'], " ");
+        let left = if self.padding_left { " " } else { "" };
+        let right = if self.padding_right { " " } else { "" };
+        format!("{left}{clean}{right}")
+    }
+}
+
 /// A change that the server has not seen yet.
 #[derive(Debug, Clone)]
 pub enum LspChange {

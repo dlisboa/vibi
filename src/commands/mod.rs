@@ -165,6 +165,7 @@ pub static ALL: &[&Command] = &[
     &lsp::rename,
     &lsp::complete,
     &lsp::signature_help,
+    &lsp::toggle_inlay_hints,
     &lsp::quickfix_next,
     &lsp::quickfix_prev,
     &objects::next_function,

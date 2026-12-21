@@ -20,6 +20,7 @@ above the file with a marker is the root.
 |K|           documentation in a popup
 |<Space>r|    rename in all files
 |<Space>a|    code actions
+|<Space>i|    toggle inlay hints temporarily (|'inlayhints'|)
 |:format|     format the buffer            |gq|   format a range
 |]d| |[d|     the next, previous diagnostic
 |i_<C-x><C-o>|   completion; it also opens as you type

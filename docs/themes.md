@@ -59,10 +59,12 @@ fn my_theme() -> Theme {
 
 ## Scopes
 
-The UI parts are fields of `Theme` (`status_normal`, `popup_border` …), so a missing style is a
+The UI parts are fields of `Theme` (`status_normal`, `popup_border`, `inlay_hint` …), so a missing style is a
 compile error. Syntax colors are dotted scope names, as the tree-sitter queries name them
 (`keyword`, `function.method`). `Theme::get(scope)` falls back to the parent: `function.method`,
-then `function`, then the empty style. The plan had UI parts as scopes too; fields are safer and
+then `function`, then the empty style. `Theme::inlay_hint` (also available as scope
+`ui.virtual.inlay-hint`) uses the muted `comment` color in italics so virtual hints stay distinct
+from code on both dark and light themes. The plan had UI parts as scopes too; fields are safer and
 need no lookup on each cell.
 
 The Markdown queries of the grammar crate use the names of Neovim. `Syntax::scope` turns them into

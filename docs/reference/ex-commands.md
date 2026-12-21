@@ -88,6 +88,7 @@ These commands are in the code, but they are hidden: they do not run, and they a
 | `list` | `list` | off | Show whitespace markers (spaces, tabs, line breaks) |
 | `indentguides` | `ig` | off | Show vertical indent guides |
 | `matchbrackets` | `mb` | on | Highlight matching brackets under the cursor |
+| `inlayhints` | `ih` | off | Show LSP inlay hints inline |
 
 ## Options for `:set`
 
@@ -106,3 +107,4 @@ These commands are in the code, but they are hidden: they do not run, and they a
 | `indentguides` | `ig` | on/off | Show vertical indent guides |
 | `matchbrackets` | `mb` | on/off | Highlight matching brackets under the cursor |
 | `colorcolumn` | `cc` | number | Highlight a vertical guide column (0 disables) |
+| `inlayhints` | `ih` | on/off | Show LSP inlay hints inline |

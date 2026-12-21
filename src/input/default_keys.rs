@@ -486,6 +486,7 @@ fn bind_leader(normal: &mut Keymap, visual: &mut Keymap) {
     normal.bind("<Space>r", Action::Command(&lsp::rename));
     normal.bind("<Space>a", Action::Command(&lsp::code_actions));
     normal.bind("<Space>k", Action::Command(&lsp::hover));
+    normal.bind("<Space>i", Action::Command(&lsp::toggle_inlay_hints));
     normal.bind("<Space>f", Action::Command(&pickers::find_files));
     normal.bind("<Space>b", Action::Command(&pickers::pick_buffers));
     normal.bind("<Space>s", Action::Command(&pickers::pick_symbols));

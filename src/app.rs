@@ -16,6 +16,7 @@ pub mod file_list;
 pub mod lsp;
 mod lsp_edits;
 mod lsp_features;
+mod lsp_inlay;
 pub mod mouse;
 mod pickers;
 mod repeat;
@@ -481,6 +482,7 @@ impl<B: Backend> App<B> {
     pub fn render(&mut self) -> io::Result<()> {
         let (w, h) = self.backend.size();
         self.editor.prepare_frame(w, h);
+        self.sync_inlay_hints();
         let mut frame = Surface::new(Rect::new(0, 0, w, h));
         let cursor = render(&self.editor, &mut frame);
         self.last_cursor = cursor.pos;

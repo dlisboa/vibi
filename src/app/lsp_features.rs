@@ -57,14 +57,23 @@ pub enum RequestKind {
     },
     /// `<C-k>`.
     SignatureHelp,
+    /// `textDocument/inlayHint`.
+    InlayHints,
 }
 
 /// A request that waits for its reply.
 #[derive(Debug, Clone, Copy)]
 pub struct PendingRequest {
-    kind: RequestKind,
-    doc: DocId,
-    version: i64,
+    pub(super) kind: RequestKind,
+    pub(super) doc: DocId,
+    pub(super) version: i64,
+}
+
+impl PendingRequest {
+    /// Create a pending request record.
+    pub(super) fn new(kind: RequestKind, doc: DocId, version: i64) -> Self {
+        Self { kind, doc, version }
+    }
 }
 
 /// The items of the open completion menu.
@@ -282,6 +291,7 @@ impl<B: Backend> App<B> {
     pub(super) fn on_reply(
         &mut self,
         server: ServerId,
+        request_id: u64,
         pending: PendingRequest,
         result: Result<Json, Json>,
     ) {
@@ -291,6 +301,9 @@ impl<B: Backend> App<B> {
         let result = match result {
             Ok(result) => result,
             Err(error) => {
+                if pending.kind == RequestKind::InlayHints {
+                    return;
+                }
                 let message = error
                     .get("message")
                     .and_then(Json::as_str)
@@ -313,6 +326,7 @@ impl<B: Backend> App<B> {
             RequestKind::Format => self.on_format(pending, &result, enc),
             RequestKind::Completion { start } => self.on_completion(server, result, start),
             RequestKind::SignatureHelp => self.on_signature(&result),
+            RequestKind::InlayHints => self.on_inlay_hints(request_id, pending, &result, enc),
         }
     }
 
