@@ -92,7 +92,7 @@ pub struct ExCommand {
 /// do not see it. To bring a command back, delete its name here (and
 /// move its help page back from `help/hidden/`). To remove it for good,
 /// delete its code too.
-pub const HIDDEN: [&str; 4] = ["xit", "copen", "cnext", "cprevious"];
+pub const HIDDEN: [&str; 3] = ["copen", "cnext", "cprevious"];
 
 /// All ex commands, hidden or not, in match order. Only the code that
 /// lists the hidden commands should use this: use `EX_COMMANDS`.

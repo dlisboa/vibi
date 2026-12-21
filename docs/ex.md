@@ -250,5 +250,5 @@ own table. Their help pages are in `help/hidden/`, where no tag reaches them.
 To bring a command back: delete its name from `HIDDEN` and move its page back to `help/ex/`. To
 remove it for good: delete its code, its page and its name.
 
-Hidden now: `:xit`, `:copen`, `:cnext`, `:cprevious`. The keys `]q` and `[q` still go through the
+Hidden now: `:copen`, `:cnext`, `:cprevious`. The keys `]q` and `[q` still go through the
 quickfix list, because they run the command directly, not through the ex line.

@@ -21,7 +21,7 @@ Press |:| to type an ex command, then `<CR>`. `<Esc>` cancels.
 
 ## Files and quitting
 
-|:write| |:wq| |:quit| |:qall| |:wall| |:wqall| |:edit| |:read|
+|:write| |:wq| |:xit| |:quit| |:qall| |:wall| |:wqall| |:edit| |:read|
 
 ## Lines
 
