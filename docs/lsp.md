@@ -236,10 +236,24 @@ lists them on the message line, `>` before the current one.
 
 ### Workspace edits
 
-`apply_workspace_edit` takes `changes` and `documentChanges`. The edits of one file become one
-changeset, so `u` in that buffer undoes them. A file that is not open is read into a new document
-that is not shown (`Editor::load_doc`); it is then modified, and `:wa` writes it. Resource
-operations (create, rename, delete a file) give an error.
+vibi advertises `documentChanges: true`, `resourceOperations: ["create", "rename", "delete"]` and
+`failureHandling: "abort"`. `apply_workspace_edit` validates all entries and URIs first, then runs
+them in order. If both `documentChanges` and `changes` are present, `documentChanges` wins.
+
+- **Text edits:** each batch for one file becomes one changeset, so `u` undoes it. If the file is
+  not open, vibi loads it into a hidden buffer (`Editor::load_doc`); `:wa` writes it.
+- **Create:** vibi creates parent directories and an empty file, then loads the buffer. `overwrite`
+  wins over `ignoreIfExists`.
+- **Rename:** vibi moves the file or directory on disk and updates open buffers in place
+  (`Document::set_path`). Each open buffer keeps its `DocId`, views, cursors, marks and undo
+  history, and updates its project root and syntax tree. At the next `sync_lsp`, vibi sends
+  `didClose` for the old URI and `didOpen` for the new URI. `overwrite` wins over `ignoreIfExists`.
+- **Delete:** vibi removes the file or directory and closes open buffers at or under that path
+  (`Editor::delete_doc`), which sends `didClose`. `recursive` removes non-empty directories, and
+  `ignoreIfNotExists` skips missing paths.
+
+vibi rejects non-`file://` URIs, remote authorities, `..` path components and resource operations
+on `/`. If a filesystem error occurs, vibi aborts the remaining entries.
 
 ### Completion
 

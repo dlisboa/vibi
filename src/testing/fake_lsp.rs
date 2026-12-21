@@ -31,7 +31,7 @@ type Answer = Box<dyn Fn(&Json) -> Json + Send>;
 #[derive(Default)]
 struct Inner {
     log: Mutex<Vec<Json>>,
-    out: Mutex<Option<PipeWriter>>,
+    out: Mutex<Option<Arc<Mutex<Option<PipeWriter>>>>>,
     answers: Mutex<HashMap<String, Answer>>,
 }
 
@@ -68,9 +68,10 @@ impl FakeLsp {
         Arc::new(move |_spec, _root| {
             let (server_reader, client_writer) = pipe()?;
             let (client_reader, server_writer) = pipe()?;
-            *lock(&fake.inner.out) = Some(server_writer);
+            let out = Arc::new(Mutex::new(Some(server_writer)));
+            *lock(&fake.inner.out) = Some(Arc::clone(&out));
             let fake = fake.clone();
-            thread::spawn(move || fake.serve(server_reader));
+            thread::spawn(move || fake.serve(server_reader, &out));
             Ok(Connection {
                 reader: Box::new(client_reader),
                 writer: Box::new(client_writer),
@@ -80,7 +81,7 @@ impl FakeLsp {
     }
 
     /// Read and answer messages until `exit` or the end of the input.
-    fn serve(&self, input: std::io::PipeReader) {
+    fn serve(&self, input: std::io::PipeReader, out: &Mutex<Option<PipeWriter>>) {
         let mut input = BufReader::new(input);
         while let Ok(msg) = read_message(&mut input) {
             lock(&self.inner.log).push(msg.clone());
@@ -95,7 +96,9 @@ impl FakeLsp {
             if let Some(id) = msg.get("id") {
                 let params = msg.get("params").cloned().unwrap_or(Json::Null);
                 let result = self.answer(&method, &params);
-                self.send(&response(id, result));
+                if let Some(writer) = lock(out).as_mut() {
+                    let _ = write_message(writer, &response(id, result));
+                }
             }
         }
     }
@@ -114,14 +117,18 @@ impl FakeLsp {
 
     /// Send `msg` from the server to the client.
     pub fn send(&self, msg: &Json) {
-        if let Some(out) = lock(&self.inner.out).as_mut() {
-            let _ = write_message(out, msg);
+        if let Some(out) = lock(&self.inner.out).as_ref()
+            && let Some(writer) = lock(out).as_mut()
+        {
+            let _ = write_message(writer, msg);
         }
     }
 
     /// Close the server's output. The client sees the end of the stream.
     pub fn crash(&self) {
-        lock(&self.inner.out).take();
+        if let Some(out) = lock(&self.inner.out).take() {
+            lock(&out).take();
+        }
     }
 
     /// All messages the server got, in order.
