@@ -42,18 +42,28 @@ pub fn path_to_uri(path: &Path) -> String {
     uri
 }
 
-/// The path of a `file://` URI.
+/// The path of a `file://` URI. Accepts empty and `localhost`
+/// authorities, requires an absolute path, and rejects query or fragment
+/// delimiters, NUL bytes and malformed percent-escapes.
 pub fn uri_to_path(uri: &str) -> Option<PathBuf> {
     let rest = uri.strip_prefix("file://")?;
-    let mut bytes = Vec::new();
+    let rest = rest.strip_prefix("localhost").unwrap_or(rest);
+    if !rest.starts_with('/') || rest.contains(['?', '#']) {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(rest.len());
     let mut iter = rest.bytes();
     while let Some(b) = iter.next() {
-        if b == b'%' {
+        let decoded = if b == b'%' {
             let hex = [iter.next()?, iter.next()?];
-            bytes.push(u8::from_str_radix(std::str::from_utf8(&hex).ok()?, 16).ok()?);
+            u8::from_str_radix(std::str::from_utf8(&hex).ok()?, 16).ok()?
         } else {
-            bytes.push(b);
+            b
+        };
+        if decoded == 0 {
+            return None;
         }
+        bytes.push(decoded);
     }
     String::from_utf8(bytes).ok().map(PathBuf::from)
 }
@@ -68,10 +78,15 @@ pub fn initialize_params(root: &Path, init_options: Option<&Json>) -> Json {
         "completion" => obj! { "completionItem" => obj! { "snippetSupport" => false } },
         "rename" => obj! { "prepareSupport" => false },
     };
+    let workspace_edit = obj! {
+        "documentChanges" => true,
+        "resourceOperations" => vec!["create", "rename", "delete"],
+        "failureHandling" => "abort",
+    };
     let capabilities = obj! {
         "general" => obj! { "positionEncodings" => vec!["utf-32", "utf-16"] },
         "textDocument" => text_document,
-        "workspace" => obj! { "workspaceEdit" => obj! { "documentChanges" => true } },
+        "workspace" => obj! { "workspaceEdit" => workspace_edit },
         "window" => obj! { "workDoneProgress" => true },
     };
     let name = root
@@ -264,10 +279,32 @@ mod tests {
 
     #[test]
     fn uri_roundtrip() {
-        let path = Path::new("/tmp/a b/é.rs");
+        let path = Path::new("/tmp/a b/é#1?2%3.rs");
         let uri = path_to_uri(path);
-        assert_eq!(uri, "file:///tmp/a%20b/%C3%A9.rs");
+        assert_eq!(uri, "file:///tmp/a%20b/%C3%A9%231%3F2%253.rs");
         assert_eq!(uri_to_path(&uri).as_deref(), Some(path));
+        assert_eq!(
+            uri_to_path("file://localhost/tmp/a%20b/%c3%a9.rs").as_deref(),
+            Some(Path::new("/tmp/a b/é.rs"))
+        );
+    }
+
+    #[test]
+    fn uri_rejects_invalid_and_non_file() {
+        for bad in [
+            "http://example.com/a.rs",
+            "untitled:Untitled-1",
+            "file://",
+            "file://remote/a.rs",
+            "file://relative/a.rs",
+            "file:///tmp/a%00b.rs",
+            "file:///tmp/a%2",
+            "file:///tmp/a%ZZ.rs",
+            "file:///tmp/a.rs?query=1",
+            "file:///tmp/a.rs#frag",
+        ] {
+            assert_eq!(uri_to_path(bad), None, "{bad}");
+        }
     }
 
     #[test]

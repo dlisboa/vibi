@@ -15,8 +15,8 @@
 //! The changes wait in the document until the server is ready, so every
 //! position uses the encoding that the server chose.
 
-use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 
 use super::App;
@@ -58,8 +58,9 @@ pub struct LspState {
     pub(super) pending: HashMap<(ServerId, u64), PendingRequest>,
     /// The documents that a server has open, and their URIs.
     pub(super) open: HashMap<DocId, (ServerId, String)>,
-    /// Documents without a server, so that the search runs once.
-    no_server: HashSet<DocId>,
+    /// Documents without a server for their current path, so that the
+    /// search runs once until the path changes.
+    no_server: HashMap<DocId, Option<PathBuf>>,
     /// The code actions of the open menu, with their server.
     pub(super) code_actions: Vec<(ServerId, Json)>,
     /// The completion items of the open menu.
@@ -90,7 +91,7 @@ impl<B: Backend> App<B> {
             registry: Registry::new(config, spawner, events),
             pending: HashMap::new(),
             open: HashMap::new(),
-            no_server: HashSet::new(),
+            no_server: HashMap::new(),
             code_actions: Vec::new(),
             completion: None,
             completion_waiting: false,
@@ -260,7 +261,7 @@ impl<B: Backend> App<B> {
                 doc.lsp = None;
                 doc.diagnostics.clear();
                 if !restart {
-                    lsp.no_server.insert(*doc_id);
+                    lsp.no_server.insert(*doc_id, doc.path.clone());
                 }
             }
         }
@@ -280,29 +281,50 @@ impl<B: Backend> App<B> {
             return;
         };
         self.editor.lsp_activity.starting = lsp.registry.any_starting();
+        close_stale_docs(lsp, &mut self.editor);
         let ids: Vec<DocId> = self.editor.docs.keys().copied().collect();
         for id in &ids {
             sync_doc(lsp, &mut self.editor, *id);
         }
         self.send_lsp_requests();
         let Some(lsp) = self.lsp.as_mut() else { return };
-        let ids: Vec<DocId> = self.editor.docs.keys().copied().collect();
-        let closed: Vec<DocId> = lsp
-            .open
-            .keys()
-            .filter(|d| !ids.contains(d))
-            .copied()
-            .collect();
-        for doc in closed {
-            if let Some((server, uri)) = lsp.open.remove(&doc) {
-                lsp.registry.notify(
-                    server,
-                    "textDocument/didClose",
-                    obj! { "textDocument" => doc_id(&uri) },
-                );
-            }
+        close_stale_docs(lsp, &mut self.editor);
+    }
+}
+
+/// Send `didClose` for any open LSP document that was removed, unlinked,
+/// or renamed to another URI. Detach renamed documents so the next step
+/// attaches and opens them at their new URI.
+fn close_stale_docs(lsp: &mut LspState, editor: &mut Editor) {
+    let stale: Vec<DocId> = lsp
+        .open
+        .iter()
+        .filter(|(id, (_, open_uri))| {
+            current_doc_uri(editor, **id).as_deref() != Some(open_uri.as_str())
+        })
+        .map(|(id, _)| *id)
+        .collect();
+    for id in stale {
+        if let Some((server, uri)) = lsp.open.remove(&id) {
+            lsp.registry.notify(
+                server,
+                "textDocument/didClose",
+                obj! { "textDocument" => doc_id(&uri) },
+            );
+        }
+        lsp.no_server.remove(&id);
+        if let Some(doc) = editor.docs.get_mut(&id) {
+            doc.lsp = None;
+            doc.diagnostics.clear();
         }
     }
+    lsp.no_server.retain(|id, _| editor.docs.contains_key(id));
+}
+
+fn current_doc_uri(editor: &Editor, id: DocId) -> Option<String> {
+    let path = editor.docs.get(&id)?.path.as_deref()?;
+    let abs = std::path::absolute(path).ok()?;
+    Some(path_to_uri(&abs))
 }
 
 /// The position encoding of server `id`.
@@ -316,7 +338,6 @@ pub fn encoding(registry: &Registry, id: ServerId) -> Encoding {
 fn sync_doc(lsp: &mut LspState, editor: &mut Editor, id: DocId) {
     if editor.docs.get(&id).is_some_and(|d| d.lsp.is_none()) {
         attach_doc(lsp, editor, id);
-        return;
     }
     let Some(doc) = editor.docs.get_mut(&id) else {
         return;
@@ -395,19 +416,23 @@ fn attach_doc(lsp: &mut LspState, editor: &mut Editor, id: DocId) {
     let Some(doc) = editor.docs.get(&id) else {
         return;
     };
-    if lsp.no_server.contains(&id) {
+    if lsp.no_server.get(&id) == Some(&doc.path) {
         return;
     }
-    let root = doc.path.is_some().then(|| editor.root_of(doc));
-    let attached = root.and_then(|root| attach(lsp, doc.path.as_deref(), &root, &doc.text));
+    let path = doc.path.clone();
+    let root = path.is_some().then(|| editor.root_of(doc));
+    let attached = root.and_then(|root| attach(lsp, path.as_deref(), &root, &doc.text));
     match (attached, editor.docs.get_mut(&id)) {
         (Some(server), Some(doc)) => {
+            lsp.no_server.remove(&id);
             doc.lsp = Some(DocLsp {
                 server,
                 ..DocLsp::default()
             });
         }
-        _ => _ = lsp.no_server.insert(id),
+        _ => {
+            lsp.no_server.insert(id, path);
+        }
     }
 }
 

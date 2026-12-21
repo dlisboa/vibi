@@ -464,6 +464,31 @@ impl Editor {
         });
     }
 
+    /// The open document whose path matches `path`, if any.
+    pub fn find_doc_by_path(&self, path: &std::path::Path) -> Option<DocId> {
+        let abs = std::path::absolute(path).ok();
+        let same = |p: &std::path::Path| p == path || std::path::absolute(p).ok() == abs;
+        self.docs
+            .values()
+            .find(|d| d.path.as_deref().is_some_and(same))
+            .map(|d| d.id)
+    }
+
+    /// Open documents at `path` or inside `path` (when `path` is a
+    /// directory), with their absolute paths.
+    pub fn docs_under_path(&self, path: &std::path::Path) -> Vec<(DocId, std::path::PathBuf)> {
+        let Ok(target) = std::path::absolute(path) else {
+            return Vec::new();
+        };
+        self.docs
+            .values()
+            .filter_map(|doc| {
+                let doc_abs = std::path::absolute(doc.path.as_deref()?).ok()?;
+                (doc_abs == target || doc_abs.starts_with(&target)).then_some((doc.id, doc_abs))
+            })
+            .collect()
+    }
+
     /// The document for `path`: the open one, or a new one read from the
     /// file. It is not shown.
     ///
@@ -471,15 +496,8 @@ impl Editor {
     ///
     /// Returns the message of `Document::open`.
     pub fn load_doc(&mut self, path: &std::path::Path) -> Result<DocId, String> {
-        let same = |p: &std::path::Path| {
-            p == path || std::path::absolute(p).ok() == std::path::absolute(path).ok()
-        };
-        if let Some(doc) = self
-            .docs
-            .values()
-            .find(|d| d.path.as_deref().is_some_and(same))
-        {
-            return Ok(doc.id);
+        if let Some(id) = self.find_doc_by_path(path) {
+            return Ok(id);
         }
         let id = self.next_doc_id();
         let (doc, _) = open_with_root(id, path)?;
@@ -610,7 +628,8 @@ impl Editor {
         if self.alternate == Some(id) {
             self.alternate = None;
         }
-        let fallback = match self.alternate.or_else(|| self.docs.keys().next().copied()) {
+        let alt = self.alternate.filter(|a| self.docs.contains_key(a));
+        let fallback = match alt.or_else(|| self.docs.keys().next().copied()) {
             Some(doc) => doc,
             None => self.new_scratch_doc(),
         };
@@ -619,6 +638,21 @@ impl Editor {
         }
         if self.alternate == Some(fallback) {
             self.alternate = None;
+        }
+    }
+
+    /// Remove buffer `old` and point every view showing it to `new`.
+    /// Used when a workspace rename overwrites another open buffer.
+    pub fn replace_doc_in_views(&mut self, old: DocId, new: DocId) {
+        if old == new {
+            return;
+        }
+        self.docs.remove(&old);
+        if self.alternate == Some(old) {
+            self.alternate = None;
+        }
+        for view in self.views.values_mut().filter(|v| v.doc == old) {
+            *view = View::new(view.id, new);
         }
     }
 

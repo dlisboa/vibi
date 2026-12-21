@@ -367,6 +367,30 @@ impl Document {
         line_ending::apply(self.line_ending, &text)
     }
 
+    /// Move this document to `new_path`: update its path, project root,
+    /// file metadata, syntax tree and git state. Keep its id, text, marks
+    /// and undo history.
+    pub fn set_path(&mut self, new_path: PathBuf) {
+        self.root = Some(crate::editor::root::project_root(
+            Some(&new_path),
+            &crate::editor::root::working_dir(),
+        ));
+        self.mtime = modified_time(&new_path);
+        self.read_only = new_path.exists() && !writable(&new_path);
+        self.modifiable = !self.read_only;
+        let first = self.text.line(0).to_string();
+        let language = language_for(&new_path, &first);
+        self.set_language(language);
+        self.path = Some(new_path);
+        self.refresh_git_branch();
+        self.refresh_diff();
+    }
+
+    /// Refresh the cached modification time from the document's path.
+    pub fn refresh_mtime(&mut self) {
+        self.mtime = self.path.as_deref().and_then(modified_time);
+    }
+
     /// Refresh the cached git branch name from `.git/HEAD`.
     pub fn refresh_git_branch(&mut self) {
         self.git_branch = self.path.as_deref().and_then(git::read_branch);
