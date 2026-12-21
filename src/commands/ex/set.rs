@@ -165,7 +165,7 @@ fn set(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
     }
     let mut shown = Vec::new();
     for word in args.args.split_whitespace() {
-        if let Some(text) = apply(&mut editor.config.options, word)? {
+        if let Some(text) = apply_editor(editor, word)? {
             shown.push(text);
         }
     }
@@ -173,6 +173,64 @@ fn set(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
         editor.set_info(shown.join("  "));
     }
     Ok(())
+}
+
+/// Apply one `:set` word against global options and buffer-local indent overrides.
+fn apply_editor(editor: &mut Editor, word: &str) -> Result<Option<String>, String> {
+    let unknown = || format!("E518: Unknown option: {word}");
+    if let Some((name, value)) = word.split_once('=') {
+        let spec = find_option(name).ok_or_else(unknown)?;
+        let OptionKind::Number(_, set_val) = spec.kind else {
+            return Err(format!("E474: Invalid argument: {word}"));
+        };
+        let n = value
+            .parse()
+            .map_err(|_| format!("E521: Number required after =: {word}"))?;
+        set_val(&mut editor.config.options, n);
+        if spec.name == "tabstop" {
+            editor.current_mut().1.indent.tab_width = Some(n.max(1));
+        }
+        return Ok(None);
+    }
+    if let Some(name) = word.strip_suffix('?') {
+        let spec = find_option(name).ok_or_else(unknown)?;
+        return Ok(Some(show_effective(editor, spec)));
+    }
+    let (name, change) = bool_change(word);
+    let spec = find_option(name).ok_or_else(unknown)?;
+    match spec.kind {
+        OptionKind::Bool(get, set_val) => {
+            let cur = if spec.name == "expandtab" {
+                editor.doc_expand_tab(editor.current().1)
+            } else {
+                get(&editor.config.options)
+            };
+            let next = change.unwrap_or(!cur);
+            set_val(&mut editor.config.options, next);
+            if spec.name == "expandtab" {
+                editor.current_mut().1.indent.expand_tab = Some(next);
+            }
+        }
+        OptionKind::Number(..) => return Ok(Some(show_effective(editor, spec))),
+    }
+    Ok(None)
+}
+
+/// Show the effective value of `spec` for the current buffer.
+fn show_effective(editor: &Editor, spec: &OptionSpec) -> String {
+    let doc = editor.current().1;
+    let options = &editor.config.options;
+    match spec.name {
+        "tabstop" => format!("tabstop={}", doc.effective_tab_width(options)),
+        "expandtab" => {
+            if doc.effective_expand_tab(options) {
+                "expandtab".to_string()
+            } else {
+                "noexpandtab".to_string()
+            }
+        }
+        _ => show(options, spec),
+    }
 }
 
 /// The on/off options, one per line: the state, the names and the
@@ -200,33 +258,6 @@ pub fn bool_listing(options: &Options) -> String {
         "On/off options: :set {{name}}  :set no{{name}}  :set {{name}}!\n{}",
         rows.join("\n")
     )
-}
-
-/// Apply one `:set` word. Return the text to show for a query.
-fn apply(options: &mut Options, word: &str) -> Result<Option<String>, String> {
-    let unknown = || format!("E518: Unknown option: {word}");
-    if let Some((name, value)) = word.split_once('=') {
-        let spec = find_option(name).ok_or_else(unknown)?;
-        let OptionKind::Number(_, set) = spec.kind else {
-            return Err(format!("E474: Invalid argument: {word}"));
-        };
-        let n = value
-            .parse()
-            .map_err(|_| format!("E521: Number required after =: {word}"))?;
-        set(options, n);
-        return Ok(None);
-    }
-    if let Some(name) = word.strip_suffix('?') {
-        let spec = find_option(name).ok_or_else(unknown)?;
-        return Ok(Some(show(options, spec)));
-    }
-    let (name, change) = bool_change(word);
-    let spec = find_option(name).ok_or_else(unknown)?;
-    match spec.kind {
-        OptionKind::Bool(get, set) => set(options, change.unwrap_or(!get(options))),
-        OptionKind::Number(..) => return Ok(Some(show(options, spec))),
-    }
-    Ok(None)
 }
 
 /// `nu` → on, `nonu` → off, `nu!` and `invnu` → toggle (`None`).

@@ -276,18 +276,26 @@ impl<B: Backend> App<B> {
         if !supported {
             return None;
         }
+        let doc = self.editor.current().1;
         let opts = &self.editor.config.options;
-        let options = obj! { "tabSize" => opts.tab_width, "insertSpaces" => opts.expand_tab };
+        let options = obj! {
+            "tabSize" => doc.effective_tab_width(opts),
+            "insertSpaces" => doc.effective_expand_tab(opts),
+        };
         let mut params = obj! { "textDocument" => doc_id(&t.uri), "options" => options };
-        let text = &self.editor.current().1.text;
+        let text = &doc.text;
         params.set("range", range_json(text, start, end, t.enc));
         Some(params)
     }
 
     /// The method and params of a whole-buffer format request (`:format`).
     fn format_params(&self, t: &Target) -> (&'static str, Json) {
+        let doc = self.editor.current().1;
         let opts = &self.editor.config.options;
-        let options = obj! { "tabSize" => opts.tab_width, "insertSpaces" => opts.expand_tab };
+        let options = obj! {
+            "tabSize" => doc.effective_tab_width(opts),
+            "insertSpaces" => doc.effective_expand_tab(opts),
+        };
         let params = obj! { "textDocument" => doc_id(&t.uri), "options" => options };
         ("textDocument/formatting", params)
     }

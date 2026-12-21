@@ -784,13 +784,8 @@ impl Editor {
         for view in self.views.values_mut() {
             if let Some(doc) = self.docs.get(&view.doc) {
                 let gutter = View::gutter_width_for(doc, &opts);
-                view.scroll_to_cursor_opts(
-                    &doc.text,
-                    opts.scrolloff,
-                    opts.tab_width,
-                    gutter,
-                    opts.soft_wrap,
-                );
+                let tab = doc.effective_tab_width(&opts);
+                view.scroll_to_cursor_opts(&doc.text, opts.scrolloff, tab, gutter, opts.soft_wrap);
             }
         }
     }
@@ -824,13 +819,20 @@ impl Editor {
         let opts = self.config.options.clone();
         let (view, doc) = self.current_mut();
         let gutter = View::gutter_width_for(doc, &opts);
-        view.scroll_to_cursor_opts(
-            &doc.text,
-            opts.scrolloff,
-            opts.tab_width,
-            gutter,
-            opts.soft_wrap,
-        );
+        let tab = doc.effective_tab_width(&opts);
+        view.scroll_to_cursor_opts(&doc.text, opts.scrolloff, tab, gutter, opts.soft_wrap);
+    }
+
+    /// Effective tab width for `doc`: buffer-local override, per-language
+    /// default, then `Options::tab_width`.
+    pub fn doc_tab_width(&self, doc: &Document) -> usize {
+        doc.effective_tab_width(&self.config.options)
+    }
+
+    /// Effective `expand_tab` for `doc`: buffer-local override, per-language
+    /// default, then `Options::expand_tab`.
+    pub fn doc_expand_tab(&self, doc: &Document) -> bool {
+        doc.effective_expand_tab(&self.config.options)
     }
 }
 

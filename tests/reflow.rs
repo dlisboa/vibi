@@ -176,7 +176,8 @@ fn insert_mode_auto_wrap_continues_comments_in_rust_and_skips_code() {
     assert_eq!(h.text(), "/// hello world from\n/// rust doc\n");
 
     // Regular Rust code does not auto-wrap when typing past textwidth.
-    h.keys("olet very_long_name = something_else;<Esc>");
+    // `o` continues `/// `; `<CR>` strips the empty continued prefix.
+    h.keys("o<CR>let very_long_name = something_else;<Esc>");
     assert_eq!(
         h.text(),
         "/// hello world from\n/// rust doc\nlet very_long_name = something_else;\n"

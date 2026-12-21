@@ -21,11 +21,12 @@ use super::Operator;
 use crate::core::changeset::{ChangeSet, Edit};
 use crate::core::chars::{CharClass, char_class};
 use crate::core::cursor::Cursor;
-use crate::core::indent::{IndentOp, indent_edit, indent_unit, previous_indent};
+use crate::core::indent::{IndentOp, indent_edit, indent_unit, reindent_edits};
 use crate::core::motion::{Motion, MotionCtx, MotionKind, MotionResult, apply_motion};
 use crate::core::position::{clamp_normal, last_line, line_end_char};
 use crate::core::textobject::TextObject;
 use crate::editor::Editor;
+use crate::editor::language::indent_rules;
 use crate::editor::mode::Mode;
 use crate::editor::register::{Yank, YankKind};
 
@@ -343,26 +344,30 @@ pub fn reindent_lines(editor: &mut Editor, range: OpRange) {
 /// touches, in one changeset. Empty lines stay empty. The cursor goes to
 /// the first non-blank char of the first line.
 fn indent_range(editor: &mut Editor, op: Operator, range: OpRange) {
-    let unit = indent_unit(
-        editor.config.options.expand_tab,
-        editor.config.options.tab_width,
-    );
+    let doc = editor.current().1;
+    let tab = editor.doc_tab_width(doc);
+    let unit = indent_unit(editor.doc_expand_tab(doc), tab);
+    let rules = indent_rules(doc.language());
     let op = match op {
         Operator::Indent => IndentOp::Indent,
         Operator::Dedent => IndentOp::Dedent,
         _ => IndentOp::Reindent,
     };
-    let tab = editor.config.options.tab_width;
     let (view, doc) = editor.current_mut();
     let text = &doc.text;
     let first = text.char_to_line(range.start);
     let last = text
         .char_to_line(range.end.saturating_sub(1).max(range.start))
         .min(last_line(text));
-    let target = previous_indent(text, first);
-    let edits: Vec<Edit> = (first..=last)
-        .filter_map(|line| indent_edit(text, line, op, &unit, tab, &target))
-        .collect();
+    let lines: Vec<usize> = (first..=last).collect();
+    let edits: Vec<Edit> = if op == IndentOp::Reindent {
+        reindent_edits(text, &lines, &unit, tab, rules)
+    } else {
+        lines
+            .iter()
+            .filter_map(|&line| indent_edit(text, line, op, &unit, tab, ""))
+            .collect()
+    };
     if !edits.is_empty() {
         doc.apply(
             ChangeSet::from_edits(text.len_chars(), edits),

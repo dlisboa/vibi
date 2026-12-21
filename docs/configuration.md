@@ -43,8 +43,9 @@ flowchart LR
 
 | Field | Default | Meaning |
 |---|---|---|
-| `tab_width` | `4` | The width of a tab stop, in cells. |
-| `expand_tab` | `true` | `<Tab>` inserts spaces (Task 1.10). |
+| `tab_width` | `4` | Default width of a tab stop, in cells. Opening a file auto-detects its space indent locally unless overridden with `:set ts`. |
+| `expand_tab` | `false` | Default for `<Tab>` inserting spaces (`noexpandtab` by default). Opening a file auto-detects tabs or spaces locally unless overridden with `:set et` / `:set noet`. |
+| `language_indent` | Ruby & JSON: `2` spaces | Per-language `LanguageIndent { tab_width, expand_tab }` defaults used when a file has no detected indent or `:set` override. |
 | `scrolloff` | `5` | The minimum number of lines above and below the cursor. |
 | `number` | `true` | Show line numbers. |
 | `relative_number` | `false` | Show relative line numbers. |

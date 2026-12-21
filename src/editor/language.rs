@@ -3,6 +3,98 @@
 
 use std::path::Path;
 
+use crate::core::comment::CommentSyntax;
+use crate::core::indent::{IndentRules, KeywordBlocks};
+
+/// Comment delimiters for the LSP language id `language`.
+pub fn comment_syntax(language: Option<&str>) -> CommentSyntax {
+    match language {
+        Some("rust") => CommentSyntax {
+            line: &["///", "//!", "//"],
+            c_block: true,
+        },
+        Some(
+            "c" | "cpp" | "javascript" | "javascriptreact" | "typescript" | "typescriptreact"
+            | "go",
+        ) => CommentSyntax {
+            line: &["///", "//"],
+            c_block: true,
+        },
+        Some("css") => CommentSyntax {
+            line: &[],
+            c_block: true,
+        },
+        Some("python" | "ruby" | "shellscript" | "toml" | "yaml" | "fish" | "dockerfile") => {
+            CommentSyntax {
+                line: &["#"],
+                c_block: false,
+            }
+        }
+        Some("lua") => CommentSyntax {
+            line: &["---", "--"],
+            c_block: false,
+        },
+        _ => CommentSyntax::default(),
+    }
+}
+
+/// Auto-indent and `=` reindent rules for the LSP language id `language`.
+pub fn indent_rules(language: Option<&str>) -> IndentRules {
+    let comments = comment_syntax(language);
+    match language {
+        Some("python" | "yaml") => IndentRules {
+            comments,
+            colon_opens: true,
+            single_quote_strings: true,
+            ..IndentRules::default()
+        },
+        Some("c" | "cpp" | "go") => IndentRules {
+            comments,
+            switch_case: true,
+            ..IndentRules::default()
+        },
+        Some("javascript" | "javascriptreact" | "typescript" | "typescriptreact") => IndentRules {
+            comments,
+            switch_case: true,
+            single_quote_strings: true,
+            ..IndentRules::default()
+        },
+        Some("ruby") => IndentRules {
+            comments,
+            single_quote_strings: true,
+            keyword_blocks: KeywordBlocks::Ruby,
+            ..IndentRules::default()
+        },
+        Some("lua") => IndentRules {
+            comments,
+            single_quote_strings: true,
+            keyword_blocks: KeywordBlocks::Lua,
+            ..IndentRules::default()
+        },
+        Some("shellscript") => IndentRules {
+            comments,
+            single_quote_strings: true,
+            keyword_blocks: KeywordBlocks::Shell,
+            ..IndentRules::default()
+        },
+        Some("fish") => IndentRules {
+            comments,
+            single_quote_strings: true,
+            keyword_blocks: KeywordBlocks::Fish,
+            ..IndentRules::default()
+        },
+        Some("css") => IndentRules {
+            comments,
+            single_quote_strings: true,
+            ..IndentRules::default()
+        },
+        _ => IndentRules {
+            comments,
+            ..IndentRules::default()
+        },
+    }
+}
+
 /// The language of the file at `path` whose first line is `first_line`.
 pub fn language_for(path: &Path, first_line: &str) -> Option<&'static str> {
     let by_extension = path
