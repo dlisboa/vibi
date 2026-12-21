@@ -1,8 +1,10 @@
 //! The running language servers: at most one per `(spec, root)`.
 //!
-//! `ensure_for` finds the server for a file, and starts it if needed:
+//! `ensure_for` finds all servers for a file, and starts them if needed:
 //!
-//! 1. Find the first `ServerSpec` for the language whose command starts.
+//! 1. Take every `ServerSpec` for the language in `LspConfig::servers`
+//!    order. At most one spec per `fallback_group` attaches; specs with
+//!    `fallback_group == None` all attach concurrently.
 //! 2. Find the root with `server_root`. Usually it is the project root of
 //!    the document (`editor::root`), so all files of one project share
 //!    one server. A monorepo is the exception: if no marker of the spec
@@ -35,7 +37,10 @@ pub struct Server {
     pub id: ServerId,
     /// The index of its spec in `LspConfig::servers`.
     pub spec: usize,
-    /// The first language of the spec, for messages and the log name.
+    /// The short name of the server (`ServerSpec::name`), for logs and
+    /// messages.
+    pub name: String,
+    /// The first language of the spec.
     pub language: &'static str,
     /// The project root.
     pub root: PathBuf,
@@ -105,39 +110,77 @@ impl Registry {
         }
     }
 
+    /// The server configuration.
+    pub fn config(&self) -> &LspConfig {
+        &self.config
+    }
+
     /// True if a server has started and has not answered `initialize` yet.
     pub fn any_starting(&self) -> bool {
         self.servers.iter().any(|s| s.alive && !s.ready)
     }
 
-    /// The server for a file of `language` at `path` (absolute) in the
-    /// project `project_root`, started if needed. `None` if no server for
-    /// the language starts.
+    /// True if ready, alive server `id` advertises `capability`.
+    pub fn supports(&self, id: ServerId, capability: &str) -> bool {
+        self.server(id)
+            .filter(|s| s.ready && s.alive)
+            .and_then(|s| s.capabilities.get(capability))
+            .is_some_and(|v| !matches!(v, Json::Null | Json::Bool(false)))
+    }
+
+    /// All servers for a file of `language` at `path` (absolute) in the
+    /// project `project_root`, started if needed, in `LspConfig::servers`
+    /// order. At most one server attaches per `fallback_group`.
     pub fn ensure_for(
         &mut self,
         language: &str,
         path: &Path,
         project_root: &Path,
-    ) -> Option<ServerId> {
+    ) -> Vec<ServerId> {
         let specs: Vec<usize> = (0..self.config.servers.len())
             .filter(|&i| self.config.servers[i].languages.contains(&language))
             .collect();
+        let mut attached = Vec::new();
+        let mut groups: HashSet<&'static str> = HashSet::new();
         for spec in specs {
-            let root = server_root(&self.config.servers[spec].roots, path, project_root);
-            if let Some(s) = self
-                .servers
-                .iter()
-                .find(|s| s.spec == spec && s.root == root && s.alive)
-            {
-                return Some(s.id);
+            let group = self.config.servers[spec].fallback_group;
+            if group.is_some_and(|g| groups.contains(g)) {
+                continue;
             }
-            if !self.failed.contains(&(spec, root.clone())) {
-                if let Some(id) = self.start(spec, &root) {
-                    return Some(id);
+            if let Some(id) = self.ensure_spec(spec, path, project_root) {
+                if !attached.contains(&id) {
+                    attached.push(id);
                 }
-                self.failed.insert((spec, root));
+                if let Some(g) = group {
+                    groups.insert(g);
+                }
             }
         }
+        attached
+    }
+
+    /// Find or start the server for `spec` on `path` in `project_root`.
+    pub fn ensure_spec(
+        &mut self,
+        spec: usize,
+        path: &Path,
+        project_root: &Path,
+    ) -> Option<ServerId> {
+        let root = server_root(&self.config.servers[spec].roots, path, project_root);
+        if let Some(s) = self
+            .servers
+            .iter()
+            .find(|s| s.spec == spec && s.root == root && s.alive)
+        {
+            return Some(s.id);
+        }
+        if self.failed.contains(&(spec, root.clone())) {
+            return None;
+        }
+        if let Some(id) = self.start(spec, &root) {
+            return Some(id);
+        }
+        self.failed.insert((spec, root));
         None
     }
 
@@ -156,6 +199,7 @@ impl Registry {
         self.servers.push(Server {
             id,
             spec,
+            name: server_spec.name().to_string(),
             language: server_spec.languages.first().copied().unwrap_or(""),
             root: root.to_path_buf(),
             ready: false,
@@ -218,11 +262,11 @@ impl Registry {
         }
     }
 
-    /// Mark server `id` as stopped. Return its language.
-    pub fn on_exit(&mut self, id: ServerId) -> Option<&'static str> {
+    /// Mark server `id` as stopped. Return its short name.
+    pub fn on_exit(&mut self, id: ServerId) -> Option<String> {
         let server = self.server_mut(id)?;
         let was_alive = std::mem::replace(&mut server.alive, false);
-        was_alive.then_some(server.language)
+        was_alive.then(|| server.name.clone())
     }
 
     /// Stop server `id`: send `shutdown` and `exit`, then forget it.
@@ -335,6 +379,9 @@ pub fn health(config: &LspConfig, cwd: &Path, project_root: &Path) -> String {
             spec.command.join(" ")
         );
         let _ = writeln!(out, "    languages: {}", spec.languages.join(", "));
+        if let Some(group) = spec.fallback_group {
+            let _ = writeln!(out, "    fallback:  {group}");
+        }
         let _ = writeln!(out, "    root:      {}", root.display());
     }
     out

@@ -181,16 +181,17 @@ pub enum ExRequest {
 pub const NOT_MODIFIABLE: &str = "Buffer is not modifiable";
 
 /// What `:lsp-log`, `:lsp-start`, `:lsp-restart` and `:lsp-stop` ask for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Each command accepts an optional server name.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LspAction {
-    /// Open the server's log file.
-    Log,
-    /// Start the server of the buffer, if none is running.
-    Start,
-    /// Stop the running server and start it again.
-    Restart,
-    /// Stop the server. It does not start again until `:lsp-start`.
-    Stop,
+    /// Open the log file of a server of this buffer.
+    Log(Option<String>),
+    /// Start language servers for this buffer.
+    Start(Option<String>),
+    /// Stop and start running language servers of this buffer.
+    Restart(Option<String>),
+    /// Stop language servers of this buffer until `:lsp-start`.
+    Stop(Option<String>),
 }
 
 /// All editor state.
@@ -487,9 +488,9 @@ impl Editor {
         Ok(id)
     }
 
-    /// True if the current document has a language server.
+    /// True if the current document has at least one attached language server.
     pub fn has_lsp(&self) -> bool {
-        self.current().1.lsp.is_some()
+        !self.current().1.lsp.is_empty()
     }
 
     /// Push `request` for the language server, or show a message if the
@@ -578,7 +579,7 @@ impl Editor {
         if old.as_ref().is_some_and(|d| !d.modifiable && !d.read_only) {
             doc.modifiable = false;
         }
-        doc.lsp = old.and_then(|d| d.lsp.take());
+        doc.lsp = old.map_or_else(Vec::new, |d| std::mem::take(&mut d.lsp));
         doc.note_full_change();
         let len = doc.text.len_chars();
         self.docs.insert(id, doc);

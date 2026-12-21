@@ -66,10 +66,13 @@ pub struct Document {
     /// editor maps the cursors of the other views of this document through
     /// them.
     pub change_log: Vec<ChangeSet>,
-    /// The diagnostics of the language server. Every edit maps them.
+    /// The merged diagnostics of all language servers. Every edit maps them.
     pub diagnostics: Vec<Diagnostic>,
-    /// The sync state, while a language server has the document open.
-    pub lsp: Option<DocLsp>,
+    /// Diagnostics keyed by server id (`ServerId.0`). Every edit maps them
+    /// so an update or exit from one server leaves the others intact.
+    diagnostics_by_server: BTreeMap<u32, Vec<Diagnostic>>,
+    /// The per-server sync state, in `LspConfig::servers` preference order.
+    pub lsp: Vec<DocLsp>,
     /// Keep the sign column of the gutter, even without a diagnostic. True
     /// if a language server is configured for the language of the file
     /// (`Editor::prepare_frame`). Then the text does not move when the
@@ -120,7 +123,8 @@ impl Document {
             tracked: Vec::new(),
             change_log: Vec::new(),
             diagnostics: Vec::new(),
-            lsp: None,
+            diagnostics_by_server: BTreeMap::new(),
+            lsp: Vec::new(),
             sign_column: false,
             help: None,
             help_path: None,
@@ -141,7 +145,7 @@ impl Document {
             self.history.begin_step(cursors);
         }
         let inverse = cs.invert(&self.text);
-        if let Some(lsp) = &mut self.lsp {
+        for lsp in &mut self.lsp {
             lsp.changes
                 .push(LspChange::Edit(cs.clone(), self.text.clone()));
         }
@@ -167,18 +171,54 @@ impl Document {
         for pos in self.marks.values_mut().chain(self.tracked.iter_mut()) {
             *pos = cs.map_pos(*pos, Assoc::Before);
         }
-        for diag in &mut self.diagnostics {
-            let start = cs.map_pos(diag.range.0, Assoc::After);
-            let end = cs.map_pos(diag.range.1, Assoc::Before).max(start);
-            diag.range = (start, end);
+        map_diagnostics(&mut self.diagnostics, cs);
+        for diags in self.diagnostics_by_server.values_mut() {
+            map_diagnostics(diags, cs);
         }
         self.change_log.push(cs.clone());
     }
 
-    /// Tell the language server to take the whole text at the next sync.
+    /// Replace the diagnostics from `server` and rebuild the merged list.
+    pub fn set_server_diagnostics(&mut self, server: u32, diags: Vec<Diagnostic>) {
+        if diags.is_empty() {
+            self.diagnostics_by_server.remove(&server);
+        } else {
+            self.diagnostics_by_server.insert(server, diags);
+        }
+        self.rebuild_diagnostics();
+    }
+
+    /// Remove the diagnostics from `server` and rebuild the merged list.
+    pub fn clear_server_diagnostics(&mut self, server: u32) {
+        if self.diagnostics_by_server.remove(&server).is_some() {
+            self.rebuild_diagnostics();
+        }
+    }
+
+    /// The diagnostics published by `server`.
+    pub fn server_diagnostics(&self, server: u32) -> &[Diagnostic] {
+        self.diagnostics_by_server
+            .get(&server)
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// Rebuild `self.diagnostics` from all per-server lists, sorted by
+    /// start char index and severity.
+    fn rebuild_diagnostics(&mut self) {
+        let mut merged: Vec<Diagnostic> = self
+            .diagnostics_by_server
+            .values()
+            .flatten()
+            .cloned()
+            .collect();
+        merged.sort_by_key(|d| (d.range.0, d.severity));
+        self.diagnostics = merged;
+    }
+
+    /// Tell the language servers to take the whole text at the next sync.
     /// Undo and redo use this: their changesets have no old text.
     pub fn note_full_change(&mut self) {
-        if let Some(lsp) = &mut self.lsp {
+        for lsp in &mut self.lsp {
             lsp.changes.push(LspChange::Full);
         }
         if let Some(syntax) = &mut self.syntax {
@@ -333,7 +373,7 @@ impl Document {
         }
         if self.path.as_deref() == Some(target.as_path()) {
             self.mark_saved();
-            if let Some(lsp) = &mut self.lsp {
+            for lsp in &mut self.lsp {
                 lsp.saved = true;
             }
             self.mtime = modified_time(&target);
@@ -389,6 +429,15 @@ impl Document {
             || "[No Name]".to_string(),
             |n| n.to_string_lossy().into_owned(),
         )
+    }
+}
+
+/// Map every diagnostic range in `diagnostics` through `cs`.
+fn map_diagnostics(diagnostics: &mut [Diagnostic], cs: &ChangeSet) {
+    for diag in diagnostics {
+        let start = cs.map_pos(diag.range.0, Assoc::After);
+        let end = cs.map_pos(diag.range.1, Assoc::Before).max(start);
+        diag.range = (start, end);
     }
 }
 

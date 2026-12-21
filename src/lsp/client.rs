@@ -52,12 +52,12 @@ pub struct Connection {
 pub type Spawner = Arc<dyn Fn(&ServerSpec, &Path) -> io::Result<Connection> + Send + Sync>;
 
 /// The spawner that runs the spec's command in the root directory. The
-/// server's stderr goes to `log_path(language)`.
+/// server's stderr goes to `log_path(spec.name())`.
 pub fn process_spawner() -> Spawner {
     Arc::new(|spec: &ServerSpec, root: &Path| {
         let program = find_program(spec.program())
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "not on PATH"))?;
-        let stderr = log_file(spec.languages.first().copied().unwrap_or("lsp"));
+        let stderr = log_file(spec.name());
         let mut child = Command::new(program)
             .args(&spec.command[1..])
             .current_dir(root)
@@ -98,15 +98,15 @@ pub fn find_program(program: &str) -> Option<std::path::PathBuf> {
         .find(|p| is_exec(p))
 }
 
-/// The log file of the server for `language`:
-/// `~/Library/Logs/vibi/lsp-<language>.log`.
-pub fn log_path(language: &str) -> Option<std::path::PathBuf> {
+/// The log file of the server named `name`:
+/// `~/Library/Logs/vibi/lsp-<name>.log`.
+pub fn log_path(name: &str) -> Option<std::path::PathBuf> {
     let home = std::env::var_os("HOME")?;
-    Some(Path::new(&home).join(format!("Library/Logs/vibi/lsp-{language}.log")))
+    Some(Path::new(&home).join(format!("Library/Logs/vibi/lsp-{name}.log")))
 }
 
-fn log_file(language: &str) -> io::Result<std::fs::File> {
-    let path = log_path(language).ok_or_else(|| io::Error::other("no HOME"))?;
+fn log_file(name: &str) -> io::Result<std::fs::File> {
+    let path = log_path(name).ok_or_else(|| io::Error::other("no HOME"))?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }

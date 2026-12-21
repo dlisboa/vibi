@@ -32,15 +32,7 @@ fn demo(fixture: &str, files: &[&str], name: &str) -> PathBuf {
 fn open_file(dir: &Path, file: &str) -> Harness {
     let mut h = Harness::with_lsp(process_spawner());
     h.keys(&format!(":e {}<CR>", dir.join(file).display()));
-    h.wait_until(|h| {
-        h.app
-            .editor
-            .current()
-            .1
-            .lsp
-            .as_ref()
-            .is_some_and(|l| l.version > 0)
-    });
+    h.wait_until(|h| h.app.editor.current().1.lsp.iter().any(|l| l.version > 0));
     h
 }
 

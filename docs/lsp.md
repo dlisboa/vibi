@@ -46,12 +46,13 @@ Code: `src/lsp/client.rs`.
 ```text
              Registry / Client::send ──mpsc──▶ writer thread ──stdin──▶ server
 App::run ◀──Event::Lsp(id, Message)── reader thread ◀──stdout── server
-                                                   server stderr ──▶ ~/Library/Logs/vibi/lsp-<lang>.log
+                                                   server stderr ──▶ ~/Library/Logs/vibi/lsp-<name>.log
 ```
 
 Each server has a writer thread and a reader thread. They hold no editor state. The main thread
 sends a message by a channel send, so a slow server never blocks a key. At the end of the stream
-the reader sends `LspEvent::Exited`; the app shows "The rust language server exited" and goes on.
+the reader sends `LspEvent::Exited`; the app shows "The <name> language server exited", detaches
+only that server and removes only its diagnostics.
 
 A `Spawner` starts a server and returns its streams (`Connection`). The app uses
 `process_spawner`, which looks up the program on `PATH` and runs it in the server root. Tests
@@ -62,12 +63,16 @@ use `testing::fake_lsp::FakeLsp`, a server in a thread of the test process that 
 
 Code: `src/lsp/registry.rs`, `src/config/lsp.rs`.
 
-`Registry::ensure_for(language, path, project_root)` returns the server for a file. The app
-gives the project root of the document (`Document::root`, see
-[widen.md](widen.md#the-project-root)).
+`Registry::ensure_for(language, path, project_root)` returns all servers for a file, in
+`cfg.lsp.servers` order. A buffer can attach several servers at once, for example an LSP server
+and a linter, formatter or spell checker. The app gives the project root of the document
+(`Document::root`, see [widen.md](widen.md#the-project-root)).
 
-1. Take the `ServerSpec`s of the language, in order (`cfg.lsp.servers`).
-2. Find the root with `server_root`:
+1. Take every `ServerSpec` of the language, in order (`cfg.lsp.servers`).
+2. Check `ServerSpec::fallback_group`. If a server in the same fallback group already attached to
+   the file, skip this spec. Specs with `fallback_group: None` attach concurrently alongside every
+   other matching server.
+3. Find the root with `server_root`:
    - Usually the root is the project root. Thus all files of one project share one server, and
      the server gets the project root as `rootUri`. For a Rust workspace, the server root is the
      workspace, not the crate of the file.
@@ -77,11 +82,13 @@ gives the project root of the document (`Document::root`, see
      `mono/.git` and `mono/tool/Cargo.toml` give the root `mono/tool` to `mono/tool/src/main.rs`.
    - A file outside its project root (the root came from the working directory) also uses the
      nearest marker.
-3. If a live server for `(spec, root)` exists, use it. Else start one. If it does not start (the
-   program is not on `PATH`), remember the failure and try the next spec.
+4. If a live server for `(spec, root)` exists, reuse it. Else start one. If it does not start
+   (the program is not on `PATH`), remember the failure and continue with the next spec.
 
-`LspConfig::defaults` has the default specs. For Ruby there are two: `ruby-lsp`, then
-`solargraph stdio`. Both use the root markers `Gemfile`, `.ruby-version`, `Rakefile` and `.git`.
+`LspConfig::defaults` has the default specs. Fallback groups prevent mutually exclusive full LSPs
+from double-attaching: Python uses group `"python"` (`basedpyright-langserver`, then
+`pyright-langserver`) and Ruby uses group `"ruby"` (`ruby-lsp`, then `solargraph stdio`). Both
+Ruby servers use the root markers `Gemfile`, `.ruby-version`, `Rakefile` and `.git`.
 `language_for` gives the `ruby` language to `.rb`, `.rake`, `.gemspec` and `.ru` files, to
 `Gemfile`, `Rakefile`, `Guardfile`, `Capfile` (and other Ruby DSL files), and to files with a
 `ruby` shebang.
@@ -134,22 +141,23 @@ The segment `LspStatus` shows the frame while the servers are busy. When they ar
 
 Code: `src/app/lsp.rs`, `src/editor/lsp_state.rs`, `src/lsp/protocol.rs`.
 
-A document that a server has open has `Document::lsp: Some(DocLsp)`. While it is `Some`,
-`Document::apply` records each changeset with the text before it (a rope clone is O(1)). Undo,
-redo and reload record `LspChange::Full`, because their changesets have no old text.
+A document keeps per-server sync state in `Document::lsp: Vec<DocLsp>`, ordered by
+`LspConfig::servers`. `Document::apply` records each changeset with the text before it on every
+attached `DocLsp` (a rope clone is O(1)). Undo, redo and reload record `LspChange::Full`, because
+their changesets have no old text.
 
-After each event, `App::sync_lsp` compares each document with its server:
+After each event, `App::sync_lsp` compares each document with every attached server:
 
 | Document state | Sent |
 |---|---|
-| a path and a language, no server yet | start the server |
+| a path and a language, not yet checked | attach all matching servers (`Registry::ensure_for`) |
 | server ready, not opened (`version == 0`) | `didOpen`, version 1 |
-| changes recorded | one `didChange`, version + 1 |
-| saved | `didSave` |
-| the document is gone | `didClose` |
+| changes recorded on that server | one `didChange` in that server's `positionEncoding`, version + 1 |
+| saved | `didSave` to every open server |
+| the document is gone | `didClose` to every server that had it open |
 
-The changes wait in the document until the server is ready, so every position uses the encoding
-that the server chose.
+Changes wait per server until that server is ready, so every position uses the `positionEncoding`
+that the server negotiated.
 
 ### Incremental changes
 
@@ -174,10 +182,12 @@ middle of a surrogate pair rounds down, and a position past the end of a line is
 
 ## 6. Diagnostics
 
-`textDocument/publishDiagnostics` replaces `Document::diagnostics`. Each `Diagnostic` has a char
-range, and `Document::apply` maps it through each edit, so the signs stay on their text until the
-server sends new ones. The plan put the diagnostics in a map in `Editor`; they are in `Document`
-because the document maps them in the same place as its marks.
+`Document` stores diagnostics per server (`diagnostics_by_server`) and rebuilds the sorted merged
+list `Document::diagnostics` whenever a server publishes or exits. `textDocument/publishDiagnostics`
+replaces only the entries of the publishing server, so an empty list from one server never clears
+another server's diagnostics. When a server exits or stops, only its diagnostics are removed. Each
+`Diagnostic` has a char range, and `Document::apply` maps both `diagnostics` and
+`diagnostics_by_server` through every edit.
 
 - The gutter has one more column (the sign column) while a document has diagnostics, and also from
   the start in a document whose language has a configured server (`Document::sign_column`,
@@ -193,11 +203,11 @@ because the document maps them in the same place as its marks.
 
 | Command | Action |
 |---|---|
-| `vibi --health` | Each server: found on `PATH` or not, its languages, and its root for the current directory (the `server_root` rule, with the project root of the current directory). |
-| `:lsp-log` | Open the log of the server of this buffer (its stderr). |
-| `:lsp-stop` | Stop the server (`shutdown`, `exit`). It stays stopped for its buffers. |
-| `:lsp-start` | Start the server of this buffer, if none runs. Clears the earlier failures first. |
-| `:lsp-restart` | Stop the running server, then start it again at the next sync. With no server running it fails and starts nothing. |
+| `vibi --health` | Each server: found on `PATH` or not, its languages, its fallback group if any, and its root for the current directory (the `server_root` rule, with the project root of the current directory). |
+| `:lsp-log [name]` | Open the log (`~/Library/Logs/vibi/lsp-<name>.log`) of the named server, or the first attached server of this buffer (noting any others). |
+| `:lsp-stop [name]` | Stop the named server, or all servers attached to this buffer (`shutdown`, `exit`). Stopped servers stay off until `:lsp-start`. |
+| `:lsp-start [name]` | Start the named server, or all matching servers for this buffer that are not running. Clears earlier start failures first. |
+| `:lsp-restart [name]` | Stop the named running server (or all running servers of this buffer) and start only those specs again. With no server running it fails and starts nothing. |
 
 ## 8. Features
 
@@ -206,8 +216,19 @@ Code: `src/commands/lsp.rs` (the commands), `src/app/lsp_features.rs` (requests 
 
 A command only pushes an `LspRequest` to `Editor::lsp_requests`. Without a server for the buffer,
 it shows "No language server for this buffer" instead. After the event, `App::sync_lsp` first
-sends the document changes, then the requests, so the server always sees the text that the
-positions refer to:
+sends the document changes, then the requests, so every server sees the text that the positions
+refer to.
+
+Requests route across attached servers by advertised `ServerCapabilities` in `LspConfig::servers`
+order:
+
+- **Single-response requests** (`definition`, `declaration`, `typeDefinition`, `implementation`,
+  `hover`, `rename`, `formatting`, `rangeFormatting`, `signatureHelp`) go to the first ready
+  attached server that advertises the capability.
+- **Multi-result requests** (`references`, `codeAction`, `completion`, `documentSymbol`) fan out
+  to every ready attached server that advertises the capability. Replies wait in a `PendingBatch`
+  and merge in server order once all servers reply (or exit). Each completion item and code action
+  remembers its originating server and applies edits with that server's `positionEncoding`.
 
 ```text
 gd ──▶ Editor::lsp_requests ──▶ sync_lsp: didChange, then the request

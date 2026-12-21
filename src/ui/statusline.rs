@@ -147,7 +147,7 @@ fn lsp_status_parts(editor: &Editor, doc: &Document, base: Style) -> Vec<Part> {
         let style = base.patch(editor.config.theme.diagnostic_info);
         return vec![(spin.to_string(), style)];
     }
-    if doc.lsp.is_some() {
+    if !doc.lsp.is_empty() {
         return vec![("LSP".to_string(), base)];
     }
     Vec::new()

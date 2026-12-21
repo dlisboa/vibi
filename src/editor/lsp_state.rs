@@ -118,6 +118,8 @@ pub enum LspRequest {
     AcceptCompletion(usize),
     /// `<C-k>` in insert mode: the signature on the message line.
     SignatureHelp,
+    /// `<Space>s`, `:symbols`: document symbols from capable servers.
+    DocumentSymbols,
 }
 
 /// The targets of the goto commands.
@@ -151,6 +153,16 @@ impl GotoKind {
             GotoKind::Declaration => "declaration",
             GotoKind::TypeDefinition => "type definition",
             GotoKind::Implementation => "implementation",
+        }
+    }
+
+    /// The `ServerCapabilities` key for this goto kind.
+    pub fn capability(self) -> &'static str {
+        match self {
+            GotoKind::Definition => "definitionProvider",
+            GotoKind::Declaration => "declarationProvider",
+            GotoKind::TypeDefinition => "typeDefinitionProvider",
+            GotoKind::Implementation => "implementationProvider",
         }
     }
 }
