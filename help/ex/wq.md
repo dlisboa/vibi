@@ -4,4 +4,4 @@
 
 Write the buffer, then quit (close the window; the last window ends vibi).
 
-See also: |:write| |:wqall|
+See also: |:write| |:xit| |:wqall|
