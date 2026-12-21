@@ -174,6 +174,8 @@ pub enum ExRequest {
     },
     /// Act on the language server of the current buffer.
     Lsp(LspAction),
+    /// Suspend the editor back to the parent shell (`<C-z>`, `:suspend`).
+    Suspend,
 }
 
 /// The message when a command tries to change a buffer that is not

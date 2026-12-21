@@ -54,3 +54,13 @@ command!(
         crate::commands::ex::execute(cx.editor, "e#");
     }
 );
+
+command!(
+    suspend,
+    "Suspend vibi and return to the parent shell (<C-z>)",
+    |cx| {
+        cx.editor
+            .ex_requests
+            .push(crate::editor::ExRequest::Suspend);
+    }
+);

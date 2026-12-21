@@ -173,6 +173,7 @@ fn bind_edits(map: &mut Keymap) {
         ("&", &normal::repeat_substitute),
         ("<C-s>", &normal::write_file),
         ("<C-^>", &normal::alternate_buffer),
+        ("<C-z>", &normal::suspend),
     ];
     for (keys, command) in more {
         map.bind(keys, Action::Command(command));
@@ -298,6 +299,7 @@ fn bind_visual_mode(map: &mut Keymap) {
         (">", &visual::visual_indent),
         ("<lt>", &visual::visual_dedent),
         ("=", &visual::visual_reindent),
+        ("<C-z>", &normal::suspend),
         ("gq", &visual::visual_format),
         ("gc", &comment::visual_toggle_comment),
     ];

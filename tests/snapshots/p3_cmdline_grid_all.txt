@@ -2,7 +2,7 @@ cursor: Some((5, 15)) Bar
   1 a
 ~
 ~
-╭─ commands 1/99 · page 1/4 ───────────────────────────────────────────╮
+╭─ commands 1/101 · page 1/4 ──────────────────────────────────────────╮
 │ args              buffer-list      change-current-directory          │
 │ balt              buffer-next      clear                             │
 │ bdelete           buffer-picker    clear-search-highlight            │

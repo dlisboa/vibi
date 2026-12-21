@@ -27,8 +27,14 @@ const TCSANOW: c_int = 0;
 const TIOCGWINSZ: c_ulong = 0x4008_7468;
 /// `poll` event: data to read.
 const POLLIN: i16 = 0x1;
+/// The terminal-stop signal on macOS (`<sys/signal.h>`).
+pub const SIGTSTP: c_int = 18;
 /// The window-size-change signal on macOS.
 pub const SIGWINCH: c_int = 28;
+/// Default signal disposition (`SIG_DFL` in `<sys/signal.h>`).
+const SIG_DFL: usize = 0;
+/// Error sentinel returned by `signal` (`SIG_ERR` in `<sys/signal.h>`).
+const SIG_ERR: usize = usize::MAX;
 
 /// The terminal settings (`struct termios` on Darwin).
 #[repr(C)]
@@ -72,7 +78,8 @@ unsafe extern "C" {
     fn cfmakeraw(termios: *mut Termios);
     fn ioctl(fd: c_int, request: c_ulong, ...) -> c_int;
     fn poll(fds: *mut PollFd, nfds: u32, timeout: c_int) -> c_int;
-    fn signal(signum: c_int, handler: extern "C" fn(c_int)) -> usize;
+    fn signal(signum: c_int, handler: usize) -> usize;
+    fn raise(signum: c_int) -> c_int;
     fn isatty(fd: c_int) -> c_int;
     fn read(fd: c_int, buf: *mut c_void, count: usize) -> isize;
 }
@@ -168,7 +175,29 @@ pub fn poll_readable(fd: c_int, timeout_ms: i32) -> io::Result<bool> {
 pub fn on_sigwinch(handler: extern "C" fn(c_int)) {
     // SAFETY: `signal` with a valid function pointer has no memory-safety
     // conditions. The handler contract is in this function's doc.
-    unsafe { signal(SIGWINCH, handler) };
+    unsafe { signal(SIGWINCH, handler as usize) };
+}
+
+/// Suspend the process with `SIGTSTP` until the shell sends `SIGCONT`.
+///
+/// Resets `SIGTSTP` to `SIG_DFL` before raising it so the process stops
+/// cleanly, then restores the previous disposition after resume.
+///
+/// # Errors
+///
+/// Returns the OS error if `raise` fails.
+pub fn suspend_self() -> io::Result<()> {
+    // SAFETY: `signal` with `SIG_DFL` sets the default disposition for
+    // `SIGTSTP` and has no memory-safety conditions.
+    let prev = unsafe { signal(SIGTSTP, SIG_DFL) };
+    // SAFETY: `raise(SIGTSTP)` sends a terminal-stop signal to this process.
+    let ret = unsafe { raise(SIGTSTP) };
+    let err = (ret != 0).then(io::Error::last_os_error);
+    if prev != SIG_ERR {
+        // SAFETY: `prev` is the disposition returned by `signal` above.
+        unsafe { signal(SIGTSTP, prev) };
+    }
+    err.map_or(Ok(()), Err)
 }
 
 /// True if `fd` is a terminal.

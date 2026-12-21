@@ -5,7 +5,7 @@ Code: `src/term/`. vibi does not use `crossterm` or `termion` (ADR
 
 | File | Job |
 |---|---|
-| `sys.rs` | FFI to libc: `tcgetattr`, `tcsetattr`, `cfmakeraw`, `ioctl`, `poll`, `read`, `signal`, `isatty`. The only `unsafe` code in `term`. |
+| `sys.rs` | FFI to libc: `tcgetattr`, `tcsetattr`, `cfmakeraw`, `ioctl`, `poll`, `read`, `signal`, `raise`, `isatty`. The only `unsafe` code in `term`. |
 | `raw.rs` | `RawMode` guard, `restore_terminal`, the panic hook. |
 | `escape.rs` | Each escape sequence that vibi writes. |
 | `decode.rs` | `Decoder`: stdin bytes → `KeyEvent`, `Paste`, focus events. |
@@ -39,6 +39,26 @@ The release profile uses `panic = "abort"`. A panic does not unwind, and `Drop` 
 Thus `install_panic_hook` adds a hook that runs `restore_terminal` first, then the previous hook,
 which prints the message. `restore_terminal` writes the restore sequence (see the table below) and
 applies the saved termios settings. It is safe to call more than once.
+
+### Suspend and resume
+
+`<C-z>` (normal and visual mode) and `:suspend` (`:sus`, `:stop`) push `ExRequest::Suspend`.
+`App::run_suspend` (`src/app/ex_requests.rs:run_suspend`) runs these steps on an interactive
+backend:
+
+1. Call `event::pause_input(true)` so the input thread does not read stdin while suspended.
+2. Call `Backend::suspend` to write the restore sequence and restore the saved termios settings.
+3. Call `Backend::stop_process`, which calls `sys::suspend_self` (`src/term/sys.rs:suspend_self`).
+   `suspend_self` resets `SIGTSTP` to `SIG_DFL`, calls `raise(SIGTSTP)`, and restores the previous
+   signal disposition after `SIGCONT`.
+4. When the shell resumes vibi (`fg`), call `Backend::resume` to re-enter raw mode, the alternate
+   screen, bracketed paste, key reporting, focus/scheme events and mouse reporting.
+5. Call `Backend::refresh_size` to pick up any terminal resize that happened while suspended, call
+   `event::pause_input(false)`, clear `App::prev` to force a full frame redraw, refresh git
+   branches, and query the terminal background color.
+
+Without an interactive terminal (`TestBackend`, `--headless`), `App::run_suspend` does not send
+`SIGTSTP` and shows an information message instead.
 
 ## Input
 
