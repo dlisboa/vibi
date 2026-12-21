@@ -132,7 +132,7 @@ fn the_cells_fill_the_columns_from_the_top() {
         rows[2]
     );
     assert!(rows[8].contains("buffer-close"), "{}", rows[8]);
-    assert!(rows[0].contains("commands 1/97 · page 1/4"), "{}", rows[0]);
+    assert!(rows[0].contains("commands 1/99 · page 1/4"), "{}", rows[0]);
 }
 
 #[test]

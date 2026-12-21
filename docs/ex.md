@@ -135,6 +135,7 @@ Code: `src/commands/ex/shell.rs`, `src/app/ex_requests.rs`.
 | `:r !cmd` | insert the output of `cmd` below the cursor line |
 | `:r file` | insert a file below the cursor line |
 | `:sh cmd` | run `cmd` in the background and show its output in a popup (see below) |
+| `:suspend` | suspend vibi to the parent shell (aliases `:sus`, `:stop`; also `<C-z>`) |
 
 Commands run with `$SHELL -c` (`/bin/zsh` if `SHELL` is not set). In a command, `%` is the path of the
 current file, in single quotes, and `\%` is a literal `%`. `{filepath}` is the same as `%`;
@@ -153,6 +154,11 @@ not change the buffer; its stderr is the message (`E485`). A filter is one undo 
   screen, bracketed paste) and draws a full frame.
 - **No terminal** (tests, `--headless`). `:!cmd` captures stdout (or stderr if stdout is empty) into
   the message line.
+
+`:suspend` (`:sus`, `:stop`) and `<C-z>` push `ExRequest::Suspend`. In a real terminal,
+`App::run_suspend` pauses input, calls `Backend::suspend`, raises `SIGTSTP` (`sys::suspend_self`),
+and on `fg` calls `Backend::resume`, refreshes the terminal size, resumes input and draws a full
+frame. Without a terminal, it does nothing and shows an information message.
 
 ### `:sh cmd`: the output popup
 

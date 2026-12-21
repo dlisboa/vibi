@@ -25,7 +25,7 @@ use crate::core::position::{last_line, line_end_char};
 use crate::editor::{Editor, ExRequest, root};
 
 /// The commands of this module, in match order.
-pub static COMMANDS: [ExCommand; 3] = [
+pub static COMMANDS: [ExCommand; 4] = [
     ExCommand {
         name: "!",
         abbrev: "!",
@@ -52,6 +52,15 @@ pub static COMMANDS: [ExCommand; 3] = [
         bang: false,
         takes_args: true,
         run: sh,
+    },
+    ExCommand {
+        name: "suspend",
+        abbrev: "sus",
+        aliases: &["stop"],
+        doc: "Suspend vibi and return to the parent shell",
+        bang: false,
+        takes_args: false,
+        run: suspend,
     },
 ];
 
@@ -271,5 +280,15 @@ fn sh(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
     }
     let command = expand(args.args.trim(), editor)?;
     editor.ex_requests.push(ExRequest::ShellPopup { command });
+    Ok(())
+}
+
+/// `:suspend` (`:sus`, `:stop`): suspend vibi and return to the parent shell.
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "every ex command has the ExFn signature"
+)]
+fn suspend(editor: &mut Editor, _args: &ExArgs) -> Result<(), String> {
+    editor.ex_requests.push(ExRequest::Suspend);
     Ok(())
 }

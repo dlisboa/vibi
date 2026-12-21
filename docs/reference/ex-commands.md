@@ -28,6 +28,7 @@ A command matches its full name, any prefix of the name that starts with the abb
 | `:!` | `:!` | `:shell-command` |  | Run a shell command; with a range, filter the lines through it |
 | `:read` | `:r` |  |  | Insert a file, or the output of !cmd, below the cursor line |
 | `:sh` | `:sh` |  |  | Run a shell command; show its output in a popup |
+| `:suspend` | `:sus` | `:stop` |  | Suspend vibi and return to the parent shell |
 | `:split` | `:sp` | `:horizontal-split`, `:hsplit` |  | Split the window, the new one below; with a file, show it there |
 | `:vsplit` | `:vs` | `:vertical-split` |  | Split the window, the new one on the right; with a file, show it there |
 | `:new` | `:new` | `:new-window` |  | Open a new window below with an empty buffer |

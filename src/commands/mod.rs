@@ -154,6 +154,7 @@ pub static ALL: &[&Command] = &[
     &normal::repeat_substitute,
     &normal::write_file,
     &normal::alternate_buffer,
+    &normal::suspend,
     &help::follow_help_tag,
     &lsp::goto_definition,
     &lsp::goto_declaration,

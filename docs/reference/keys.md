@@ -212,6 +212,7 @@
 | `zb` | Scroll so that the cursor line is at the bottom (zb) |
 | `zt` | Scroll so that the cursor line is at the top (zt) |
 | `zz` | Scroll so that the cursor line is in the middle (zz) |
+| `<C-z>` | Suspend vibi and return to the parent shell (<C-z>) |
 | `{` | Previous paragraph |
 | `\|` | Column N |
 | `}` | Next paragraph |

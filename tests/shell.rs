@@ -90,3 +90,40 @@ fn percent_expands_filename_quoted() {
     h.keys(":!cat %<CR>");
     assert_eq!(h.message().as_deref(), Some("x"));
 }
+
+#[test]
+fn suspend_ex_names_and_aliases() {
+    use vibi::commands::ex::find;
+
+    for name in ["suspend", "sus", "susp", "suspe", "suspen", "stop"] {
+        assert_eq!(find(name).map(|c| c.name), Some("suspend"), "{name}");
+    }
+    assert_eq!(find("s").map(|c| c.name), Some("substitute"));
+    assert_eq!(find("su").map(|c| c.name), Some("substitute"));
+}
+
+#[test]
+fn suspend_headless_is_a_noop_with_message() {
+    use vibi::editor::message::Level;
+    use vibi::editor::mode::{Mode, VisualKind};
+
+    let expected = "Suspend requires an interactive terminal";
+    for keys in ["<C-z>", ":suspend<CR>", ":stop<CR>", ":sus<CR>"] {
+        let mut h = Harness::new("|hello\n");
+        h.keys(keys);
+        assert_eq!(h.text(), "hello\n", "{keys}");
+        assert_eq!(h.mode(), Mode::Normal, "{keys}");
+        assert_eq!(h.message().as_deref(), Some(expected), "{keys}");
+        assert_eq!(
+            h.app.editor.message.as_ref().map(|m| m.level),
+            Some(Level::Info),
+            "{keys}"
+        );
+    }
+
+    let mut h = Harness::new("|hello world\n");
+    h.keys("vw<C-z>");
+    assert_eq!(h.mode(), Mode::Visual(VisualKind::Char));
+    assert_eq!(h.message().as_deref(), Some(expected));
+    assert_eq!(h.text(), "hello world\n");
+}
