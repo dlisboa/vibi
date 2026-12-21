@@ -194,17 +194,28 @@ impl<B: Backend> App<B> {
             self.layers.push(Box::new(Picker::with_job("files", job)));
             return;
         }
+        if request == PickerRequest::DocumentSymbols {
+            if self.has_capable_server("documentSymbolProvider") {
+                self.editor
+                    .lsp_requests
+                    .push(crate::editor::lsp_state::LspRequest::DocumentSymbols);
+                return;
+            }
+            return self.open_syntax_symbols();
+        }
         let (title, items) = match request {
             PickerRequest::Buffers => ("buffers", buffer_entries(&self.editor)),
             PickerRequest::Diagnostics => ("diagnostics", diagnostic_entries(&self.editor)),
             PickerRequest::ExCommands => ("commands", command_entries()),
             PickerRequest::Jumplist => ("jumplist", jumplist_entries(&self.editor)),
             PickerRequest::Recent => ("recent files", recent_entries(&self.editor, &cwd)),
-            PickerRequest::DocumentSymbols => ("symbols", doc_symbol_entries(&self.editor)),
             PickerRequest::WorkspaceSymbols => {
                 ("workspace symbols", workspace_symbol_entries(&cwd))
             }
-            PickerRequest::Grep(_) | PickerRequest::Files | PickerRequest::UndoTree => return,
+            PickerRequest::DocumentSymbols
+            | PickerRequest::Grep(_)
+            | PickerRequest::Files
+            | PickerRequest::UndoTree => return,
         };
         if items.is_empty() {
             self.editor.set_info(format!("No {title} found"));
@@ -227,6 +238,47 @@ impl<B: Backend> App<B> {
             self.layers.remove("undo-tree");
             self.layers.push(Box::new(tree));
         }
+    }
+
+    /// Open the document symbol picker with LSP symbols, falling back to
+    /// tree-sitter symbols if `symbols` is empty.
+    pub(super) fn open_document_symbols(&mut self, doc_id: DocId, symbols: Vec<(usize, String)>) {
+        if self.editor.current().1.id != doc_id {
+            return;
+        }
+        if symbols.is_empty() {
+            return self.open_syntax_symbols();
+        }
+        let doc = self.editor.current().1;
+        let items = symbols
+            .into_iter()
+            .map(|(pos, name)| {
+                let line = doc.text.char_to_line(pos.min(doc.text.len_chars()));
+                let preview = doc.path.as_ref().map(|p| PreviewTarget::File {
+                    path: p.clone(),
+                    line,
+                });
+                Entry {
+                    severity: None,
+                    label: format!("{}: {name}", line + 1),
+                    preview,
+                    action: EntryAction::JumpPos(pos),
+                }
+            })
+            .collect();
+        self.layers.remove("picker");
+        self.layers.push(Box::new(Picker::new("symbols", items)));
+    }
+
+    /// Open the document symbol picker using tree-sitter syntax nodes.
+    pub(super) fn open_syntax_symbols(&mut self) {
+        let items = doc_symbol_entries(&self.editor);
+        if items.is_empty() {
+            self.editor.set_info("No symbols found");
+            return;
+        }
+        self.layers.remove("picker");
+        self.layers.push(Box::new(Picker::new("symbols", items)));
     }
 
     /// Open a picker of the locations of a goto (`gr`, `gd`, ...). Each row

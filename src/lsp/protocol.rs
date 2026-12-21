@@ -227,6 +227,36 @@ pub fn hover_text(result: &Json) -> String {
     text.trim().to_string()
 }
 
+/// The `(char_pos, name)` pairs from a `textDocument/documentSymbol` reply
+/// (`DocumentSymbol[]` or `SymbolInformation[]`).
+pub fn document_symbols(result: &Json, text: &Rope, enc: Encoding) -> Vec<(usize, String)> {
+    let mut out = Vec::new();
+    if let Some(items) = result.as_arr() {
+        collect_symbols(items, text, enc, &mut out);
+    }
+    out
+}
+
+fn collect_symbols(items: &[Json], text: &Rope, enc: Encoding, out: &mut Vec<(usize, String)>) {
+    for item in items {
+        let Some(name) = item.get("name").and_then(Json::as_str) else {
+            continue;
+        };
+        let range = item
+            .get("selectionRange")
+            .or_else(|| item.get("range"))
+            .or_else(|| item.path(&["location", "range"]));
+        if let Some(start) = range.and_then(|r| r.get("start"))
+            && let Some(pos) = super::position::position_from_json(text, start, enc)
+        {
+            out.push((pos, name.to_string()));
+        }
+        if let Some(children) = item.get("children").and_then(Json::as_arr) {
+            collect_symbols(children, text, enc, out);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

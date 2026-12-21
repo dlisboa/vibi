@@ -13,6 +13,7 @@ use super::markup;
 use super::snapshot::assert_screen;
 use crate::app::App;
 use crate::config::Config;
+use crate::config::lsp::LspConfig;
 use crate::core::cursor::{Cursor, Cursors};
 use crate::editor::Editor;
 use crate::editor::mode::Mode;
@@ -56,9 +57,15 @@ impl Harness {
     /// An empty editor with the LSP client on. `spawner` starts the
     /// servers, usually `FakeLsp::spawner`.
     pub fn with_lsp(spawner: Spawner) -> Self {
+        Self::with_lsp_config(Config::default().lsp, spawner)
+    }
+
+    /// An empty editor with the LSP client on and a custom `LspConfig`.
+    pub fn with_lsp_config(lsp_config: LspConfig, spawner: Spawner) -> Self {
         let mut h = Self::new("");
+        h.app.editor.config.lsp = lsp_config.clone();
         let (tx, rx) = mpsc::channel();
-        h.app.enable_lsp(Config::default().lsp, spawner, tx);
+        h.app.enable_lsp(lsp_config, spawner, tx);
         h.events = Some(rx);
         h
     }

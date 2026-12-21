@@ -81,19 +81,31 @@ cfg.options.theme = ThemeChoice::Dark;
 ## Language servers
 
 `cfg.lsp.servers` is a list of `config::lsp::ServerSpec`, in order of preference. For a file, vibi
-uses the first spec for its language whose program is on `PATH`. `vibi --health` shows which
-servers it finds.
+attaches every matching server whose program is on `PATH`, except that at most one server per
+`fallback_group` attaches. Set `fallback_group: None` to run a server concurrently alongside other
+servers (for example a linter, formatter or spell checker). `vibi --health` shows which servers
+vibi finds and which ones share a fallback group.
 
 ```rust
 use crate::config::lsp::ServerSpec;
 use crate::obj;
 
-// Use pylsp before the defaults for Python.
+// Prefer pylsp over the default Python fallback pair (basedpyright, pyright).
 cfg.lsp.servers.insert(0, ServerSpec {
     languages: vec!["python"],
     command: vec!["pylsp".into()],
     roots: vec!["pyproject.toml", ".git"],
     init_options: None,
+    fallback_group: Some("python"),
+});
+
+// Run ruff alongside the active Python language server.
+cfg.lsp.servers.push(ServerSpec {
+    languages: vec!["python"],
+    command: vec!["ruff".into(), "server".into()],
+    roots: vec!["pyproject.toml", ".git"],
+    init_options: None,
+    fallback_group: None,
 });
 
 // Give rust-analyzer initialization options.

@@ -62,21 +62,28 @@ impl FakeLsp {
         lock(&self.inner.answers).insert(method.to_string(), Box::new(answer));
     }
 
+    /// Open one connection to this fake server.
+    ///
+    /// # Errors
+    ///
+    /// Returns an I/O error if creating the pipes fails.
+    pub fn connect(&self) -> std::io::Result<Connection> {
+        let (server_reader, client_writer) = pipe()?;
+        let (client_reader, server_writer) = pipe()?;
+        *lock(&self.inner.out) = Some(server_writer);
+        let fake = self.clone();
+        thread::spawn(move || fake.serve(server_reader));
+        Ok(Connection {
+            reader: Box::new(client_reader),
+            writer: Box::new(client_writer),
+            child: None,
+        })
+    }
+
     /// A spawner that connects the client to this fake.
     pub fn spawner(&self) -> Spawner {
         let fake = self.clone();
-        Arc::new(move |_spec, _root| {
-            let (server_reader, client_writer) = pipe()?;
-            let (client_reader, server_writer) = pipe()?;
-            *lock(&fake.inner.out) = Some(server_writer);
-            let fake = fake.clone();
-            thread::spawn(move || fake.serve(server_reader));
-            Ok(Connection {
-                reader: Box::new(client_reader),
-                writer: Box::new(client_writer),
-                child: None,
-            })
-        })
+        Arc::new(move |_spec, _root| fake.connect())
     }
 
     /// Read and answer messages until `exit` or the end of the input.
@@ -106,7 +113,22 @@ impl FakeLsp {
         }
         match method {
             "initialize" => obj! {
-                "capabilities" => obj! { "positionEncoding" => "utf-32", "textDocumentSync" => 2 },
+                "capabilities" => obj! {
+                    "positionEncoding" => "utf-32",
+                    "textDocumentSync" => 2,
+                    "definitionProvider" => true,
+                    "declarationProvider" => true,
+                    "typeDefinitionProvider" => true,
+                    "implementationProvider" => true,
+                    "referencesProvider" => true,
+                    "hoverProvider" => true,
+                    "renameProvider" => true,
+                    "codeActionProvider" => true,
+                    "documentFormattingProvider" => true,
+                    "completionProvider" => obj! {},
+                    "signatureHelpProvider" => obj! {},
+                    "documentSymbolProvider" => true,
+                },
             },
             _ => Json::Null,
         }

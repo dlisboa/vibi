@@ -12,34 +12,34 @@ pub static COMMANDS: [ExCommand; 4] = [
         aliases: &[],
         doc: "Open the log (stderr) of the language server of this buffer",
         bang: false,
-        takes_args: false,
+        takes_args: true,
         run: |editor, args| request(editor, args, LspAction::Log),
     },
     ExCommand {
         name: "lsp-start",
         abbrev: "lsp-start",
         aliases: &[],
-        doc: "Start the language server of this buffer, if none is running",
+        doc: "Start the language servers for this buffer (optional server)",
         bang: false,
-        takes_args: false,
+        takes_args: true,
         run: |editor, args| request(editor, args, LspAction::Start),
     },
     ExCommand {
         name: "lsp-restart",
         abbrev: "lsp-restart",
         aliases: &[],
-        doc: "Restart the running language server of this buffer",
+        doc: "Restart the running language servers of this buffer",
         bang: false,
-        takes_args: false,
+        takes_args: true,
         run: |editor, args| request(editor, args, LspAction::Restart),
     },
     ExCommand {
         name: "lsp-stop",
         abbrev: "lsp-stop",
         aliases: &[],
-        doc: "Stop the language server of this buffer",
+        doc: "Stop the language servers of this buffer",
         bang: false,
-        takes_args: false,
+        takes_args: true,
         run: |editor, args| request(editor, args, LspAction::Stop),
     },
 ];
@@ -48,8 +48,14 @@ pub static COMMANDS: [ExCommand; 4] = [
     clippy::unnecessary_wraps,
     reason = "every ex command has the ExFn signature"
 )]
-fn request(editor: &mut Editor, _args: &ExArgs, action: LspAction) -> Result<(), String> {
-    editor.ex_requests.push(ExRequest::Lsp(action));
+fn request(
+    editor: &mut Editor,
+    args: &ExArgs,
+    make: fn(Option<String>) -> LspAction,
+) -> Result<(), String> {
+    let trimmed = args.args.trim();
+    let name = (!trimmed.is_empty()).then(|| trimmed.to_string());
+    editor.ex_requests.push(ExRequest::Lsp(make(name)));
     Ok(())
 }
 

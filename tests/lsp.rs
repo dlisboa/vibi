@@ -239,7 +239,7 @@ fn lsp_stop_and_restart() {
     let (mut h, _) = start("lsp_restart", &fake);
     h.keys(":lsp-stop<CR>");
     h.wait_until(|_| fake.methods().iter().any(|m| m == "exit"));
-    assert!(h.app.editor.current().1.lsp.is_none());
+    assert!(h.app.editor.current().1.lsp.is_empty());
     h.keys("x");
     assert_eq!(fake.count("textDocument/didChange"), 0);
     h.keys(":lsp-restart<CR>");
@@ -252,7 +252,7 @@ fn lsp_stop_and_restart() {
     assert_eq!(fake.count("initialize"), 1, "restart starts nothing");
     h.keys(":lsp-start<CR>");
     h.wait_until(|_| fake.count("initialize") == 2);
-    assert!(h.app.editor.current().1.lsp.is_some());
+    assert!(!h.app.editor.current().1.lsp.is_empty());
     h.keys(":lsp-start<CR>");
     assert!(h.message().is_some_and(|m| m.contains("running already")));
     let fake2 = FakeLsp::new();

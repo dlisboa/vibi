@@ -49,9 +49,9 @@ A command matches its full name, any prefix of the name that starts with the abb
 | `:args` | `:ar` |  |  | Open files as buffers and show the first; alone, list them |
 | `:set` | `:se` | `:option` |  | Set or show options: :set nu nonu nu! ts=2 ts? (alone: list on/off options) |
 | `:lsp-log` | `:lsp-log` |  |  | Open the log (stderr) of the language server of this buffer |
-| `:lsp-start` | `:lsp-start` |  |  | Start the language server of this buffer, if none is running |
-| `:lsp-restart` | `:lsp-restart` |  |  | Restart the running language server of this buffer |
-| `:lsp-stop` | `:lsp-stop` |  |  | Stop the language server of this buffer |
+| `:lsp-start` | `:lsp-start` |  |  | Start the language servers for this buffer (optional server) |
+| `:lsp-restart` | `:lsp-restart` |  |  | Restart the running language servers of this buffer |
+| `:lsp-stop` | `:lsp-stop` |  |  | Stop the language servers of this buffer |
 | `:format` | `:form` | `:fmt` |  | Format the buffer with the language server |
 | `:help` | `:h` |  |  | Show the help for a tag, or the help index |
 | `:find-file` | `:find-file` | `:Files`, `:file-picker` |  | Open the file fuzzy picker |
