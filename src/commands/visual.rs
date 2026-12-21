@@ -455,6 +455,14 @@ command!(visual_reindent, "Reindent the selected lines", |cx| {
 });
 
 command!(
+    visual_format,
+    "Format or reflow the selected lines (gq)",
+    |cx| {
+        lines_operator(cx.editor, Operator::Format);
+    }
+);
+
+command!(
     visual_cmdline,
     "Open the command line with the selected lines as the range ('<,'>)",
     |cx| {

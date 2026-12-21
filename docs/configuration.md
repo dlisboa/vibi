@@ -54,6 +54,8 @@ flowchart LR
 | `show_whitespace` | `false` | Show spaces (`·`), tabs (`→`) and line breaks (`⏎`). |
 | `colorcolumn` | `None` | Highlight a 1-based vertical guide column. |
 | `soft_wrap` | `false` | Wrap long lines onto multiple screen rows (`gj`/`gk`). |
+| `text_width` | `None` | Maximum display width for `:reflow`, the `gq` fallback and insert-mode auto-wrap. |
+| `auto_wrap` | `true` | Hard-wrap lines in insert mode when typing past `text_width`. |
 | `autopairs` | `true` | Typing `(`, `[`, `{`, `"`, `'` or `` ` `` also inserts the closing char. Typing the closing char moves over it. |
 | `mouse` | `true` | Click moves the cursor, drag selects, the wheel scrolls. Turn it off to give the mouse back to the terminal. |
 | `inline_diagnostics` | `CursorLine` | End-of-line `■ message`: `Off`, `CursorLine` or `All`. |

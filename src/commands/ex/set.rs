@@ -51,7 +51,7 @@ pub struct OptionSpec {
 }
 
 /// All options that `:set` knows.
-pub static OPTION_SPECS: [OptionSpec; 13] = [
+pub static OPTION_SPECS: [OptionSpec; 15] = [
     OptionSpec {
         name: "tabstop",
         short: "ts",
@@ -132,6 +132,21 @@ pub static OPTION_SPECS: [OptionSpec; 13] = [
             |o, v| o.colorcolumn = (v > 0).then_some(v),
         ),
         doc: "Highlight a vertical guide column (0 disables)",
+    },
+    OptionSpec {
+        name: "textwidth",
+        short: "tw",
+        kind: OptionKind::Number(
+            |o| o.text_width.unwrap_or(0),
+            |o, v| o.text_width = (v > 0).then_some(v),
+        ),
+        doc: "Maximum line width for hard-wrap and :reflow (0 disables)",
+    },
+    OptionSpec {
+        name: "autowrap",
+        short: "aw",
+        kind: OptionKind::Bool(|o| o.auto_wrap, |o, v| o.auto_wrap = v),
+        doc: "Hard-wrap lines while typing past textwidth",
     },
 ];
 

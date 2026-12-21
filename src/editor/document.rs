@@ -186,6 +186,13 @@ impl Document {
         }
     }
 
+    /// The language id of this document, from its path and first line.
+    pub fn language(&self) -> Option<&'static str> {
+        let path = self.path.as_deref()?;
+        let first = self.text.line(0).to_string();
+        language_for(path, first.trim_end_matches('\n'))
+    }
+
     /// Parse the text with the grammar of `language` (an LSP language id).
     /// Return false if the language has a grammar but the text is too
     /// large for it.

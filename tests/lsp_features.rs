@@ -387,13 +387,35 @@ fn format_whole_buffer() {
     );
     h.keys("u");
     assert_eq!(h.text(), MAIN);
-    h.keys("gqj");
-    h.wait_until(|h| h.message().is_some());
+}
+
+#[test]
+fn gq_formats_with_server_when_range_formatting_is_supported() {
+    let fake = range_formatting_server();
+    let (mut h, _) = start("lspf_gq_range", &fake);
+    fake.on("textDocument/rangeFormatting", |_| {
+        Json::Arr(vec![edit(1, 0, 1, 4, "  ")])
+    });
+    h.keys("jgqq");
+    h.wait_until(|h| h.text().contains("\n  let"));
+    assert_eq!(fake.messages("textDocument/rangeFormatting").len(), 1);
+    h.keys("u");
+    assert_eq!(h.text(), MAIN);
+}
+
+#[test]
+fn gq_reflows_when_server_cannot_format_a_range() {
+    let fake = FakeLsp::new();
+    let (mut h, _) = start("lspf_gq_fallback", &fake);
+    h.keys("O// alpha beta gamma delta<Esc>:set tw=16<CR>gqq");
     assert!(
-        h.message().is_some_and(|m| m.contains("range")),
+        h.text().starts_with("// alpha beta\n// gamma delta\n"),
         "{:?}",
-        h.message()
+        h.text()
     );
+    assert_eq!(fake.messages("textDocument/rangeFormatting").len(), 0);
+    let message = h.message().unwrap_or_default();
+    assert!(!message.contains("cannot"), "no error: {message}");
 }
 
 /// A fake that tells the client it can format a range.

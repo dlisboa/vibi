@@ -17,7 +17,7 @@ use super::App;
 use super::lsp::encoding;
 use super::lsp_edits::{apply_text_edits, apply_workspace_edit};
 use crate::commands::lsp::jump_to_item;
-use crate::commands::operators::{OpRange, reindent_lines};
+use crate::commands::operators::{OpRange, reflow_range, reindent_lines};
 use crate::editor::document::DocId;
 use crate::editor::lsp_state::{GotoKind, LspRequest, diagnostic_at};
 use crate::editor::mode::Mode;
@@ -119,6 +119,9 @@ impl<B: Backend> App<B> {
         if let LspRequest::Reindent(range) = request {
             return self.reindent(range);
         }
+        if let LspRequest::Format(Some(range)) = request {
+            return self.format_range(range);
+        }
         let Some(t) = self.target() else {
             return self.editor.set_error("The language server is not ready");
         };
@@ -158,10 +161,14 @@ impl<B: Backend> App<B> {
                 self.code_action_params(t),
                 RequestKind::CodeActions,
             ),
-            LspRequest::Format(range) => {
-                let (method, params) = self.format_params(t, range)?;
+            LspRequest::Format(None) => {
+                let (method, params) = self.format_params(t);
                 (method, params, RequestKind::Format)
             }
+            LspRequest::Format(Some(_))
+            | LspRequest::Reindent(_)
+            | LspRequest::PickCodeAction(_)
+            | LspRequest::AcceptCompletion(_) => return None,
             LspRequest::Completion => {
                 let start = word_start(text, t.pos);
                 at.set("context", obj! { "triggerKind" => 1 });
@@ -174,9 +181,6 @@ impl<B: Backend> App<B> {
             LspRequest::SignatureHelp => {
                 ("textDocument/signatureHelp", at, RequestKind::SignatureHelp)
             }
-            LspRequest::Reindent(_)
-            | LspRequest::PickCodeAction(_)
-            | LspRequest::AcceptCompletion(_) => return None,
         })
     }
 
@@ -239,6 +243,29 @@ impl<B: Backend> App<B> {
         self.send_request(t.server, "textDocument/rangeFormatting", params, pending);
     }
 
+    /// `gq`: ask the server to format `range`. If the server is not ready or
+    /// cannot format a range, reflow the lines (`reflow_range`).
+    fn format_range(&mut self, (start, end): (usize, usize)) {
+        let sent = self.target().and_then(|t| {
+            let params = self.range_format_params(&t, start, end)?;
+            Some((t, params))
+        });
+        let Some((t, params)) = sent else {
+            let range = OpRange {
+                start,
+                end,
+                linewise: true,
+            };
+            return reflow_range(&mut self.editor, range, None);
+        };
+        let pending = PendingRequest {
+            kind: RequestKind::Format,
+            doc: t.doc,
+            version: t.version,
+        };
+        self.send_request(t.server, "textDocument/rangeFormatting", params, pending);
+    }
+
     /// The params of `textDocument/rangeFormatting` for the chars `start`
     /// to `end`, or `None` if the server cannot format a range.
     fn range_format_params(&self, t: &Target, start: usize, end: usize) -> Option<Json> {
@@ -257,25 +284,12 @@ impl<B: Backend> App<B> {
         Some(params)
     }
 
-    /// The method and params of a format request, or `None` (with a
-    /// message) if the server cannot format a range.
-    fn format_params(
-        &mut self,
-        t: &Target,
-        range: Option<(usize, usize)>,
-    ) -> Option<(&'static str, Json)> {
-        let Some((start, end)) = range else {
-            let opts = &self.editor.config.options;
-            let options = obj! { "tabSize" => opts.tab_width, "insertSpaces" => opts.expand_tab };
-            let params = obj! { "textDocument" => doc_id(&t.uri), "options" => options };
-            return Some(("textDocument/formatting", params));
-        };
-        let Some(params) = self.range_format_params(t, start, end) else {
-            self.editor
-                .set_error("The language server cannot format a range");
-            return None;
-        };
-        Some(("textDocument/rangeFormatting", params))
+    /// The method and params of a whole-buffer format request (`:format`).
+    fn format_params(&self, t: &Target) -> (&'static str, Json) {
+        let opts = &self.editor.config.options;
+        let options = obj! { "tabSize" => opts.tab_width, "insertSpaces" => opts.expand_tab };
+        let params = obj! { "textDocument" => doc_id(&t.uri), "options" => options };
+        ("textDocument/formatting", params)
     }
 
     /// Act on the reply to a request of kind `pending.kind`.

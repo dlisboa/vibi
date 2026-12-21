@@ -10,6 +10,8 @@ good (|config|).
 |'relativenumber'|  `rnu`  relative line numbers
 |'cursorline'|      `cul`  highlight the cursor line
 |'wrap'|            `wrap` wrap long lines
+|'textwidth'|       `tw`   maximum width for hard-wrap and :reflow
+|'autowrap'|        `aw`   hard-wrap while typing past textwidth
 |'list'|            `list` show whitespace
 |'indentguides'|    `ig`   vertical indent guides
 |'matchbrackets'|   `mb`   highlight matching brackets

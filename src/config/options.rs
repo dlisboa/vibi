@@ -139,6 +139,11 @@ pub struct Options {
     pub colorcolumn: Option<usize>,
     /// Wrap long lines onto multiple screen rows.
     pub soft_wrap: bool,
+    /// Maximum line width for hard-wrap and `:reflow`, or `None` to disable
+    /// insert-mode wrapping (explicit `:reflow` and `gq` default to 80).
+    pub text_width: Option<usize>,
+    /// Hard-wrap lines while typing past `text_width`.
+    pub auto_wrap: bool,
     /// Insert the closing bracket or quote when the opening one is typed.
     pub autopairs: bool,
     /// Use the mouse: click to move the cursor, drag to select, wheel to
@@ -189,6 +194,8 @@ impl Default for Options {
             show_whitespace: false,
             colorcolumn: None,
             soft_wrap: false,
+            text_width: None,
+            auto_wrap: true,
             autopairs: true,
             mouse: true,
             inline_diagnostics: InlineDiagnostics::CursorLine,

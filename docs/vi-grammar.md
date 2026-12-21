@@ -580,6 +580,7 @@ window as in vim. Thus `<C-o>` in a help window can go back to the file window.
 | `g~` `gu` `gU` | Case operators. `g~~`, `guu`, `gUU` (and `g~g~` …) act on lines: for a two-key operator, its last key repeated also means "whole lines". |
 | `>` `<` | Indent operators, always linewise. `>>` and `<<` act on lines. One level is `tab_width` spaces (`expand_tab`) or a tab. Empty lines stay empty. |
 | `=` | Reindent operator. With a language server that can format a range, it formats the lines (`textDocument/rangeFormatting`). Else each line gets the indent of the first non-blank line above the range. |
+| `gq` | Format operator (`gq{motion}`, `gqq`, visual `gq`). With a language server that can format a range, it formats the lines. Else it reflows prose, comments, blockquotes and lists to `text_width` (or 80) via `src/core/reflow.rs:reflow_text`. |
 | `gJ` | Join without changing spaces or indent. |
 | `R` | Replace mode: typed chars overwrite; at the end of a line they are added. `<BS>` restores the overwritten char. One undo step. |
 | `<C-a>` `<C-x>` | Add or subtract the count to the number at or after the cursor: decimal (with `-`) or hex (`0x`). |
