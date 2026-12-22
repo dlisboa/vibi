@@ -178,6 +178,15 @@ pub enum ExRequest {
     Lsp(LspAction),
     /// Suspend the editor back to the parent shell (`<C-z>`, `:suspend`).
     Suspend,
+    /// Install runtime tree-sitter grammar packs in the background.
+    Grammar(GrammarAction),
+}
+
+/// What `:grammar install` asks the app to run on a worker thread.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GrammarAction {
+    /// Build and install the named catalog packs.
+    Install(Vec<&'static str>),
 }
 
 /// The message when a command tries to change a buffer that is not
@@ -881,6 +890,23 @@ impl Editor {
     /// override, per-language default, then `Options::expand_tab`.
     pub fn doc_expand_tab(&self, doc: &Document) -> bool {
         doc.effective_expand_tab(&self.config.options)
+    }
+
+    /// Reparse every open document whose language belongs to the grammar
+    /// pack `pack`. Called after `:grammar install` finishes so syntax
+    /// colors appear without reopening the buffer.
+    pub fn refresh_syntax_for(&mut self, pack: &str) {
+        let Some(spec) = crate::syntax::registry::find(pack) else {
+            return;
+        };
+        for doc in self.docs.values_mut() {
+            let lang = doc.language().map(str::to_string);
+            if let Some(lang) = lang
+                && spec.ids.contains(&lang.as_str())
+            {
+                doc.set_language(Some(&lang));
+            }
+        }
     }
 }
 

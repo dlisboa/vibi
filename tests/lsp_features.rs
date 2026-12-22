@@ -227,12 +227,14 @@ fn cell(h: &Harness, x: u16, y: u16) -> (String, Style) {
     (c.symbol.clone(), c.style)
 }
 
+#[cfg(feature = "lang-rust")]
 #[test]
 fn p3_hover_markdown_snapshot() {
     let h = ra_hover("lspf_hover_md");
     h.assert_screen("p3_hover_markdown");
 }
 
+#[cfg(feature = "lang-rust")]
 #[test]
 fn hover_highlights_code_and_keeps_its_indent() {
     let h = ra_hover("lspf_hover_hl");

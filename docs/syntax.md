@@ -1,14 +1,45 @@
 # Syntax highlighting
 
-Code: `src/syntax/mod.rs` (`Syntax`), `src/syntax/languages.rs` (the grammars), `src/ui/editor_view.rs`
-(`syntax_styles`, `draw_syntax`). Decision: ADR [0009](adr/0009-tree-sitter.md).
+Code: `src/syntax/mod.rs` (`Syntax`), `src/syntax/languages.rs` (lookup and cache),
+`src/syntax/loader.rs` (`dlopen` loader), `src/syntax/registry.rs` (grammar catalog),
+`src/syntax/builder.rs` (pack compiler), `src/ui/editor_view.rs` (`syntax_styles`, `draw_syntax`).
+Decisions: ADR [0009](adr/0009-tree-sitter.md), ADR [0015](adr/0015-runtime-grammars.md).
 
 ```text
-Document::open ──▶ language_for(path, first line) ──▶ Syntax::parse(text, language id)
+Document::open ──▶ language_for(path, first line) ──▶ Syntax::open(text, language id)
 Document::apply(cs) ──▶ Syntax::update(cs, old text): InputEdits, then an incremental parse
 undo, redo, reload ──▶ Syntax::reparse(text) from nothing
 editor_view::render ──▶ Syntax::highlights(text, visible lines) ──▶ Theme::get(scope) ──▶ cells
 ```
+
+## Runtime grammar packs
+
+By default vibi embeds no tree-sitter grammars (`default = []`), keeping the release binary under
+3 MB. Grammars load dynamically at run time from shared library packs in
+`~/Library/Application Support/vibi/grammars/` (or `VIBI_GRAMMARS_DIR`):
+
+```text
+~/Library/Application Support/vibi/grammars/
+    rust/       parser.dylib   highlights.scm
+    markdown/   parser.dylib   inline.dylib   highlights.scm   inline.scm
+    toml/       parser.dylib   highlights.scm
+```
+
+Lookup order for an LSP language id (`languages::for_id_result`):
+
+1. The in-memory cache of loaded languages.
+2. A static grammar compiled into the binary (`--features static-grammars` or `lang-<name>`).
+3. A pack in the grammars directory. For languages outside the built-in catalog (for example
+   `cpp`), vibi checks `<grammars_dir>/<id>/parser.dylib` (`tree_sitter_<id>`) and
+   `<grammars_dir>/<id>/highlights.scm`.
+
+Build packs in two ways (both use `src/syntax/builder.rs`):
+
+- `cargo xtask grammars [NAME ...]`: compiles packs in parallel from Cargo's local registry cache
+  (or upstream git with `--git`) and warms each `.dylib` so macOS caches its ad-hoc signature.
+- `:grammar install [NAME ... | all]`: builds packs in the background and highlights open buffers
+  as soon as each pack finishes. `:grammar list` and `vibi --health` show what is installed;
+  `:grammar remove` deletes packs.
 
 ## Parsing
 
@@ -17,7 +48,11 @@ editor_view::render ──▶ Syntax::highlights(text, visible lines) ──▶ 
 - The parser reads the rope chunk by chunk (`parse_rope`); there is no `String` copy.
 - A text over `MAX_BYTES` (5 MB) gets no tree, and the open message says "too large for syntax
   colors".
-- Each query compiles on the first use of its language (`LanguageConfig::query`).
+- Each language loads and compiles its query on first use (`LanguageConfig::query`). On first load
+  of a language, `compile_and_parse_parallel` overlaps query compilation with parsing (for files
+  at least 4 KB) and with Markdown's inline query compilation. In terminal mode,
+  `setup_terminal_and_editor` also overlaps file open and syntax parsing with the terminal
+  background probe.
 
 ## Markdown: two layers
 

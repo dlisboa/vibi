@@ -27,7 +27,7 @@ Rust is in `~/.cargo/bin`. Add it to `PATH` if `cargo` is not found.
 - **Edition 2024.** Use let-chains, let-else and `unsafe extern "C"` where they make the code clearer.
 - **Dependencies:** only the crates in spec §4. A new crate needs a new ADR in `docs/adr/` and approval from the user.
 - **Dependency rule:** `core` imports nothing from the project. `editor` imports `core`. `commands` imports `editor` and `core`. `ui` reads `editor` and never changes it. Only `app` and `term` touch the real terminal.
-- **`unsafe`:** only in `src/term/sys.rs` and `src/testing/pty.rs`. Each block has a `// SAFETY:` comment.
+- **`unsafe`:** only in `src/term/sys.rs`, `src/testing/pty.rs` and `src/syntax/loader.rs`. Each block has a `// SAFETY:` comment.
 - **Size:** each file starts with a `//!` doc. Each `pub` item has a `///` doc. A function is usually 25 lines or fewer, and never more than 40. A long `match` table is permitted.
 - **No `unwrap()`** outside tests. Use `expect("reason")` only for a proven invariant.
 - **Positions** in `core` and `editor` are char indices (`usize`) into the rope.

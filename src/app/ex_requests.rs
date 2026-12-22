@@ -16,12 +16,13 @@
 //! `:s///c` leaves a `ConfirmState`; `confirm_key` answers it.
 
 use super::App;
+use super::grammar_job::{self, GrammarEvent};
 use crate::commands::ex::substitute;
 use crate::commands::visual;
 use crate::core::cursor::Cursor;
 use crate::core::position::last_line;
-use crate::editor::ExRequest;
 use crate::editor::mode::Mode;
+use crate::editor::{ExRequest, GrammarAction};
 use crate::input::key::{KeyCode, KeyEvent};
 use crate::input::notation::parse_keys;
 use crate::input::pending::Pending;
@@ -45,6 +46,7 @@ impl<B: Backend> App<B> {
                 ExRequest::ShellPopup { command } => self.run_shell_popup(&command),
                 ExRequest::Lsp(action) => self.run_lsp_action(action),
                 ExRequest::Suspend => self.run_suspend(),
+                ExRequest::Grammar(action) => self.run_grammar_action(action),
             }
         }
     }
@@ -158,6 +160,57 @@ impl<B: Backend> App<B> {
             Mode::Normal => {}
         }
         self.pending = Pending::default();
+    }
+
+    /// Start a background `:grammar install` job.
+    fn run_grammar_action(&mut self, action: GrammarAction) {
+        let GrammarAction::Install(names) = action;
+        let Some(dir) = crate::syntax::loader::grammars_dir() else {
+            self.editor
+                .set_error("HOME is not set: no grammars directory");
+            return;
+        };
+        self.grammar_progress = (0, 0);
+        self.grammar_job = Some(grammar_job::spawn_install(names, dir, self.waker()));
+    }
+
+    /// Drain events from the running `:grammar install` job and refresh
+    /// open documents as packs complete.
+    pub(super) fn poll_grammar_job(&mut self) {
+        let Some(job) = &self.grammar_job else {
+            return;
+        };
+        let done = job.is_done();
+        let events = job.take();
+        let mut last_error: Option<String> = None;
+        let mut last_installed: Option<(&'static str, usize)> = None;
+        for event in events {
+            match event {
+                GrammarEvent::Installed(report) => {
+                    self.grammar_progress.0 += 1;
+                    self.editor.refresh_syntax_for(report.name);
+                    last_installed = Some((report.name, report.abi));
+                }
+                GrammarEvent::Failed { name, reason } => {
+                    self.grammar_progress.1 += 1;
+                    last_error = Some(format!("Failed to install {name} grammar: {reason}"));
+                }
+            }
+        }
+        if done {
+            self.grammar_job = None;
+            let (ok, failed) = self.grammar_progress;
+            if let Some(err) = last_error {
+                self.editor.set_error(err);
+            } else if ok == 1
+                && let Some((name, abi)) = last_installed
+            {
+                self.editor
+                    .set_info(format!("Installed {name} grammar (ABI {abi})"));
+            } else if ok > 1 && failed == 0 {
+                self.editor.set_info(format!("Installed {ok} grammars"));
+            }
+        }
     }
 
     /// A key while `:s///c` asks about a match.

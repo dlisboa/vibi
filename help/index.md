@@ -40,10 +40,11 @@ Examples: `:help bd`, `:help dd`, `:help <C-w>s`, `:help v_S`,
 |shell|          shell commands and filters
 |options|        `:set` and the options
 
-## Language servers
+## Language servers and syntax
 
 |lsp|            goto, hover, rename, completion, diagnostics
 |quickfix|       the list of locations from `gr`
+|:grammar|       list, install and remove runtime syntax grammars
 
 ## vibi itself
 

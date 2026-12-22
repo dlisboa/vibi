@@ -1,5 +1,6 @@
 //! Tree-sitter highlighting: scopes at positions, incremental updates and
 //! the limits.
+#![cfg(feature = "static-grammars")]
 
 use ropey::Rope;
 use vibi::core::changeset::{ChangeSet, Edit};

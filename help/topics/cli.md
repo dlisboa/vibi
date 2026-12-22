@@ -25,8 +25,9 @@ Print the version.
 
     vibi --health
 
-List the language servers: whether each program is on `PATH`, its
-languages, and the server root for the current directory (|lsp|).
+List the tree-sitter grammar packs (|:grammar|) and the language servers:
+whether each program is on `PATH`, its languages, and the server root for
+the current directory (|lsp|).
 
     vibi --keytest
 
@@ -54,11 +55,17 @@ vibi writes FILE at that frame and again at exit, so the second version
 also has the later steps. The flag works with any other mode, in any
 position.
 
-    # loaded: 29.5 ms (first frame drawn with the file and its ...
+    # loaded: 14.500 ms (first frame drawn with the file and its ...
         0.000     0.000  vibi starts
-       27.342    26.365  syntax: rust grammar and queries loaded
+        0.662     0.301  syntax: rust grammar loaded
+       13.640    12.978  syntax: rust query compiled
 
 ## Environment
+
+    VIBI_GRAMMARS_DIR=/path/to/grammars
+
+Override the directory where vibi loads and installs runtime tree-sitter
+grammar packs (default `~/Library/Application Support/vibi/grammars`).
 
     VIBI_BACKGROUND=1e1e2e
 

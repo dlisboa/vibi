@@ -14,6 +14,7 @@ unicode-segmentation = "1"
 unicode-width = "0.2"
 regex = { version = "1", default-features = false, features = ["std", "perf", "unicode-case", "unicode-perl"] }
 tree-sitter = "0.27"
+tree-sitter-language = "0.1"
 tree-sitter-rust = { version = "0.24", optional = true }
 tree-sitter-toml-ng = { version = "0.7", optional = true }
 tree-sitter-md = { version = "0.5", optional = true }
@@ -33,9 +34,10 @@ tree-sitter-fish = { version = "3.6", optional = true }
 tree-sitter-containerfile = { version = "0.9", optional = true }
 
 [features]
-# The tree-sitter grammars (ADR 0009). Build with --no-default-features
-# and a few `lang-*` features for a smaller binary.
-default = ["lang-rust", "lang-toml", "lang-markdown", "lang-json", "lang-python", "lang-javascript", "lang-typescript", "lang-go", "lang-bash", "lang-c", "lang-lua", "lang-html", "lang-css", "lang-yaml", "lang-ruby", "lang-fish", "lang-dockerfile"]
+# Tree-sitter grammars load at run time by default (ADR 0015).
+# Enable `static-grammars` or individual `lang-*` features to embed grammars.
+default = []
+static-grammars = ["lang-rust", "lang-toml", "lang-markdown", "lang-json", "lang-python", "lang-javascript", "lang-typescript", "lang-go", "lang-bash", "lang-c", "lang-lua", "lang-html", "lang-css", "lang-yaml", "lang-ruby", "lang-fish", "lang-dockerfile"]
 lang-rust = ["dep:tree-sitter-rust"]
 lang-toml = ["dep:tree-sitter-toml-ng"]
 lang-markdown = ["dep:tree-sitter-md"]
