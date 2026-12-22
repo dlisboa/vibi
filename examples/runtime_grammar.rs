@@ -1,4 +1,4 @@
-//! Spike for the runtime grammars proposal (docs/proposals/runtime-grammars.md).
+//! Spike for runtime grammar loading (ADR 0015).
 //!
 //! `cargo run --release --example runtime_grammar -- LIB.dylib NAME FILE`
 //!
