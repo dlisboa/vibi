@@ -8,7 +8,7 @@
 use super::range::{LineRange, address};
 use super::{ExArgs, ExCommand, last_search, range_ctx, substitute};
 use crate::commands::operators::{run_operator, yank_text};
-use crate::commands::{Operator, cursor_line};
+use crate::commands::{Operator, cursor_line, cursor_to_line};
 use crate::core::changeset::Edit;
 use crate::core::cursor::Cursor;
 use crate::core::op_range::{OpRange, OpRanges};
@@ -135,9 +135,7 @@ fn replace_lines(
     let end = line_end_char(text, last);
     let edit = Edit::replace(start..end, lines.join("\n"));
     doc.apply_edits([edit], &mut view.cursors);
-    let line = cursor_line.min(last_line(&doc.text));
-    let pos = crate::commands::first_non_blank_at(&doc.text, doc.text.line_to_char(line));
-    *view.cursors.primary_mut() = Cursor::at(pos);
+    cursor_to_line(view, &doc.text, cursor_line);
 }
 
 fn move_lines(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {

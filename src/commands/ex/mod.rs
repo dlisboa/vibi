@@ -40,8 +40,7 @@ pub mod windows;
 
 use std::sync::LazyLock;
 
-use crate::commands::{cursor_line, first_non_blank_at};
-use crate::core::cursor::Cursor;
+use crate::commands::{cursor_line, cursor_to_line};
 use crate::core::search::Pattern;
 use crate::editor::Editor;
 use range::{LineRange, RangeCtx};
@@ -258,8 +257,7 @@ fn last_search(editor: &Editor) -> Result<&Pattern, String> {
 fn goto_line(editor: &mut Editor, line: usize) {
     editor.push_jump();
     let (view, doc) = editor.current_mut();
-    let pos = first_non_blank_at(&doc.text, doc.text.line_to_char(line));
-    *view.cursors.primary_mut() = Cursor::at(pos);
+    cursor_to_line(view, &doc.text, line);
 }
 
 fn nohlsearch(editor: &mut Editor, _args: &ExArgs) -> Result<(), String> {

@@ -9,7 +9,7 @@ use ropey::Rope;
 use crate::command;
 use crate::core::changeset::Edit;
 use crate::core::comment::{CommentStyle, style_for, toggle_lines_edits};
-use crate::core::cursor::{Cursor, Cursors};
+use crate::core::cursor::Cursors;
 use crate::core::position::{clamp_normal, last_line, visible_line};
 use crate::editor::Editor;
 use crate::editor::document::Document;
@@ -54,8 +54,7 @@ fn toggle_lines(editor: &mut Editor, lines: &[usize], move_to_first: bool) {
         && view.cursors.len() == 1
         && let Some(&first) = lines.first()
     {
-        let pos = super::first_non_blank_at(&doc.text, doc.text.line_to_char(first));
-        *view.cursors.primary_mut() = Cursor::at(clamp_normal(&doc.text, pos));
+        super::cursor_to_line(view, &doc.text, first);
     } else {
         for cursor in view.cursors.iter_mut() {
             cursor.pos = clamp_normal(&doc.text, cursor.pos);

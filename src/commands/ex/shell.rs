@@ -19,8 +19,8 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 use super::{ExArgs, ExCommand};
+use crate::commands::cursor_to_line;
 use crate::core::changeset::Edit;
-use crate::core::cursor::Cursor;
 use crate::core::position::{last_line, line_end_char, next_line_start};
 use crate::editor::{Editor, ExRequest, root};
 
@@ -198,7 +198,7 @@ fn filter(editor: &mut Editor, first: usize, last: usize, command: &str) -> Resu
     }
     let (view, doc) = editor.current_mut();
     doc.apply_edits([Edit::replace(start..end, output)], &mut view.cursors);
-    *view.cursors.primary_mut() = Cursor::at(crate::commands::first_non_blank_at(&doc.text, start));
+    cursor_to_line(view, &doc.text, first);
     Ok(())
 }
 
@@ -236,8 +236,7 @@ fn insert_below(editor: &mut Editor, line: usize, content: &str) {
     let eol = line_end_char(text, line);
     let body = content.strip_suffix('\n').unwrap_or(content);
     doc.apply_edits([Edit::insert(eol, format!("\n{body}"))], &mut view.cursors);
-    let pos = doc.text.line_to_char(line + 1);
-    *view.cursors.primary_mut() = Cursor::at(crate::commands::first_non_blank_at(&doc.text, pos));
+    cursor_to_line(view, &doc.text, line + 1);
 }
 
 /// `:sh cmd`: run `cmd` in the background, and show its output in a popup.

@@ -41,8 +41,9 @@ pub mod windows;
 
 use ropey::Rope;
 
+use crate::core::cursor::Cursor;
 use crate::core::motion::MotionCtx;
-use crate::core::position::{first_non_blank, visible_line};
+use crate::core::position::{first_non_blank, last_line, visible_line};
 use crate::editor::Editor;
 use crate::editor::register::YankKind;
 use crate::editor::view::{View, limit_scrolloff};
@@ -391,6 +392,13 @@ pub fn cursor_line(editor: &Editor) -> usize {
 /// the last visible line uses the last visible line.
 pub fn first_non_blank_at(text: &Rope, pos: usize) -> usize {
     first_non_blank(text, visible_line(text, pos))
+}
+
+/// Put the primary cursor on the first non-blank char of `line`. A line past
+/// the last visible line means the last visible line.
+pub fn cursor_to_line(view: &mut View, text: &Rope, line: usize) {
+    let pos = first_non_blank(text, line.min(last_line(text)));
+    *view.cursors.primary_mut() = Cursor::at(pos);
 }
 
 /// Copies of the editor state that motions need. A `MotionCtx` borrows

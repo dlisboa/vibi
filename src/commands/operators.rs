@@ -404,6 +404,5 @@ pub fn reflow_lines(editor: &mut Editor, first: usize, last: usize, width: Optio
     if new != old {
         doc.apply_edits([Edit::replace(start..end, new)], &mut view.cursors);
     }
-    let pos = super::first_non_blank_at(&doc.text, doc.text.line_to_char(first));
-    *view.cursors.primary_mut() = Cursor::at(pos);
+    super::cursor_to_line(view, &doc.text, first);
 }

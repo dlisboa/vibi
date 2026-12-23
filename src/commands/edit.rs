@@ -4,7 +4,7 @@
 //! `x` is `dl`, `D` is `d$`, `s` is `cl`.
 
 use super::operators::{operate, operate_lines};
-use super::{Context, Operator, first_non_blank_at};
+use super::{Context, Operator, cursor_to_line};
 use crate::command;
 use crate::core::case::{Case, change_case};
 use crate::core::changeset::Edit;
@@ -167,9 +167,7 @@ fn paste_lines(editor: &mut Editor, s: &str, after: bool) {
         s.to_string()
     };
     doc.apply_edits([Edit::insert(at, insert)], &mut view.cursors);
-    let new_line = new_line.min(last_line(&doc.text));
-    let pos = first_non_blank_at(&doc.text, doc.text.line_to_char(new_line));
-    *view.cursors.primary_mut() = Cursor::at(pos);
+    cursor_to_line(view, &doc.text, new_line);
 }
 
 /// `J` (or `gJ` if `raw`): join `count` lines at each cursor, 2 or more, in
