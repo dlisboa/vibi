@@ -9,6 +9,8 @@
 //! around the end of the text if `wrap` is true. The result tells the
 //! caller if it wrapped, for the "search hit BOTTOM" message.
 
+use std::ops::Range;
+
 use regex::Regex;
 use ropey::Rope;
 
@@ -80,17 +82,18 @@ fn strip_case_flags(source: &str) -> (String, Option<bool>) {
     let mut forced = None;
     let mut chars = source.chars();
     while let Some(c) = chars.next() {
-        match (c, c == '\\') {
-            ('\\', true) => match chars.next() {
-                Some('c') => forced = Some(true),
-                Some('C') => forced = Some(false),
-                Some(next) => {
-                    out.push('\\');
-                    out.push(next);
-                }
-                None => out.push('\\'),
-            },
-            (c, _) => out.push(c),
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('c') => forced = Some(true),
+            Some('C') => forced = Some(false),
+            Some(next) => {
+                out.push('\\');
+                out.push(next);
+            }
+            None => out.push('\\'),
         }
     }
     (out, forced)
@@ -169,57 +172,56 @@ pub fn find(
 ) -> Option<Match> {
     let from = from.min(text.len_chars());
     let here = text.char_to_line(from);
-    let lines = text.len_lines();
-    if forward {
-        let ahead = (here..lines).find_map(|l| first_where(text, l, pattern, |s| s > from));
-        let around = || (0..=here).find_map(|l| first_where(text, l, pattern, |s| s <= from));
-        ahead
-            .map(|m| hit(m, false))
-            .or_else(|| wrap.then(around).flatten().map(|m| hit(m, true)))
+    // The line `here` is in both parts: `from` divides it.
+    let before = 0..here + 1;
+    let after = here..text.len_lines();
+    let hit = |wrapped| {
+        move |(start, end)| Match {
+            start,
+            end,
+            wrapped,
+        }
+    };
+    let near = if forward {
+        first_match(text, pattern, after.clone(), |start| start > from)
     } else {
-        let behind = (0..=here)
-            .rev()
-            .find_map(|l| last_where(text, l, pattern, |s| s < from));
-        let around = || {
-            (here..lines)
-                .rev()
-                .find_map(|l| last_where(text, l, pattern, |s| s >= from))
-        };
-        behind
-            .map(|m| hit(m, false))
-            .or_else(|| wrap.then(around).flatten().map(|m| hit(m, true)))
+        last_match(text, pattern, before.clone(), |start| start < from)
+    };
+    if near.is_some() || !wrap {
+        return near.map(hit(false));
     }
+    let around = if forward {
+        first_match(text, pattern, before, |start| start <= from)
+    } else {
+        last_match(text, pattern, after, |start| start >= from)
+    };
+    around.map(hit(true))
 }
 
-fn first_where(
+/// The first match in `lines` with a start that `accepts` is true for.
+fn first_match(
     text: &Rope,
-    line: usize,
     pattern: &Pattern,
-    ok: impl Fn(usize) -> bool,
+    mut lines: Range<usize>,
+    accepts: impl Fn(usize) -> bool,
 ) -> Option<(usize, usize)> {
-    matches_in_line(text, line, pattern)
-        .into_iter()
-        .find(|&(s, _)| ok(s))
+    lines.find_map(|line| {
+        let mut matches = matches_in_line(text, line, pattern).into_iter();
+        matches.find(|&(start, _)| accepts(start))
+    })
 }
 
-fn last_where(
+/// The last match in `lines` with a start that `accepts` is true for.
+fn last_match(
     text: &Rope,
-    line: usize,
     pattern: &Pattern,
-    ok: impl Fn(usize) -> bool,
+    lines: Range<usize>,
+    accepts: impl Fn(usize) -> bool,
 ) -> Option<(usize, usize)> {
-    matches_in_line(text, line, pattern)
-        .into_iter()
-        .rev()
-        .find(|&(s, _)| ok(s))
-}
-
-fn hit((start, end): (usize, usize), wrapped: bool) -> Match {
-    Match {
-        start,
-        end,
-        wrapped,
-    }
+    lines.rev().find_map(|line| {
+        let mut matches = matches_in_line(text, line, pattern).into_iter();
+        matches.rfind(|&(start, _)| accepts(start))
+    })
 }
 
 #[cfg(test)]
