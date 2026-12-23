@@ -80,11 +80,11 @@ command!(
 );
 
 command!(undo, "Undo the last change", |cx| {
-    history_steps(cx.editor, cx.count_or(1), true);
+    history_steps(cx.editor, cx.count_or(1), false);
 });
 
 command!(redo, "Redo the last undone change", |cx| {
-    history_steps(cx.editor, cx.count_or(1), false);
+    history_steps(cx.editor, cx.count_or(1), true);
 });
 
 command!(
@@ -242,17 +242,28 @@ fn join_edit(text: &ropey::Rope, line: usize) -> (usize, usize, &'static str) {
     (eol, rest, sep)
 }
 
+/// `u` and `<C-r>`: undo, or redo if `forward`, up to `count` steps.
+fn history_steps(editor: &mut Editor, count: usize, forward: bool) {
+    let doc = editor.current_mut().1;
+    let step = |_| if forward { doc.redo() } else { doc.undo() };
+    let cursors = (0..count).map_while(step).last();
+    end_history_move(editor, cursors, forward);
+}
+
 /// `g-` and `g+`: go `count` revisions back or `forward`.
 fn time_travel(editor: &mut Editor, count: usize, forward: bool) {
+    let cursors = editor.current_mut().1.time_travel(count, forward);
+    end_history_move(editor, cursors, forward);
+}
+
+/// Put the cursors of the revision that the move reached in the view, or
+/// say that there is no revision in that direction.
+fn end_history_move(editor: &mut Editor, cursors: Option<Cursors>, forward: bool) {
     let (view, doc) = editor.current_mut();
-    if let Some(cursors) = doc.time_travel(count, forward) {
-        set_history_cursors(view, doc, cursors);
-    } else {
-        editor.set_error(if forward {
-            "Already at newest change"
-        } else {
-            "Already at oldest change"
-        });
+    match cursors {
+        Some(cursors) => set_history_cursors(view, doc, cursors),
+        None if forward => editor.set_error("Already at newest change"),
+        None => editor.set_error("Already at oldest change"),
     }
 }
 
@@ -263,25 +274,6 @@ pub fn set_history_cursors(view: &mut View, doc: &Document, mut cursors: Cursors
         cursor.pos = clamp_normal(&doc.text, cursor.pos);
     }
     view.cursors = cursors;
-}
-
-/// Undo (`backward = true`) or redo up to `count` steps.
-fn history_steps(editor: &mut Editor, count: usize, backward: bool) {
-    let mut done = 0;
-    let (view, doc) = editor.current_mut();
-    for _ in 0..count {
-        let cursors = if backward { doc.undo() } else { doc.redo() };
-        let Some(cursors) = cursors else { break };
-        set_history_cursors(view, doc, cursors);
-        done += 1;
-    }
-    if done == 0 {
-        editor.set_error(if backward {
-            "Already at oldest change"
-        } else {
-            "Already at newest change"
-        });
-    }
 }
 
 /// `<C-a>` and `<C-x>`: find the number under or after the cursor on the

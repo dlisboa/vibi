@@ -82,8 +82,9 @@ sequenceDiagram
 
 `edit::undo` calls `src/core/history.rs:undo`. It goes to the parent revision: it applies the
 inverses of the step in reverse order (`Insert "c"` at 2), sets the `last_child` of the parent to
-the revision of `x` (for `<C-r>`), and returns the cursors from before the step. `history_steps` clamps them and puts them in the view. `revision()` is again the
-revision of the last save, so `[+]` goes away.
+the revision of `x` (for `<C-r>`), and returns the cursors from before the step.
+`set_history_cursors` clamps them and puts them in the view. `revision()` is again the revision of
+the last save, so `[+]` goes away.
 
 ## 2. `cwfoo<Esc>`
 
