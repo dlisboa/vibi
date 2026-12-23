@@ -131,28 +131,25 @@ pub fn parse_prefix(line: &str, markdown: bool) -> LinePrefix {
 /// Reflow `lines` to `cfg.width`, preserving prefixes, blank lines, fences and
 /// list boundaries.
 pub fn reflow_lines(lines: &[&str], cfg: ReflowConfig) -> Vec<String> {
-    let width = cfg.width.max(1);
-    let mut out = Vec::new();
-    let mut pending: Option<Paragraph> = None;
+    let mut reflow = Reflow {
+        cfg,
+        out: Vec::new(),
+        paragraph: None,
+    };
     let mut in_fence = false;
-
     for &raw in lines {
         let parsed = parse_prefix(raw, cfg.markdown);
         if is_fence(&parsed.body) {
-            flush_paragraph(pending.take(), &mut out, width, cfg.tab_width);
             in_fence = !in_fence;
-            out.push(raw.to_string());
-            continue;
         }
         if in_fence || is_verbatim(raw, &parsed, cfg.markdown) {
-            flush_paragraph(pending.take(), &mut out, width, cfg.tab_width);
-            out.push(raw.to_string());
-            continue;
+            reflow.push_verbatim(raw);
+        } else {
+            reflow.push_text(&parsed);
         }
-        push_parsed_line(&mut pending, &mut out, &parsed, width, cfg.tab_width);
     }
-    flush_paragraph(pending.take(), &mut out, width, cfg.tab_width);
-    out
+    reflow.end_paragraph();
+    reflow.out
 }
 
 /// Reflow a newline-delimited string `text` with `cfg`.
@@ -169,14 +166,14 @@ pub fn paragraph_bounds(text: &Rope, line: usize, markdown: bool) -> Option<(usi
     let line = line.min(last_visible);
     let current = line_text(text, line);
     let parsed = parse_prefix(&current, markdown);
-    if is_fence(&parsed.body) || is_verbatim(&current, &parsed, markdown) {
+    if is_verbatim(&current, &parsed, markdown) {
         return None;
     }
     let key = parsed.repeating.trim_end().to_string();
     let matches = |idx: usize| -> bool {
         let s = line_text(text, idx);
         let p = parse_prefix(&s, markdown);
-        !is_fence(&p.body) && !is_verbatim(&s, &p, markdown) && p.repeating.trim_end() == key
+        !is_verbatim(&s, &p, markdown) && p.repeating.trim_end() == key
     };
     let mut first = line;
     while first > 0 && matches(first - 1) {
@@ -216,7 +213,7 @@ pub fn auto_wrap_edit(
     if comments_only && !parsed.is_comment_or_quote() {
         return None;
     }
-    if is_fence(&parsed.body) || is_verbatim(&before, &parsed, cfg.markdown) {
+    if is_verbatim(&before, &parsed, cfg.markdown) {
         return None;
     }
     let prefix_chars = parsed.first_prefix().chars().count();
@@ -229,96 +226,84 @@ pub fn auto_wrap_edit(
     })
 }
 
-/// Pending words and prefixes for one paragraph being accumulated.
+/// The state of `reflow_lines`.
+struct Reflow {
+    cfg: ReflowConfig,
+    /// The finished lines.
+    out: Vec<String>,
+    /// The paragraph that the next line can continue.
+    paragraph: Option<Paragraph>,
+}
+
+/// The words of one paragraph, and the prefixes of its lines.
 struct Paragraph {
     first_prefix: String,
     cont_prefix: String,
     words: Vec<String>,
 }
 
-/// Merge `parsed` into `pending` if it continues the paragraph; else flush and
-/// start a new paragraph.
-fn push_parsed_line(
-    pending: &mut Option<Paragraph>,
-    out: &mut Vec<String>,
-    parsed: &LinePrefix,
-    width: usize,
-    tab_width: usize,
-) {
-    let first = parsed.first_prefix();
-    let continues = pending
-        .as_ref()
-        .is_some_and(|p| !parsed.is_list() && first == p.cont_prefix);
-    if continues && let Some(p) = pending.as_mut() {
-        p.words
-            .extend(parsed.body.split_whitespace().map(str::to_string));
-        return;
+impl Reflow {
+    /// Add a line that does not change.
+    fn push_verbatim(&mut self, raw: &str) {
+        self.end_paragraph();
+        self.out.push(raw.to_string());
     }
-    flush_paragraph(pending.take(), out, width, tab_width);
-    *pending = Some(Paragraph {
-        first_prefix: first,
-        cont_prefix: parsed.continuation_prefix(tab_width),
-        words: parsed.body.split_whitespace().map(str::to_string).collect(),
-    });
-}
 
-/// Wrap `pending` and append its lines to `out`.
-fn flush_paragraph(
-    pending: Option<Paragraph>,
-    out: &mut Vec<String>,
-    width: usize,
-    tab_width: usize,
-) {
-    let Some(p) = pending else {
-        return;
-    };
-    if p.words.is_empty() {
-        return;
+    /// Add the words of a line to the paragraph, if the line continues it.
+    /// Else start a new paragraph.
+    fn push_text(&mut self, line: &LinePrefix) {
+        let words = line.body.split_whitespace().map(str::to_string);
+        let first_prefix = line.first_prefix();
+        if let Some(p) = &mut self.paragraph
+            && !line.is_list()
+            && first_prefix == p.cont_prefix
+        {
+            p.words.extend(words);
+            return;
+        }
+        self.end_paragraph();
+        self.paragraph = Some(Paragraph {
+            first_prefix,
+            cont_prefix: line.continuation_prefix(self.cfg.tab_width),
+            words: words.collect(),
+        });
     }
-    out.extend(wrap_words(
-        &p.first_prefix,
-        &p.cont_prefix,
-        &p.words,
-        width,
-        tab_width,
-    ));
-}
 
-/// Greedily pack `words` into lines of at most `width` display cells.
-fn wrap_words(
-    first_prefix: &str,
-    cont_prefix: &str,
-    words: &[String],
-    width: usize,
-    tab_width: usize,
-) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut line = String::from(first_prefix);
-    let mut col = str_display_width(first_prefix, tab_width, 0);
-    let mut has_word = false;
-
-    for word in words {
-        let word_w = str_display_width(word, tab_width, col);
-        if !has_word {
-            line.push_str(word);
-            col += word_w;
-            has_word = true;
-        } else if col + 1 + word_w <= width {
-            line.push(' ');
-            line.push_str(word);
-            col += 1 + word_w;
-        } else {
-            out.push(line);
-            line = String::from(cont_prefix);
-            col = str_display_width(cont_prefix, tab_width, 0);
-            line.push_str(word);
-            col += str_display_width(word, tab_width, col);
+    /// Wrap the paragraph and add its lines.
+    fn end_paragraph(&mut self) {
+        if let Some(paragraph) = self.paragraph.take() {
+            paragraph.wrap(self.cfg, &mut self.out);
         }
     }
-    if has_word {
-        out.push(line);
+}
+
+impl Paragraph {
+    /// Greedily pack the words into lines of at most `cfg.width` display
+    /// cells, and append the lines to `out`. A longer word gets its own line.
+    fn wrap(self, cfg: ReflowConfig, out: &mut Vec<String>) {
+        let cells = |s: &str| str_display_width(s, cfg.tab_width, 0);
+        let mut col = cells(&self.first_prefix);
+        let mut line = self.first_prefix;
+        let mut has_word = false;
+        for word in &self.words {
+            let word_cells = cells(word);
+            if has_word && col + 1 + word_cells > cfg.width.max(1) {
+                out.push(std::mem::replace(&mut line, self.cont_prefix.clone()));
+                col = cells(&self.cont_prefix);
+                has_word = false;
+            }
+            if has_word {
+                line.push(' ');
+                col += 1;
+            }
+            line.push_str(word);
+            col += word_cells;
+            has_word = true;
+        }
+        if has_word {
+            out.push(line);
+        }
     }
-    out
 }
 
 /// Find the whitespace char span `(start, end)` to replace with a line break.
@@ -488,9 +473,10 @@ fn is_horizontal_rule(line: &str) -> bool {
     count >= 3
 }
 
-/// True if `raw` must stay verbatim and break any surrounding paragraph.
+/// True if `raw` must stay verbatim and break any surrounding paragraph. The
+/// lines between two fences are not known here.
 fn is_verbatim(raw: &str, parsed: &LinePrefix, markdown: bool) -> bool {
-    if parsed.is_empty_body() || is_horizontal_rule(raw) {
+    if parsed.is_empty_body() || is_fence(&parsed.body) || is_horizontal_rule(raw) {
         return true;
     }
     markdown
