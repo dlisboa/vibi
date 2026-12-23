@@ -43,6 +43,22 @@ pub enum CharTarget {
     },
 }
 
+impl CharTarget {
+    fn doc(self) -> &'static str {
+        match self {
+            CharTarget::Command(c) | CharTarget::TwoChars(c) => c.doc,
+            CharTarget::Mark { exact: false } => "Line of mark (')",
+            CharTarget::Mark { exact: true } => "Position of mark (`)",
+            CharTarget::Find { forward, till } => match (forward, till) {
+                (true, false) => "Find char forward (f)",
+                (true, true) => "Till char forward (t)",
+                (false, false) => "Find char backward (F)",
+                (false, true) => "Till char backward (T)",
+            },
+        }
+    }
+}
+
 /// What a complete key sequence does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
@@ -78,41 +94,12 @@ impl Action {
     /// A one-line description, for which-key and the reference docs.
     pub fn doc(&self) -> &'static str {
         match self {
-            Action::Command(c)
-            | Action::AwaitChar(CharTarget::Command(c) | CharTarget::TwoChars(c)) => c.doc,
+            Action::Command(c) => c.doc,
             Action::Motion(m) => m.doc(),
-            Action::Operator(Operator::Delete) => "Delete (operator)",
-            Action::Operator(Operator::Change) => "Change (operator)",
-            Action::Operator(Operator::Yank) => "Yank (operator)",
-            Action::Operator(Operator::Lower) => "Lowercase (operator)",
-            Action::Operator(Operator::Upper) => "Uppercase (operator)",
-            Action::Operator(Operator::ToggleCase) => "Toggle case (operator)",
-            Action::Operator(Operator::Indent) => "Indent (operator)",
-            Action::Operator(Operator::Dedent) => "Dedent (operator)",
-            Action::Operator(Operator::Reindent) => "Reindent (operator)",
-            Action::Operator(Operator::Filter) => "Filter lines through a shell command (operator)",
-            Action::Operator(Operator::Surround) => "Surround (operator)",
-            Action::Operator(Operator::Format) => "Format with the language server (operator)",
-            Action::Surround => "Surround: ss{c}, S{c}, ds{c}, cs{old}{new}",
-            Action::AwaitChar(CharTarget::Mark { exact: false }) => "Line of mark (')",
-            Action::AwaitChar(CharTarget::Mark { exact: true }) => "Position of mark (`)",
-            Action::AwaitChar(CharTarget::Find {
-                forward: true,
-                till: false,
-            }) => "Find char forward (f)",
-            Action::AwaitChar(CharTarget::Find {
-                forward: true,
-                till: true,
-            }) => "Till char forward (t)",
-            Action::AwaitChar(CharTarget::Find {
-                forward: false,
-                till: false,
-            }) => "Find char backward (F)",
-            Action::AwaitChar(CharTarget::Find {
-                forward: false,
-                till: true,
-            }) => "Till char backward (T)",
+            Action::Operator(op) => op.doc(),
+            Action::AwaitChar(target) => target.doc(),
             Action::TextObject { obj, .. } => obj.doc(),
+            Action::Surround => "Surround: ss{c}, S{c}, ds{c}, cs{old}{new}",
             Action::Search { forward: true } => "Search forward",
             Action::Search { forward: false } => "Search backward",
         }

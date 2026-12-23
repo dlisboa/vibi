@@ -146,6 +146,26 @@ pub enum Operator {
     Surround,
 }
 
+impl Operator {
+    /// A one-line description, for which-key and the reference docs.
+    pub fn doc(self) -> &'static str {
+        match self {
+            Operator::Delete => "Delete (operator)",
+            Operator::Change => "Change (operator)",
+            Operator::Yank => "Yank (operator)",
+            Operator::Lower => "Lowercase (operator)",
+            Operator::Upper => "Uppercase (operator)",
+            Operator::ToggleCase => "Toggle case (operator)",
+            Operator::Indent => "Indent (operator)",
+            Operator::Dedent => "Dedent (operator)",
+            Operator::Reindent => "Reindent (operator)",
+            Operator::Filter => "Filter lines through a shell command (operator)",
+            Operator::Format => "Format with the language server (operator)",
+            Operator::Surround => "Surround (operator)",
+        }
+    }
+}
+
 /// All commands, for the generated reference docs.
 pub static ALL: &[&Command] = &[
     &normal::collapse_cursors,
