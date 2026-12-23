@@ -22,7 +22,7 @@ pub fn run() -> io::Result<()> {
     if !sys::is_tty(0) {
         return Err(io::Error::other("vibi --keytest needs a terminal"));
     }
-    install_panic_hook();
+    install_panic_hook(String::new);
     let _raw = RawMode::enable()?;
     let mut out = io::stdout();
     write!(

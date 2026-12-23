@@ -109,6 +109,9 @@ makes the buffer modified again, and a redo (or `g+`) back to the saved revision
 modified.
 `save` also stores the new modification time, for the check in step 5 of the next save.
 
+If the user loaded text from a crash with `:recover`, `finish_save` deletes the recovery file now
+(see [terminal.md](../terminal.md#crash-recovery)).
+
 A buffer with no path (a new buffer) takes the path of `:w path`. A `:w other.txt` on a buffer that
 has a path writes a copy and does not change the buffer's path or its modified state.
 
@@ -145,6 +148,7 @@ Each failure is a message. The buffer does not change, and it stays modified.
 | `:q` | `:quit` | Quit. Refuse with `E37` if modified, unless `:q!`. |
 | `:qa` | `:quit-all` | Quit. Refuse if any buffer is modified, unless `:qa!`. |
 | `:e [file]` | `:open` | Open a file, or reload the current file. Refuse with `E37` if modified, unless `:e!`. A reload detects the language again and removes a `:filetype` override. |
+| `:recover` | | Load the unsaved text from a crash. `:recover!` deletes it. |
 | `:filetype [id]` | `:ft` | Show or set the language of the buffer. A save keeps it. |
 
 ## Where the code is

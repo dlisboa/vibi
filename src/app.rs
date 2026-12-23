@@ -34,6 +34,7 @@ use crate::core::rect::Rect;
 use crate::editor::Editor;
 use crate::editor::lsp_state::LspRequest;
 use crate::editor::mode::Mode;
+use crate::editor::recovery;
 use crate::event::{Event, spawn_input_thread};
 use crate::input::key::{KeyCode, KeyEvent};
 use crate::input::keymap::{Action, Lookup};
@@ -502,8 +503,9 @@ impl<B: Backend> App<B> {
     ///
     /// # Panics
     ///
-    /// Panics after the first frame if `VIBI_DEBUG_PANIC` is set. The panic
-    /// test uses this to check the terminal restore.
+    /// Panics after the first frame if `VIBI_DEBUG_PANIC` is `1`, or when
+    /// the key that it names arrives. The panic tests use this to check the
+    /// terminal restore and the crash recovery.
     pub fn run(
         &mut self,
         events: &Receiver<Event>,
@@ -525,8 +527,9 @@ impl<B: Backend> App<B> {
             crate::startup::mark("lsp: enabled after the first frame");
             self.render()?;
         }
+        let debug_panic = std::env::var("VIBI_DEBUG_PANIC").unwrap_or_default();
         assert!(
-            std::env::var_os("VIBI_DEBUG_PANIC").is_none(),
+            debug_panic != "1",
             "VIBI_DEBUG_PANIC is set: panic after the first frame"
         );
         loop {
@@ -536,7 +539,7 @@ impl<B: Backend> App<B> {
                         if event == Event::Resize {
                             on_resize(&mut self.backend);
                         }
-                        self.handle_event(event);
+                        self.handle_event_for_run(event, &debug_panic);
                     }
                 }
                 Wait::Timeout => self.tick(),
@@ -547,7 +550,21 @@ impl<B: Backend> App<B> {
             }
             self.render()?;
         }
+        recovery::clear();
         Ok(())
+    }
+
+    /// Handle one event of `run`, then copy the unsaved text for the panic
+    /// hook. Panic if the event is the key `debug_panic`.
+    fn handle_event_for_run(&mut self, event: Event, debug_panic: &str) {
+        if let Event::Key(key) = &event {
+            assert!(
+                debug_panic.is_empty() || key.to_string() != debug_panic,
+                "VIBI_DEBUG_PANIC is set: panic on {key}"
+            );
+        }
+        self.handle_event(event);
+        recovery::snapshot(&self.editor);
     }
 }
 
@@ -592,7 +609,7 @@ pub fn run_in_terminal(mut editor: Editor) -> io::Result<()> {
             "vibi needs a terminal on stdin and stdout",
         ));
     }
-    raw::install_panic_hook();
+    raw::install_panic_hook(recovery::rescue);
     let raw_mode = RawMode::enable()?;
     crate::startup::mark("terminal: raw mode on");
     let mut out = io::stdout();

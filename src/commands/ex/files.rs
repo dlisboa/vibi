@@ -1,4 +1,4 @@
-//! Ex commands for files and quitting: `:w :q :wq :x :e :qa`.
+//! Ex commands for files and quitting: `:w :q :wq :x :e :qa :recover`.
 
 use std::path::PathBuf;
 
@@ -10,7 +10,7 @@ use crate::editor::language::detect;
 const E37: &str = "E37: No write since last change (add ! to override)";
 
 /// The commands of this module, in match order.
-pub static COMMANDS: [ExCommand; 7] = [
+pub static COMMANDS: [ExCommand; 8] = [
     ExCommand {
         name: "write",
         abbrev: "w",
@@ -73,6 +73,15 @@ pub static COMMANDS: [ExCommand; 7] = [
         bang: false,
         takes_args: true,
         run: enew,
+    },
+    ExCommand {
+        name: "recover",
+        abbrev: "rec",
+        aliases: &[],
+        doc: "Load the unsaved text from a crash; with !, delete it",
+        bang: true,
+        takes_args: false,
+        run: recover,
     },
 ];
 
@@ -188,6 +197,20 @@ fn enew(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
         return Err(format!("E13: File exists: \"{name}\" (use :edit)"));
     }
     let message = editor.with_jump(|ed| ed.open_path(&path))?;
+    editor.set_info(message);
+    Ok(())
+}
+
+/// `:recover` loads the text that the panic hook saved for this file.
+/// `:recover!` deletes it (`editor::recovery`).
+fn recover(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
+    let message = if args.bang {
+        editor.discard_recovery()?
+    } else if editor.check_modifiable() {
+        editor.recover()?
+    } else {
+        return Ok(());
+    };
     editor.set_info(message);
     Ok(())
 }

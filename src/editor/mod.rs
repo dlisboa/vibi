@@ -19,6 +19,7 @@ pub mod message;
 pub mod mode;
 pub mod quickfix;
 pub mod recent;
+pub mod recovery;
 pub mod register;
 pub mod root;
 pub mod view;
@@ -292,6 +293,9 @@ pub struct Editor {
     /// Recently opened files, most recent first: the start screen and
     /// the recent-files picker show them.
     pub recent_files: Vec<std::path::PathBuf>,
+    /// The directory of the recovery files (`recovery`). `None` turns
+    /// crash recovery off: tests and `--headless`.
+    pub recovery_dir: Option<std::path::PathBuf>,
     /// The argument list: the files of the command line or of the last
     /// `:args {file ...}`, for `:args`.
     pub arglist: Vec<std::path::PathBuf>,
@@ -361,6 +365,7 @@ impl Editor {
             sub_preview: Vec::new(),
             show_start_screen: false,
             recent_files: Vec::new(),
+            recovery_dir: None,
             arglist: Vec::new(),
             quickfix: quickfix::Quickfix::default(),
             shell_interactive: false,
@@ -480,6 +485,22 @@ impl Editor {
         });
     }
 
+    /// `Document::open` with `Document::root` and `Document::recovery` set.
+    /// The walk for the root starts at the file, and the working directory
+    /// is the fallback. The open does not change the working directory.
+    /// If the file has recovered text, the message offers it.
+    fn read_doc(&self, id: DocId, path: &std::path::Path) -> Result<(Document, String), String> {
+        let (mut doc, message) = Document::open_with_editorconfig(
+            id,
+            path,
+            &self.config.filetypes,
+            self.config.options.editorconfig,
+        )?;
+        doc.root = Some(root::project_root(Some(path), &root::working_dir()));
+        let message = recovery::offer(&mut doc, self.recovery_dir.as_deref(), message);
+        Ok((doc, message))
+    }
+
     /// The document for `path`: the open one, or a new one read from the
     /// file. It is not shown.
     ///
@@ -498,12 +519,7 @@ impl Editor {
             return Ok(doc.id);
         }
         let id = self.next_doc_id();
-        let (doc, _) = open_with_root(
-            id,
-            path,
-            &self.config.filetypes,
-            self.config.options.editorconfig,
-        )?;
+        let (doc, _) = self.read_doc(id, path)?;
         self.docs.insert(id, doc);
         Ok(id)
     }
@@ -548,12 +564,7 @@ impl Editor {
             return Ok(format!("\"{}\"", doc_name(self, id)));
         }
         let id = self.next_doc_id();
-        let (doc, message) = open_with_root(
-            id,
-            path,
-            &self.config.filetypes,
-            self.config.options.editorconfig,
-        )?;
+        let (doc, message) = self.read_doc(id, path)?;
         self.docs.insert(id, doc);
         self.show_doc(id);
         self.show_start_screen = false;
@@ -610,6 +621,7 @@ impl Editor {
             &self.config.filetypes,
             self.config.options.editorconfig,
         )?;
+        let message = recovery::offer(&mut doc, self.recovery_dir.as_deref(), message);
         let old = self.docs.get_mut(&id);
         let changed = old.as_ref().map(|d| d.language()) != Some(doc.language());
         doc.root = old.as_ref().and_then(|d| d.root.clone());
@@ -907,21 +919,6 @@ impl Editor {
     pub fn doc_expand_tab(&self, doc: &Document) -> bool {
         doc.effective_expand_tab(&self.config.options)
     }
-}
-
-/// `Document::open` with `Document::root` set: the walk starts at the
-/// file, and the working directory is the fallback. The open does not
-/// change the working directory. `rules` are the filetype rules of the
-/// config.
-fn open_with_root(
-    id: DocId,
-    path: &std::path::Path,
-    rules: &crate::config::filetypes::Filetypes,
-    use_editorconfig: bool,
-) -> Result<(Document, String), String> {
-    let (mut doc, message) = Document::open_with_editorconfig(id, path, rules, use_editorconfig)?;
-    doc.root = Some(root::project_root(Some(path), &root::working_dir()));
-    Ok((doc, message))
 }
 
 /// The display name of document `id`.
