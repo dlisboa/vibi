@@ -87,6 +87,7 @@ mode is `:s` on the cursor line.
 | `:[range]t N`, `:co N` | `:copy-lines` | copy lines below line N |
 | `:[range]j` | `:join-lines` | join lines |
 | `:[range]>`, `:[range]<` | `:indent`, `:dedent` | one indent level for each `>` or `<` |
+| `:[range]reflow [width]` | `:gq` | reflow prose, comments, blockquotes and lists to `width`, `text_width`, or 80 (default range: paragraph or comment block around the cursor) |
 | `:[range]norm keys` | | run normal-mode keys on each line |
 | `:[range]g/pat/cmd` | | run `cmd` on each line that matches (default range: all lines) |
 | `:[range]v/pat/cmd`, `:g!` | | run `cmd` on each line that does not match |
@@ -135,6 +136,7 @@ Code: `src/commands/ex/shell.rs`, `src/app/ex_requests.rs`.
 | `:r !cmd` | insert the output of `cmd` below the cursor line |
 | `:r file` | insert a file below the cursor line |
 | `:sh cmd` | run `cmd` in the background and show its output in a popup (see below) |
+| `:suspend` | suspend vibi to the parent shell (aliases `:sus`, `:stop`; also `<C-z>`) |
 
 Commands run with `$SHELL -c` (`/bin/zsh` if `SHELL` is not set). In a command, `%` is the path of the
 current file, in single quotes, and `\%` is a literal `%`. `{filepath}` is the same as `%`;
@@ -153,6 +155,11 @@ not change the buffer; its stderr is the message (`E485`). A filter is one undo 
   screen, bracketed paste) and draws a full frame.
 - **No terminal** (tests, `--headless`). `:!cmd` captures stdout (or stderr if stdout is empty) into
   the message line.
+
+`:suspend` (`:sus`, `:stop`) and `<C-z>` push `ExRequest::Suspend`. In a real terminal,
+`App::run_suspend` pauses input, calls `Backend::suspend`, raises `SIGTSTP` (`sys::suspend_self`),
+and on `fg` calls `Backend::resume`, refreshes the terminal size, resumes input and draws a full
+frame. Without a terminal, it does nothing and shows an information message.
 
 ### `:sh cmd`: the output popup
 
@@ -220,6 +227,10 @@ Code: `src/commands/ex/filetype.rs` (the command), `src/editor/filetype.rs` (`Ed
 - A change of language runs `Editor::language_changed`. It clears `View::widen` in each view of
   the buffer, and on a buffer with a path it pushes `ExRequest::Lsp(LspAction::Reattach)`. `:e`
   with a new detected language and a save that gives the buffer its first path run it too.
+- The override is per buffer: it is a field of one `Document`. Other buffers, open or opened
+  later, keep their detected language.
+- The indent defaults of the new language (`language_indent`) apply at once, unless the buffer has
+  a detected indent, a `:set` value or an `.editorconfig` value.
 - The override is not saved. It stays through edits, undo and `:w`. `:e` loads the file again and
   detects the language again, so it removes the override. `:filetype detect` on a buffer with no
   path gives no language.
@@ -285,5 +296,5 @@ own table. Their help pages are in `help/hidden/`, where no tag reaches them.
 To bring a command back: delete its name from `HIDDEN` and move its page back to `help/ex/`. To
 remove it for good: delete its code, its page and its name.
 
-Hidden now: `:xit`, `:copen`, `:cnext`, `:cprevious`. The keys `]q` and `[q` still go through the
+Hidden now: `:copen`, `:cnext`, `:cprevious`. The keys `]q` and `[q` still go through the
 quickfix list, because they run the command directly, not through the ex line.

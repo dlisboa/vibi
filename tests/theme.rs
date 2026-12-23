@@ -121,6 +121,7 @@ fn readable_styles(t: &Theme) -> Vec<(&'static str, Style)> {
         ("which_key_key", t.which_key_key),
         ("diagnostic_error", t.diagnostic_error),
         ("diagnostic_warning", t.diagnostic_warning),
+        ("inlay_hint", t.inlay_hint),
     ]
 }
 
@@ -165,6 +166,7 @@ fn markdown_scopes_have_styles() {
             "markup.italic",
             "markup.link",
             "markup.link.url",
+            "ui.virtual.inlay-hint",
         ] {
             assert_ne!(theme.get(scope), Style::new(), "{scope} has a style");
         }

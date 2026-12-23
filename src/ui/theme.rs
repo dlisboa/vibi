@@ -123,6 +123,8 @@ pub struct Theme {
     pub diff_delete: Style,
     /// In-place `:s` live preview replacement highlight.
     pub preview: Style,
+    /// Inline LSP inlay hints (`ui.virtual.inlay-hint`).
+    pub inlay_hint: Style,
 }
 
 impl Theme {

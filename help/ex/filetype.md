@@ -4,7 +4,8 @@
 
 Show or set the filetype (the language) of the current buffer. The
 filetype selects the syntax colors, the tree for |<C-9>| and |<C-0>|,
-the syntax text objects and the language server.
+the syntax text objects, the indent defaults, the comment tokens of
+|gcc| and the language server. Other buffers do not change.
 
 - `:filetype`: show the filetype, as `filetype=yaml`
 - `:filetype {id}`: set it. `<Tab>` completes the ids

@@ -48,6 +48,16 @@ pub trait Backend {
         Ok(())
     }
 
+    /// Stop the editor process with `SIGTSTP` until the shell resumes it.
+    /// Non-interactive backends do nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns the OS error if raising `SIGTSTP` fails.
+    fn stop_process(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+
     /// Take the terminal again after `suspend`.
     ///
     /// # Errors
@@ -56,6 +66,10 @@ pub trait Backend {
     fn resume(&mut self) -> io::Result<()> {
         Ok(())
     }
+
+    /// Read the screen size from the terminal again, after `SIGWINCH` or
+    /// after resuming from a suspend.
+    fn refresh_size(&mut self) {}
 
     /// Turn the mouse reports on or off (`Options::mouse`).
     fn set_mouse(&mut self, _on: bool) {}
@@ -125,6 +139,10 @@ impl<W: Write> Backend for TerminalBackend<W> {
         super::raw::suspend()
     }
 
+    fn stop_process(&mut self) -> io::Result<()> {
+        sys::suspend_self()
+    }
+
     fn resume(&mut self) -> io::Result<()> {
         super::raw::resume()?;
         if self.mouse {
@@ -132,6 +150,10 @@ impl<W: Write> Backend for TerminalBackend<W> {
             self.out.flush()?;
         }
         Ok(())
+    }
+
+    fn refresh_size(&mut self) {
+        TerminalBackend::refresh_size(self);
     }
 
     fn set_mouse(&mut self, on: bool) {

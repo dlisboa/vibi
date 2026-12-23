@@ -21,11 +21,11 @@ Press |:| to type an ex command, then `<CR>`. `<Esc>` cancels.
 
 ## Files and quitting
 
-|:write| |:wq| |:quit| |:qall| |:wall| |:wqall| |:edit| |:read|
+|:write| |:wq| |:xit| |:quit| |:qall| |:wall| |:wqall| |:edit| |:read|
 
 ## Lines
 
-|:delete| |:yank| |:move| |:copy| |:join| |:>| |:<| |:normal|
+|:delete| |:yank| |:move| |:copy| |:join| |:>| |:<| |:reflow| |:normal|
 
 ## Search and replace
 
@@ -38,6 +38,6 @@ Press |:| to type an ex command, then `<CR>`. `<Esc>` cancels.
 
 ## Other
 
-|:!| |:sh| |:cd| |:pwd| |:filepath| |:set| |:filetype| |:help|
+|:!| |:sh| |:suspend| |:cd| |:pwd| |:filepath| |:set| |:filetype| |:help|
 |:format|
 |:lsp-log| |:lsp-restart| |:lsp-stop|

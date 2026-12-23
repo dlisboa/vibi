@@ -5,8 +5,8 @@
 
 use super::keymap::{Action, CharTarget, Keymap, Keymaps};
 use crate::commands::{
-    Operator, cmdline, diagnostics, edit, help, insert, leader, lsp, marks, multicursor, normal,
-    objects, pickers, replace, scroll, search, surround, visual, widen, windows,
+    Operator, cmdline, comment, diagnostics, edit, help, insert, leader, lsp, marks, multicursor,
+    normal, objects, pickers, replace, scroll, search, surround, visual, widen, windows,
 };
 use crate::core::motion::Motion;
 use crate::core::textobject::{SyntaxObject, TextObject};
@@ -163,6 +163,7 @@ fn bind_edits(map: &mut Keymap) {
         ("<C-x>", &edit::decrement),
         ("gi", &edit::insert_at_last_insert),
         ("ga", &edit::show_char_code),
+        ("gcc", &comment::toggle_comment),
         ("<C-o>", &marks::jump_back),
         ("<Tab>", &marks::jump_forward),
         ("<C-i>", &marks::jump_forward),
@@ -172,10 +173,12 @@ fn bind_edits(map: &mut Keymap) {
         ("&", &normal::repeat_substitute),
         ("<C-s>", &normal::write_file),
         ("<C-^>", &normal::alternate_buffer),
+        ("<C-z>", &normal::suspend),
     ];
     for (keys, command) in more {
         map.bind(keys, Action::Command(command));
     }
+    map.label("gc", "comment");
     map.bind(
         "m",
         Action::AwaitChar(CharTarget::Command(&marks::set_mark)),
@@ -296,6 +299,9 @@ fn bind_visual_mode(map: &mut Keymap) {
         (">", &visual::visual_indent),
         ("<lt>", &visual::visual_dedent),
         ("=", &visual::visual_reindent),
+        ("<C-z>", &normal::suspend),
+        ("gq", &visual::visual_format),
+        ("gc", &comment::visual_toggle_comment),
     ];
     for (keys, command) in commands {
         map.bind(keys, Action::Command(command));
@@ -486,6 +492,7 @@ fn bind_leader(normal: &mut Keymap, visual: &mut Keymap) {
     normal.bind("<Space>r", Action::Command(&lsp::rename));
     normal.bind("<Space>a", Action::Command(&lsp::code_actions));
     normal.bind("<Space>k", Action::Command(&lsp::hover));
+    normal.bind("<Space>i", Action::Command(&lsp::toggle_inlay_hints));
     normal.bind("<Space>f", Action::Command(&pickers::find_files));
     normal.bind("<Space>b", Action::Command(&pickers::pick_buffers));
     normal.bind("<Space>s", Action::Command(&pickers::pick_symbols));

@@ -7,6 +7,7 @@ command!(
     "Keep only the primary cursor and clear the message",
     |cx| {
         cx.editor.current_mut().0.cursors.collapse_to_primary();
+        cx.editor.inlay_hints_override = false;
         cx.editor.message = None;
     }
 );
@@ -52,5 +53,15 @@ command!(
     "Show the alternate buffer (<C-^>)",
     |cx| {
         crate::commands::ex::execute(cx.editor, "e#");
+    }
+);
+
+command!(
+    suspend,
+    "Suspend vibi and return to the parent shell (<C-z>)",
+    |cx| {
+        cx.editor
+            .ex_requests
+            .push(crate::editor::ExRequest::Suspend);
     }
 );

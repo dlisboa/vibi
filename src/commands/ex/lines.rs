@@ -22,7 +22,7 @@ use crate::editor::register::YankKind;
 use crate::editor::{Editor, ExRequest, SearchState};
 
 /// The commands of this module, in match order.
-pub static COMMANDS: [ExCommand; 12] = [
+pub static COMMANDS: [ExCommand; 13] = [
     command(
         "delete",
         "d",
@@ -118,6 +118,14 @@ pub static COMMANDS: [ExCommand; 12] = [
         "Remove one indent level per <: :[range]<",
         false,
         shift_left,
+    ),
+    command(
+        "reflow",
+        "ref",
+        &["gq"],
+        "Reflow lines to textwidth (or width): :[range]reflow [width]",
+        false,
+        reflow,
     ),
 ];
 
@@ -295,6 +303,38 @@ fn shift_right(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
 
 fn shift_left(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
     shift(editor, args, Operator::Dedent)
+}
+
+fn reflow(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
+    let width = parse_reflow_width(&args.args)?;
+    let (first, last) = if let Some(range) = args.range {
+        (range.start, range.end)
+    } else {
+        let line = super::cursor_line(editor);
+        let doc = editor.current().1;
+        let markdown = doc.language() == Some("markdown");
+        let Some(bounds) = crate::core::reflow::paragraph_bounds(&doc.text, line, markdown) else {
+            return Ok(());
+        };
+        bounds
+    };
+    crate::commands::operators::reflow_lines(editor, first, last, width);
+    Ok(())
+}
+
+/// Parse the optional width argument of `:reflow [width]`.
+fn parse_reflow_width(raw: &str) -> Result<Option<usize>, String> {
+    let arg = raw.trim();
+    if arg.is_empty() {
+        return Ok(None);
+    }
+    let n: usize = arg
+        .parse()
+        .map_err(|_| format!("E474: Invalid argument: {arg}"))?;
+    if n == 0 {
+        return Err(format!("E474: Invalid argument: {arg}"));
+    }
+    Ok(Some(n))
 }
 
 /// `:normal keys`: the app sends the keys, on each line of the range.

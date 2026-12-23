@@ -67,6 +67,9 @@ has a path:
 - the sign column (`Editor::update_sign_columns`), for a buffer that has a file.
 - the language server: `attach` picks the server of the language, and `didOpen` sends it as the
   `languageId` (`app::lsp`).
+- the indent: `indent_rules` and the defaults of `Options::language_indent`
+  (`Document::effective_tab_width`, `Document::effective_expand_tab`).
+- the comment tokens of `gcc` and `gc` (`commands::comment`), and the Markdown rules of reflow.
 
 The picker preview has no document. `load_preview` calls `detect` with the same rules
 (`Config::filetypes`), so the preview and the buffer agree.
@@ -78,7 +81,8 @@ language yet. Edits do not change it: a `#!` line typed later does not change th
 ## Set the filetype
 
 `:filetype yaml`, `:set ft=yaml` and `:set filetype=yaml` override the language of the current
-buffer. `:filetype detect` removes the override. See [ex.md](ex.md#filetype) and ADR
+buffer only. Another buffer with the same extension keeps its language. `:filetype detect` removes
+the override. See [ex.md](ex.md#filetype) and ADR
 [0014](adr/0014-filetype-override.md).
 
 ```text

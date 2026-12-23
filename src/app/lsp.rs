@@ -22,6 +22,7 @@ use std::sync::mpsc::Sender;
 
 use super::App;
 use super::lsp_features::{CompletionSession, PendingRequest};
+use super::lsp_inlay::InlayHintTracker;
 use crate::config::lsp::LspConfig;
 use crate::editor::document::{DocId, Document};
 use crate::editor::lsp_state::{DocLsp, LspChange};
@@ -66,6 +67,8 @@ pub struct LspState {
     pub(super) completion: Option<CompletionSession>,
     /// True while a completion request waits, so typing sends no more.
     pub(super) completion_waiting: bool,
+    /// Scheduling and deduplication state for `textDocument/inlayHint`.
+    pub(super) inlay: InlayHintTracker,
 }
 
 impl std::fmt::Debug for LspState {
@@ -94,6 +97,7 @@ impl<B: Backend> App<B> {
             code_actions: Vec::new(),
             completion: None,
             completion_waiting: false,
+            inlay: InlayHintTracker::default(),
         });
         self.sync_lsp();
     }
@@ -110,6 +114,12 @@ impl<B: Backend> App<B> {
                     .tokens
                     .retain(|t| !t.starts_with(&prefix));
                 if let Some(language) = lsp.registry.on_exit(id) {
+                    for doc in self.editor.docs.values_mut() {
+                        if doc.lsp.as_ref().is_some_and(|l| l.server == id.0) {
+                            doc.inlay_hints.clear();
+                            lsp.inlay.clear_doc(doc.id);
+                        }
+                    }
                     let detail = last_log_line(language).unwrap_or(reason);
                     let text = format!("The {language} language server exited: {detail}");
                     self.editor.set_error(text);
@@ -123,11 +133,14 @@ impl<B: Backend> App<B> {
                 result,
             }) => {
                 if let Some(pending) = lsp.pending.remove(&(id, request)) {
-                    self.on_reply(id, pending, result);
+                    self.on_reply(id, request, pending, result);
                 }
             }
             Some(Incoming::Notification { method, params }) => {
                 self.on_notification(id, &method, &params);
+            }
+            Some(Incoming::InlayHintRefresh) => {
+                self.on_inlay_hint_refresh(id);
             }
             Some(Incoming::Initialized) | None => {}
         }
@@ -260,6 +273,8 @@ impl<B: Backend> App<B> {
             if doc.lsp.as_ref().is_some_and(|l| l.server == id.0) {
                 doc.lsp = None;
                 doc.diagnostics.clear();
+                doc.inlay_hints.clear();
+                lsp.inlay.clear_doc(*doc_id);
                 if !restart {
                     lsp.no_server.insert(*doc_id);
                 }
@@ -278,8 +293,8 @@ impl<B: Backend> App<B> {
     /// server got the `languageId` at `didOpen`, so close the document on
     /// it. The next sync attaches the document to the server of the new
     /// language, if one exists, and sends `didOpen`. The old server
-    /// continues for its other documents. Its diagnostics are for the old
-    /// language, so clear them.
+    /// continues for its other documents. Its diagnostics and inlay hints
+    /// are for the old language, so clear them.
     fn reattach(&mut self) {
         let Some(lsp) = self.lsp.as_mut() else { return };
         let doc = self.editor.current_mut().1;
@@ -287,6 +302,7 @@ impl<B: Backend> App<B> {
         lsp.no_server.remove(&doc.id);
         doc.lsp = None;
         doc.diagnostics.clear();
+        doc.inlay_hints.clear();
     }
 
     /// Bring every server up to date with the documents. See the module doc.
@@ -312,11 +328,14 @@ impl<B: Backend> App<B> {
         for doc in closed {
             close_doc(lsp, doc);
         }
+        self.sync_inlay_hints();
     }
 }
 
-/// `didClose` for document `id`, if a server has it open.
+/// `didClose` for document `id`, if a server has it open. Drop its inlay
+/// hint requests, so a late reply does not match.
 fn close_doc(lsp: &mut LspState, id: DocId) {
+    lsp.inlay.clear_doc(id);
     if let Some((server, uri)) = lsp.open.remove(&id) {
         lsp.registry.notify(
             server,

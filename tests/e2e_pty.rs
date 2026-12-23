@@ -314,3 +314,99 @@ fn widen_keys_arrive_in_every_encoding() {
         assert!(pty.wait(Duration::from_secs(2)).expect("wait").success());
     }
 }
+
+#[test]
+fn ctrl_z_and_stop_suspend_to_shell_and_resume_with_resize() {
+    let path = tmp_copy("suspend");
+    let mut pty =
+        Pty::spawn(Path::new("/bin/zsh"), &["-f", "-i", "-m"], (40, 8), &[]).expect("spawn zsh");
+    pty.read_until_quiet(QUIET).expect("read prompt");
+
+    let launch = format!(
+        "'{}' '{}'\r",
+        binary().display(),
+        path.to_str().expect("utf-8 path")
+    );
+    pty.write_raw(launch.as_bytes()).expect("launch vibi");
+    let start_bytes = pty
+        .read_until_quiet(Duration::from_millis(800))
+        .expect("read vibi");
+    let alt_start = start_bytes
+        .windows(8)
+        .position(|w| w == b"\x1b[?1049h")
+        .unwrap_or_else(|| {
+            panic!(
+                "vibi starts on the alternate screen: {:?}",
+                String::from_utf8_lossy(&start_bytes)
+            )
+        });
+    let mut screen = Screen::new(40, 8);
+    screen.feed(&start_bytes[alt_start..]);
+    assert!(screen.alt_screen, "vibi starts on the alternate screen");
+    assert!(rows(&screen)[0].contains("hello from vibi"));
+
+    // `<C-z>` suspends vibi back to zsh.
+    pty.write_keys("<C-z>").expect("ctrl-z");
+    let suspended =
+        String::from_utf8_lossy(&pty.read_until_quiet(QUIET).expect("read")).into_owned();
+    assert!(
+        suspended.contains("\x1b[?1049l"),
+        "leaves the alternate screen on suspend: {suspended:?}"
+    );
+    assert!(
+        suspended.contains("suspended"),
+        "zsh reports the suspended job: {suspended:?}"
+    );
+
+    // Run a command in the shell and resize the terminal while suspended.
+    pty.write_raw(b"echo vibi-in-shell\r").expect("echo");
+    let shell_out =
+        String::from_utf8_lossy(&pty.read_until_quiet(QUIET).expect("read")).into_owned();
+    assert!(
+        shell_out.contains("vibi-in-shell"),
+        "shell receives stdin while vibi is suspended: {shell_out:?}"
+    );
+    pty.resize(30, 6).expect("resize while suspended");
+
+    // `fg` resumes vibi, enters alt screen, and redraws at the new size.
+    pty.write_raw(b"fg\r").expect("fg");
+    let resumed_bytes = pty
+        .read_until_quiet(Duration::from_millis(500))
+        .expect("read resumed");
+    let alt_at = resumed_bytes
+        .windows(8)
+        .position(|w| w == b"\x1b[?1049h")
+        .expect("re-enters the alternate screen on fg");
+    let mut resumed = Screen::new(30, 6);
+    resumed.feed(&resumed_bytes[alt_at..]);
+    assert!(resumed.alt_screen);
+    let r = rows(&resumed);
+    assert!(r[0].contains("hello from vibi"), "redrawn text: {r:?}");
+    assert!(
+        r.get(4).is_some_and(|row| row.contains("NOR")),
+        "status line matches the resized 30x6 screen: {r:?}"
+    );
+
+    // `:stop` suspends vibi again, and `fg` resumes it.
+    pty.write_keys(":stop<CR>").expect(":stop");
+    let stopped = String::from_utf8_lossy(&pty.read_until_quiet(QUIET).expect("read")).into_owned();
+    assert!(stopped.contains("\x1b[?1049l"), "{stopped:?}");
+    assert!(stopped.contains("suspended"), "{stopped:?}");
+
+    pty.write_raw(b"fg\r").expect("fg again");
+    let resumed2 = pty
+        .read_until_quiet(Duration::from_millis(500))
+        .expect("read resumed again");
+    let alt_at2 = resumed2
+        .windows(8)
+        .position(|w| w == b"\x1b[?1049h")
+        .expect("re-enters alt screen after :stop");
+    let mut screen2 = Screen::new(30, 6);
+    screen2.feed(&resumed2[alt_at2..]);
+    assert!(rows(&screen2)[0].contains("hello from vibi"));
+
+    pty.write_keys(":q<CR>").expect("quit vibi");
+    pty.read_until_quiet(QUIET).expect("read after quit");
+    pty.write_raw(b"exit\r").expect("exit zsh");
+    assert!(pty.wait(Duration::from_secs(2)).expect("wait").success());
+}

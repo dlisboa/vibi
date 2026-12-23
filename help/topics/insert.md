@@ -20,6 +20,10 @@ buffer that is not modifiable has no insert mode (|buffers|).
 Typing `(` `[` `{` `"` `'` or a backtick also inserts the closing char, and
 typing the closing char moves over it (|'autopairs'|).
 
+When |'textwidth'| is non-zero and |'autowrap'| is on, typing past that
+width breaks the line at a word boundary and continues comment, quote, or
+list prefixes.
+
 `<C-r>{reg}` inserts the text of a register. `<C-o>` runs one normal-mode
 command, then insert mode goes on. Its changes are part of the same undo
 step. If the command starts insert mode itself (`<C-o>o`), that insert

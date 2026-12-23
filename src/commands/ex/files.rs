@@ -79,7 +79,10 @@ pub static COMMANDS: [ExCommand; 7] = [
 fn write(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
     let path = (!args.args.is_empty()).then(|| expand_path(&args.args));
     let had_path = editor.current().1.path.is_some();
-    let message = editor.current_mut().1.save(path.as_deref(), args.bang)?;
+    let use_ec = editor.config.options.editorconfig;
+    let (view, doc) = editor.current_mut();
+    let message =
+        doc.save_with_options(path.as_deref(), args.bang, use_ec, Some(&mut view.cursors))?;
     if !had_path {
         detect_language(editor);
     }

@@ -71,6 +71,8 @@ pub enum Incoming {
         /// The params.
         params: Json,
     },
+    /// The server requested `workspace/inlayHint/refresh`.
+    InlayHintRefresh,
 }
 
 /// All running servers.
@@ -207,7 +209,7 @@ impl Registry {
             (Some(req_id), Some(method)) => {
                 let result = server_request_result(&method, msg.get("params"));
                 server.client.send(response(req_id, result));
-                None
+                (method == "workspace/inlayHint/refresh").then_some(Incoming::InlayHintRefresh)
             }
             (None, Some(method)) => {
                 let params = msg.get("params").cloned().unwrap_or(Json::Null);

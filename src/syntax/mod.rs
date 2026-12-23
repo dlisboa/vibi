@@ -190,6 +190,24 @@ impl Syntax {
     pub fn tree(&self) -> &Tree {
         &self.tree
     }
+
+    /// True if char position `pos` sits strictly inside a string literal node.
+    pub fn is_in_string(&self, text: &Rope, pos: usize) -> bool {
+        let byte = text.char_to_byte(pos.min(text.len_chars()));
+        let mut node = self.tree.root_node().descendant_for_byte_range(byte, byte);
+        while let Some(n) = node {
+            let kind = n.kind();
+            if kind.contains("string")
+                && !kind.contains("comment")
+                && byte > n.start_byte()
+                && byte < n.end_byte()
+            {
+                return true;
+            }
+            node = n.parent();
+        }
+        false
+    }
 }
 
 /// One capture found by a query, in chars. `layer` is 0 for the main tree

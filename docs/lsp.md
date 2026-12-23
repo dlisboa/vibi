@@ -159,7 +159,7 @@ removes an override), and a save that gives a buffer with no path its first path
 `Editor::language_changed`, which pushes `LspAction::Reattach` if the buffer has a path. Then
 `App::reattach` detaches the current buffer: `didClose` if a server has it open, remove it from
 `LspState::open` and `LspState::no_server`, set `Document::lsp` to `None` and clear its
-diagnostics. The next sync attaches it to the server of the new language and sends `didOpen`. One
+diagnostics and inlay hints. The next sync attaches it to the server of the new language and sends `didOpen`. One
 server can have both languages (`javascript` and `typescript`); then it gets `didClose` and
 `didOpen` for the same URI. The old server continues for its other documents. If no server has the
 new language, the buffer has no server.
@@ -220,7 +220,8 @@ because the document maps them in the same place as its marks.
 ## 8. Features
 
 Code: `src/commands/lsp.rs` (the commands), `src/app/lsp_features.rs` (requests and replies),
-`src/app/lsp_edits.rs` (edits), `src/ui/hover.rs` and `src/ui/menu.rs` (the layers).
+`src/app/lsp_inlay.rs` (inlay hints), `src/app/lsp_edits.rs` (edits), `src/ui/hover.rs` and
+`src/ui/menu.rs` (the layers).
 
 A command only pushes an `LspRequest` to `Editor::lsp_requests`. Without a server for the buffer,
 it shows "No language server for this buffer" instead. After the event, `App::sync_lsp` first
@@ -240,9 +241,10 @@ reply ──▶ App::on_reply(kind) ──▶ jump │ quickfix │ popup │ me
 | `K`, `<Space>k` | hover | a Markdown popup (see below); the next key closes it and runs |
 | `<Space>r` | rename | the prompt `rename: <word>`; the `WorkspaceEdit` changes each file |
 | `<Space>a` | code actions | a numbered menu; a pick applies the edit, then runs the command (`codeAction/resolve` first if the action has neither) |
+| `<Space>i` | inlay hints (temporary toggle) | flip hint visibility without changing `Options::inlay_hints`; `<Space>i` again or `<Esc>` restores it |
 | `:format`, `:fmt` | formatting | the edits, as one undo step; dropped if the text changed since the request |
-| `gq{motion}` | range formatting | as above, or a message if the server cannot format a range |
-| `={motion}`, `==`, `=` in visual mode | range formatting | as `gq`. If the server is not ready or cannot format a range, the lines get the indent of the line above, as without a server (`App::reindent`) |
+| `gq{motion}`, `gqq`, `gq` in visual mode | range formatting | as above. If the buffer has no server, or the server is not ready or cannot format a range, reflow the lines to `text_width` or 80 (`src/app/lsp_features.rs:format_range`, `src/commands/operators.rs:reflow_range`) |
+| `={motion}`, `==`, `=` in visual mode | range formatting | as `gq`. If the server is not ready or cannot format a range, `reindent_edits` indents the lines by brackets and block rules, as without a server (`App::reindent`) |
 | `<C-x><C-o>`, or typing | completion | a menu filtered by the typed word |
 | `<C-k>` (insert) | signature help | the active signature on the message line |
 
@@ -290,6 +292,30 @@ operations (create, rename, delete a file) give an error.
 
 rust-analyzer sends the module path in its own `rust` fence, so the path line gets the same
 colors as a path in the editor.
+
+### Inlay hints
+
+Code: `src/app/lsp_inlay.rs`, `src/editor/inlay.rs`, `src/lsp/protocol.rs:inlay_hints_from`.
+
+Inlay hints are off by default. Turn them on permanently with `:set inlayhints` (`:set ih`) or
+`cfg.options.inlay_hints = true` in `user_config.rs`. To peek or hide hints temporarily without
+changing the option, press `<Space>i`; press `<Space>i` again or `<Esc>` to restore the configured
+state. An explicit `:set inlayhints` or `:set noinlayhints` clears the temporary override.
+
+- **Capability gating:** vibi sends `textDocument/inlayHint` only when the server advertises
+  `inlayHintProvider` in `initialize`.
+- **Visible range and debouncing:** `src/app/lsp_inlay.rs:sync_inlay_hints` requests the union of
+  visible line ranges for each open document. Opening a buffer or toggling hints on sends
+  immediately. Edits and scrolls while hints are active debounce for `INLAY_HINT_DEBOUNCE_MS`
+  (100 ms). Unchanged `(version, start_line, end_line)` requests are deduplicated.
+- **Stale replies and refresh:** `src/app/lsp_inlay.rs:on_inlay_hints` drops replies for an older
+  document version, an older request id, or when hints were hidden. `workspace/inlayHint/refresh`
+  invalidates the cache and triggers an immediate refresh.
+- **Layout and column math:** `src/editor/inlay.rs:line_layout` interleaves real text and virtual
+  hints in one pass. `src/ui/editor_view.rs`, `src/editor/view.rs` and `src/app/mouse.rs` all use
+  `visual_col_at`, `visual_line_width`, `visual_spans` and `char_col_at_visual` so cursors,
+  syntax colors, selections, search highlights, horizontal scrolling, soft-wrap and mouse clicks
+  stay aligned with real text. Hints use `Theme::inlay_hint` (`ui.virtual.inlay-hint`).
 
 ### A real server
 

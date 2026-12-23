@@ -8,6 +8,7 @@ A command matches its full name, any prefix of the name that starts with the abb
 |---|---|---|---|---|
 | `:write` | `:w` |  | yes | Write the buffer to its file, or to the given file |
 | `:wq` | `:wq` | `:write-quit` | yes | Write the buffer, then quit |
+| `:xit` | `:x` | `:exit`, `:write-quit-if-modified` | yes | Write the buffer if it is modified, then quit |
 | `:quit` | `:q` |  | yes | Quit; refuse if the buffer has unsaved changes, unless ! |
 | `:qall` | `:qa` | `:quit-all` | yes | Quit; refuse if any buffer has unsaved changes, unless ! |
 | `:edit` | `:e` | `:open` | yes | Open a file; without a file, reload the current file |
@@ -24,9 +25,11 @@ A command matches its full name, any prefix of the name that starts with the abb
 | `:normal` | `:norm` |  | yes | Run normal-mode keys on each line: :[range]norm keys |
 | `:>` | `:>` | `:indent` |  | Indent lines (one level per >): :[range]> |
 | `:<` | `:<` | `:dedent` |  | Remove one indent level per <: :[range]< |
+| `:reflow` | `:ref` | `:gq` |  | Reflow lines to textwidth (or width): :[range]reflow [width] |
 | `:!` | `:!` | `:shell-command` |  | Run a shell command; with a range, filter the lines through it |
 | `:read` | `:r` |  |  | Insert a file, or the output of !cmd, below the cursor line |
 | `:sh` | `:sh` |  |  | Run a shell command; show its output in a popup |
+| `:suspend` | `:sus` | `:stop` |  | Suspend vibi and return to the parent shell |
 | `:split` | `:sp` | `:horizontal-split`, `:hsplit` |  | Split the window, the new one below; with a file, show it there |
 | `:vsplit` | `:vs` | `:vertical-split` |  | Split the window, the new one on the right; with a file, show it there |
 | `:new` | `:new` | `:new-window` |  | Open a new window below with an empty buffer |
@@ -68,7 +71,6 @@ These commands are in the code, but they are hidden: they do not run, and they a
 
 | Name | Shortest form | Aliases | Description |
 |---|---|---|---|
-| `:xit` | `:x` | `:exit`, `:write-quit-if-modified` | Write the buffer if it is modified, then quit |
 | `:copen` | `:cope` | `:quickfix-list` | List the quickfix items |
 | `:cnext` | `:cn` | `:quickfix-next` | Go to the next quickfix item |
 | `:cprevious` | `:cp` | `:cprev`, `:quickfix-prev` | Go to the previous quickfix item |
@@ -79,7 +81,7 @@ These commands are in the code, but they are hidden: they do not run, and they a
 
 | Name | Short | Default | Description |
 |---|---|---|---|
-| `expandtab` | `et` | on | <Tab> inserts spaces |
+| `expandtab` | `et` | off | <Tab> inserts spaces |
 | `number` | `nu` | on | Show line numbers |
 | `relativenumber` | `rnu` | off | Show relative line numbers |
 | `cursorline` | `cul` | on | Highlight the cursor line |
@@ -89,6 +91,9 @@ These commands are in the code, but they are hidden: they do not run, and they a
 | `list` | `list` | off | Show whitespace markers (spaces, tabs, line breaks) |
 | `indentguides` | `ig` | off | Show vertical indent guides |
 | `matchbrackets` | `mb` | on | Highlight matching brackets under the cursor |
+| `autowrap` | `aw` | on | Hard-wrap lines while typing past textwidth |
+| `editorconfig` | `ec` | on | Load and apply .editorconfig files |
+| `inlayhints` | `ih` | off | Show LSP inlay hints inline |
 
 ## Options for `:set`
 
@@ -107,3 +112,7 @@ These commands are in the code, but they are hidden: they do not run, and they a
 | `indentguides` | `ig` | on/off | Show vertical indent guides |
 | `matchbrackets` | `mb` | on/off | Highlight matching brackets under the cursor |
 | `colorcolumn` | `cc` | number | Highlight a vertical guide column (0 disables) |
+| `textwidth` | `tw` | number | Maximum line width for hard-wrap and :reflow (0 disables) |
+| `autowrap` | `aw` | on/off | Hard-wrap lines while typing past textwidth |
+| `editorconfig` | `ec` | on/off | Load and apply .editorconfig files |
+| `inlayhints` | `ih` | on/off | Show LSP inlay hints inline |

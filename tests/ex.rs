@@ -34,7 +34,9 @@ fn abbrev_matching() {
     assert_eq!(name("writex"), None);
     assert_eq!(name("write-quit"), Some("wq"));
     assert_eq!(name("wq"), Some("wq"));
-    assert_eq!(name("x"), None, ":x is hidden");
+    assert_eq!(name("x"), Some("xit"));
+    assert_eq!(name("exit"), Some("xit"));
+    assert_eq!(name("write-quit-if-modified"), Some("xit"));
     assert_eq!(name("q"), Some("quit"));
     assert_eq!(name("qa"), Some("qall"));
     assert_eq!(name("quit-all"), Some("qall"));
@@ -169,10 +171,8 @@ fn wq_writes_and_quits() {
     assert!(h.app.editor.should_quit);
 }
 
-/// The hidden `:xit` still works as code: run its function directly.
-/// Delete this test when the code of `:xit` goes.
 #[test]
-fn hidden_xit_writes_only_when_modified() {
+fn xit_writes_only_when_modified() {
     let dir = tmp("xit");
     let path = dir.join("a.txt");
     fs::write(&path, "abc\n").expect("write");
@@ -181,21 +181,17 @@ fn hidden_xit_writes_only_when_modified() {
         .expect("mtime");
     std::thread::sleep(Duration::from_millis(20));
     let mut h = open(&path);
-    let xit = vibi::commands::ex::hidden_commands()
-        .into_iter()
-        .find(|c| c.name == "xit")
-        .expect("xit stays in the code");
-    let args = vibi::commands::ex::ExArgs {
-        bang: false,
-        args: String::new(),
-        range: None,
-    };
-    (xit.run)(&mut h.app.editor, &args).expect("xit runs");
+    h.keys(":x<CR>");
     assert!(h.app.editor.should_quit);
     let after = fs::metadata(&path)
         .and_then(|m| m.modified())
         .expect("mtime");
     assert_eq!(before, after, "an unmodified buffer is not written");
+
+    let mut h = open(&path);
+    h.keys("x:x<CR>");
+    assert!(h.app.editor.should_quit);
+    assert_eq!(fs::read_to_string(&path).expect("read"), "bc\n");
 }
 
 #[test]
@@ -323,17 +319,13 @@ fn unknown_command_and_bad_bang() {
 
 /// The ex commands that are hidden: the code stays, but nothing can run
 /// them (`commands::ex::HIDDEN`).
-const HIDDEN: [&str; 4] = ["xit", "copen", "cnext", "cprevious"];
+const HIDDEN: [&str; 3] = ["copen", "cnext", "cprevious"];
 
 #[test]
 fn hidden_commands_are_not_found_by_any_name() {
     use vibi::commands::ex::{ALL_COMMANDS, EX_COMMANDS, HIDDEN as LIST, hidden_commands};
     assert_eq!(LIST, HIDDEN);
     for name in [
-        "xit",
-        "x",
-        "exit",
-        "write-quit-if-modified",
         "copen",
         "cope",
         "quickfix-list",
@@ -368,13 +360,7 @@ fn hidden_commands_are_not_found_by_any_name() {
 #[test]
 fn a_hidden_command_is_an_unknown_command() {
     let mut h = Harness::new("hello\n");
-    for (typed, name) in [
-        (":xit", "xit"),
-        (":x", "x"),
-        (":copen", "copen"),
-        (":cn", "cn"),
-        (":cprev", "cprev"),
-    ] {
+    for (typed, name) in [(":copen", "copen"), (":cn", "cn"), (":cprev", "cprev")] {
         h.keys(&format!("{typed}<CR>"));
         assert_eq!(
             h.message(),
@@ -382,7 +368,7 @@ fn a_hidden_command_is_an_unknown_command() {
             "{typed}"
         );
     }
-    assert!(!h.app.editor.should_quit, ":x did not quit");
+    assert!(!h.app.editor.should_quit);
 }
 
 #[test]
@@ -390,12 +376,7 @@ fn hidden_commands_are_not_offered_or_documented() {
     let mut h = Harness::new("hello\n");
     h.keys(":cop<Tab>");
     assert!(!h.screen().contains("copen"), "{}", h.screen());
-    h.keys("<Esc>:help :xit<CR>");
-    assert_eq!(
-        h.message().as_deref(),
-        Some("E149: Sorry, no help for :xit")
-    );
-    h.keys(":help :copen<CR>");
+    h.keys("<Esc>:help :copen<CR>");
     assert!(h.message().is_some_and(|m| m.starts_with("E149")));
 }
 
@@ -555,6 +536,38 @@ fn reload_drops_the_filetype_override() {
     let mut h = open(&path);
     h.keys(":filetype yaml<CR>:e<CR>");
     assert_eq!(h.app.editor.current().1.language(), Some("json"));
+}
+
+/// The override belongs to one buffer. A buffer with the same extension
+/// keeps its language, its indent defaults and its comment tokens.
+#[test]
+fn filetype_override_is_per_buffer() {
+    let dir = tmp("filetype_per_buffer");
+    let (a, b) = (dir.join("a.js"), dir.join("b.js"));
+    fs::write(&a, "x\n").expect("write the test file");
+    fs::write(&b, "x\n").expect("write the test file");
+    let mut h = open(&a);
+    h.keys(&format!(":e {}<CR>:e {}<CR>", b.display(), a.display()));
+    h.keys(":set ft=ruby<CR>gcc");
+    let state = |h: &Harness| {
+        let editor = &h.app.editor;
+        let doc = editor.current().1;
+        (
+            doc.language(),
+            editor.doc_tab_width(doc),
+            editor.doc_expand_tab(doc),
+        )
+    };
+    assert_eq!(state(&h), (Some("ruby"), 2, true));
+    assert_eq!(h.text(), "# x\n");
+    h.keys(&format!(":e! {}<CR>gcc", b.display()));
+    assert_eq!(state(&h), (Some("javascript"), 4, false));
+    assert_eq!(h.text(), "// x\n");
+    h.keys(&format!(":e! {}<CR>", a.display()));
+    assert_eq!(state(&h), (Some("ruby"), 2, true), "the override stays");
+    let c = dir.join("c.js");
+    h.keys(&format!(":e! {}<CR>", c.display()));
+    assert_eq!(state(&h).0, Some("javascript"), "a buffer opened later");
 }
 
 #[test]

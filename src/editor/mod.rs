@@ -5,8 +5,10 @@
 
 mod arglist;
 pub mod document;
+pub mod editorconfig;
 mod filetype;
 pub mod git;
+pub mod inlay;
 pub mod jumplist;
 pub mod language;
 pub mod layout;
@@ -175,6 +177,8 @@ pub enum ExRequest {
     },
     /// Act on the language server of the current buffer.
     Lsp(LspAction),
+    /// Suspend the editor back to the parent shell (`<C-z>`, `:suspend`).
+    Suspend,
 }
 
 /// The message when a command tries to change a buffer that is not
@@ -275,6 +279,10 @@ pub struct Editor {
     pub lsp_requests: Vec<lsp_state::LspRequest>,
     /// Active LSP progress notification for the status line spinner.
     pub lsp_activity: LspActivity,
+    /// Temporary inlay-hint visibility override (`<Space>i`). Flips
+    /// `Options::inlay_hints` without changing the saved setting; `<Esc>`
+    /// or `:set inlayhints` resets it.
+    pub inlay_hints_override: bool,
     /// Planned `:s` edits previewed in place while typing in command-line mode.
     pub sub_preview: Vec<crate::core::changeset::Edit>,
     /// True when vibi started with no file and the start screen is visible.
@@ -347,6 +355,7 @@ impl Editor {
             picker_request: None,
             lsp_requests: Vec::new(),
             lsp_activity: LspActivity::default(),
+            inlay_hints_override: false,
             sub_preview: Vec::new(),
             show_start_screen: false,
             recent_files: Vec::new(),
@@ -487,9 +496,20 @@ impl Editor {
             return Ok(doc.id);
         }
         let id = self.next_doc_id();
-        let (doc, _) = open_with_root(id, path, &self.config.filetypes)?;
+        let (doc, _) = open_with_root(
+            id,
+            path,
+            &self.config.filetypes,
+            self.config.options.editorconfig,
+        )?;
         self.docs.insert(id, doc);
         Ok(id)
+    }
+
+    /// True if inlay hints are currently visible (the configured option
+    /// flipped by the temporary `<Space>i` override).
+    pub fn inlay_hints_active(&self) -> bool {
+        self.config.options.inlay_hints ^ self.inlay_hints_override
     }
 
     /// True if the current document has a language server.
@@ -526,7 +546,12 @@ impl Editor {
             return Ok(format!("\"{}\"", doc_name(self, id)));
         }
         let id = self.next_doc_id();
-        let (doc, message) = open_with_root(id, path, &self.config.filetypes)?;
+        let (doc, message) = open_with_root(
+            id,
+            path,
+            &self.config.filetypes,
+            self.config.options.editorconfig,
+        )?;
         self.docs.insert(id, doc);
         self.show_doc(id);
         self.show_start_screen = false;
@@ -577,7 +602,12 @@ impl Editor {
             .get(&id)
             .and_then(|d| d.path.clone())
             .ok_or("E32: No file name")?;
-        let (mut doc, message) = Document::open(id, &path, &self.config.filetypes)?;
+        let (mut doc, message) = Document::open_with_editorconfig(
+            id,
+            &path,
+            &self.config.filetypes,
+            self.config.options.editorconfig,
+        )?;
         let old = self.docs.get_mut(&id);
         let changed = old.as_ref().map(|d| d.language()) != Some(doc.language());
         doc.root = old.as_ref().and_then(|d| d.root.clone());
@@ -792,13 +822,21 @@ impl Editor {
         }
         self.update_sign_columns();
         let opts = self.config.options.clone();
+        let show_inlay = self.inlay_hints_active();
         for view in self.views.values_mut() {
             if let Some(doc) = self.docs.get(&view.doc) {
                 let gutter = View::gutter_width_for(doc, &opts);
-                view.scroll_to_cursor_opts(
+                let tab = doc.effective_tab_width(&opts);
+                let hints = if show_inlay {
+                    doc.inlay_hints.as_slice()
+                } else {
+                    &[]
+                };
+                view.scroll_to_cursor_inlay(
                     &doc.text,
+                    hints,
                     opts.scrolloff,
-                    opts.tab_width,
+                    tab,
                     gutter,
                     opts.soft_wrap,
                 );
@@ -831,15 +869,41 @@ impl Editor {
     /// view otherwise scrolls only before the next frame.
     pub fn scroll_focused(&mut self) {
         let opts = self.config.options.clone();
+        let show_inlay = self.inlay_hints_active();
         let (view, doc) = self.current_mut();
         let gutter = View::gutter_width_for(doc, &opts);
-        view.scroll_to_cursor_opts(
+        let tab = doc.effective_tab_width(&opts);
+        let hints = if show_inlay {
+            doc.inlay_hints.as_slice()
+        } else {
+            &[]
+        };
+        view.scroll_to_cursor_inlay(
             &doc.text,
+            hints,
             opts.scrolloff,
-            opts.tab_width,
+            tab,
             gutter,
             opts.soft_wrap,
         );
+    }
+
+    /// Effective tab width for `doc`: `.editorconfig`, buffer-local override,
+    /// per-language default, then `Options::tab_width`.
+    pub fn doc_tab_width(&self, doc: &Document) -> usize {
+        doc.effective_tab_width(&self.config.options)
+    }
+
+    /// Effective indent width for `doc`: `.editorconfig` `indent_size`, else
+    /// [`Editor::doc_tab_width`].
+    pub fn doc_indent_width(&self, doc: &Document) -> usize {
+        doc.effective_indent_width(&self.config.options)
+    }
+
+    /// Effective `expand_tab` for `doc`: `.editorconfig`, buffer-local
+    /// override, per-language default, then `Options::expand_tab`.
+    pub fn doc_expand_tab(&self, doc: &Document) -> bool {
+        doc.effective_expand_tab(&self.config.options)
     }
 }
 
@@ -851,8 +915,9 @@ fn open_with_root(
     id: DocId,
     path: &std::path::Path,
     rules: &crate::config::filetypes::Filetypes,
+    use_editorconfig: bool,
 ) -> Result<(Document, String), String> {
-    let (mut doc, message) = Document::open(id, path, rules)?;
+    let (mut doc, message) = Document::open_with_editorconfig(id, path, rules, use_editorconfig)?;
     doc.root = Some(root::project_root(Some(path), &root::working_dir()));
     Ok((doc, message))
 }
