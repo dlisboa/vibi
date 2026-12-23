@@ -50,6 +50,14 @@ pub enum Charset {
 }
 
 impl Charset {
+    const ALL: [Self; 5] = [
+        Self::Utf8,
+        Self::Utf8Bom,
+        Self::Latin1,
+        Self::Utf16Be,
+        Self::Utf16Le,
+    ];
+
     /// True if vibi can read and write this charset natively.
     pub fn is_utf8(self) -> bool {
         matches!(self, Self::Utf8 | Self::Utf8Bom)
@@ -111,11 +119,11 @@ impl EditorConfig {
     /// Per the `.editorconfig` spec, `tab_width` defaults to numeric
     /// `indent_size` when `tab_width` is not set explicitly.
     pub fn effective_tab_width(&self, default: usize) -> usize {
-        let width = self.tab_width.or(match self.indent_size {
-            Some(IndentSize::Spaces(n)) => Some(n),
-            Some(IndentSize::Tab) | None => None,
-        });
-        width.unwrap_or(default).max(1)
+        let width = match (self.tab_width, self.indent_size) {
+            (Some(n), _) | (None, Some(IndentSize::Spaces(n))) => n,
+            (None, _) => default,
+        };
+        width.max(1)
     }
 
     /// Effective width of one indent level, falling back to `default`.
@@ -123,15 +131,14 @@ impl EditorConfig {
     /// When `indent_size = tab` (or `indent_style = tab` with no
     /// `indent_size`), this follows the effective `tab_width`.
     pub fn effective_indent_size(&self, default: usize) -> usize {
-        let size = match self.indent_size {
-            Some(IndentSize::Spaces(n)) => Some(n),
-            Some(IndentSize::Tab) => Some(self.tab_width.unwrap_or(default)),
-            None if self.indent_style == Some(IndentStyle::Tab) => {
-                Some(self.tab_width.unwrap_or(default))
+        let size = match (self.indent_size, self.indent_style) {
+            (Some(IndentSize::Spaces(n)), _) => n,
+            (Some(IndentSize::Tab), _) | (None, Some(IndentStyle::Tab)) => {
+                self.tab_width.unwrap_or(default)
             }
-            None => None,
+            (None, _) => default,
         };
-        size.unwrap_or(default).max(1)
+        size.max(1)
     }
 }
 
@@ -195,10 +202,10 @@ impl ParseState {
         let key = k.trim().to_ascii_lowercase();
         let val = v.trim();
         if !self.in_section {
-            if key == "root" && val.eq_ignore_ascii_case("true") {
-                self.root = true;
-            } else if key == "root" && val.eq_ignore_ascii_case("false") {
-                self.root = false;
+            if key == "root"
+                && let Ok(root) = val.to_ascii_lowercase().parse()
+            {
+                self.root = root;
             }
         } else if let Some(sec) = &mut self.current
             && !key.is_empty()
@@ -241,72 +248,63 @@ pub fn resolve(entries: &[(&str, &File)]) -> EditorConfig {
 fn apply_pair(cfg: &mut EditorConfig, key: &str, value: &str) {
     let val = value.to_ascii_lowercase();
     match key {
-        "indent_style" => match val.as_str() {
-            "unset" => cfg.indent_style = None,
-            "space" => cfg.indent_style = Some(IndentStyle::Space),
-            "tab" => cfg.indent_style = Some(IndentStyle::Tab),
-            _ => {}
-        },
-        "indent_size" => match val.as_str() {
-            "unset" => cfg.indent_size = None,
-            "tab" => cfg.indent_size = Some(IndentSize::Tab),
-            other => {
-                if let Some(n) = parse_positive(other) {
-                    cfg.indent_size = Some(IndentSize::Spaces(n));
-                }
-            }
-        },
-        "tab_width" => apply_positive(&mut cfg.tab_width, &val, false),
-        "end_of_line" => apply_line_ending(&mut cfg.end_of_line, &val),
-        "charset" => apply_charset(&mut cfg.charset, &val),
-        "trim_trailing_whitespace" => apply_bool(&mut cfg.trim_trailing_whitespace, &val),
-        "insert_final_newline" => apply_bool(&mut cfg.insert_final_newline, &val),
-        "max_line_length" => apply_positive(&mut cfg.max_line_length, &val, true),
+        "indent_style" => set(&mut cfg.indent_style, &val, parse_indent_style),
+        "indent_size" => set(&mut cfg.indent_size, &val, parse_indent_size),
+        "tab_width" => set(&mut cfg.tab_width, &val, parse_positive),
+        "end_of_line" => set(&mut cfg.end_of_line, &val, parse_line_ending),
+        "charset" => set(&mut cfg.charset, &val, parse_charset),
+        "trim_trailing_whitespace" => set(&mut cfg.trim_trailing_whitespace, &val, parse_bool),
+        "insert_final_newline" => set(&mut cfg.insert_final_newline, &val, parse_bool),
+        "max_line_length" if val == "off" => cfg.max_line_length = None,
+        "max_line_length" => set(&mut cfg.max_line_length, &val, parse_positive),
         _ => {}
     }
 }
 
-fn parse_positive(s: &str) -> Option<usize> {
-    s.parse::<usize>().ok().filter(|&n| n > 0)
-}
-
-fn apply_positive(slot: &mut Option<usize>, val: &str, allow_off: bool) {
-    if val == "unset" || (allow_off && val == "off") {
+/// Set `slot` to the value that `parse` finds in `val`. `unset` clears the
+/// slot. A value that is not valid changes nothing.
+fn set<T>(slot: &mut Option<T>, val: &str, parse: fn(&str) -> Option<T>) {
+    if val == "unset" {
         *slot = None;
-    } else if let Some(n) = parse_positive(val) {
-        *slot = Some(n);
+    } else if let Some(parsed) = parse(val) {
+        *slot = Some(parsed);
     }
 }
 
-fn apply_bool(slot: &mut Option<bool>, val: &str) {
+fn parse_indent_style(val: &str) -> Option<IndentStyle> {
     match val {
-        "unset" => *slot = None,
-        "true" => *slot = Some(true),
-        "false" => *slot = Some(false),
-        _ => {}
+        "space" => Some(IndentStyle::Space),
+        "tab" => Some(IndentStyle::Tab),
+        _ => None,
     }
 }
 
-fn apply_line_ending(slot: &mut Option<LineEnding>, val: &str) {
+fn parse_indent_size(val: &str) -> Option<IndentSize> {
     match val {
-        "unset" => *slot = None,
-        "lf" => *slot = Some(LineEnding::Lf),
-        "crlf" => *slot = Some(LineEnding::Crlf),
-        "cr" => *slot = Some(LineEnding::Cr),
-        _ => {}
+        "tab" => Some(IndentSize::Tab),
+        _ => parse_positive(val).map(IndentSize::Spaces),
     }
 }
 
-fn apply_charset(slot: &mut Option<Charset>, val: &str) {
+fn parse_positive(val: &str) -> Option<usize> {
+    val.parse().ok().filter(|&n| n > 0)
+}
+
+fn parse_bool(val: &str) -> Option<bool> {
+    val.parse().ok()
+}
+
+fn parse_line_ending(val: &str) -> Option<LineEnding> {
     match val {
-        "unset" => *slot = None,
-        "utf-8" => *slot = Some(Charset::Utf8),
-        "utf-8-bom" => *slot = Some(Charset::Utf8Bom),
-        "latin1" => *slot = Some(Charset::Latin1),
-        "utf-16be" => *slot = Some(Charset::Utf16Be),
-        "utf-16le" => *slot = Some(Charset::Utf16Le),
-        _ => {}
+        "lf" => Some(LineEnding::Lf),
+        "crlf" => Some(LineEnding::Crlf),
+        "cr" => Some(LineEnding::Cr),
+        _ => None,
     }
+}
+
+fn parse_charset(val: &str) -> Option<Charset> {
+    Charset::ALL.into_iter().find(|c| c.as_str() == val)
 }
 
 /// One element of a parsed `.editorconfig` glob pattern.
