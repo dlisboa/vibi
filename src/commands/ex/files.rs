@@ -94,21 +94,21 @@ fn quit(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
     quit_window(editor, args.bang)
 }
 
-/// Close the focused window, or quit if it is the last one. Quitting
-/// refuses while any buffer has unsaved changes, unless `force`.
+/// Close the focused window, or quit if it is the last one.
 fn quit_window(editor: &mut Editor, force: bool) -> Result<(), String> {
     if editor.close_focused() {
         return Ok(());
     }
-    if editor.any_modified() && !force {
-        return Err(E37.to_string());
-    }
-    editor.should_quit = true;
-    Ok(())
+    quit_editor(editor, force)
 }
 
 fn quit_all(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
-    if editor.any_modified() && !args.bang {
+    quit_editor(editor, args.bang)
+}
+
+/// Quit vibi. Refuse while any buffer has unsaved changes, unless `force`.
+pub(super) fn quit_editor(editor: &mut Editor, force: bool) -> Result<(), String> {
+    if editor.any_modified() && !force {
         return Err(E37.to_string());
     }
     editor.should_quit = true;

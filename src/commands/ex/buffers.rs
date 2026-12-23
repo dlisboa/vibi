@@ -7,6 +7,7 @@
 
 use std::path::PathBuf;
 
+use super::files::quit_editor;
 use super::{ExArgs, ExCommand};
 use crate::editor::Editor;
 use crate::editor::document::DocId;
@@ -206,11 +207,7 @@ fn write_all(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
 
 fn write_quit_all(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
     write_modified(editor, args.bang)?;
-    if editor.any_modified() && !args.bang {
-        return Err("E37: No write since last change (add ! to override)".to_string());
-    }
-    editor.should_quit = true;
-    Ok(())
+    quit_editor(editor, args.bang)
 }
 
 fn cd(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
