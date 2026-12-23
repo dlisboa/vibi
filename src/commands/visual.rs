@@ -405,11 +405,7 @@ pub fn select_object(editor: &mut Editor, obj: TextObject, inner: bool, count: O
     if r.start >= r.end {
         return;
     }
-    let (view, _) = editor.current_mut();
-    let cursor = view.cursors.primary_mut();
-    cursor.anchor = Some(r.start);
-    cursor.pos = r.end - 1;
-    cursor.want_col = None;
+    *editor.current_mut().0.cursors.primary_mut() = Cursor::selecting(r.start, r.end);
     if r.linewise {
         editor.mode = Mode::Visual(VisualKind::Line);
     }

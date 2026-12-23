@@ -36,6 +36,16 @@ impl Cursor {
         }
     }
 
+    /// A selection of the chars `start..end`, which must not be empty. The
+    /// cursor is on the last char.
+    pub fn selecting(start: usize, end: usize) -> Self {
+        Self {
+            pos: end - 1,
+            anchor: Some(start),
+            want_col: None,
+        }
+    }
+
     /// The chars that the cursor covers, as `(start, end)` with `end`
     /// exclusive. A point cursor covers the one char under it.
     pub fn range(&self) -> (usize, usize) {
@@ -180,11 +190,7 @@ impl Cursors {
             if overlap && !same {
                 let start = kept.0.range().0.min(later.0.range().0);
                 let end = kept.0.range().1.max(later.0.range().1);
-                kept.0 = Cursor {
-                    pos: end - 1,
-                    anchor: Some(start),
-                    want_col: None,
-                };
+                kept.0 = Cursor::selecting(start, end);
             }
             if same || overlap {
                 kept.1 |= later.1;
@@ -214,6 +220,7 @@ mod tests {
             want_col: None,
         };
         assert_eq!(sel.range(), (2, 6));
+        assert_eq!(Cursor::selecting(2, 6).range(), (2, 6));
     }
 
     #[test]

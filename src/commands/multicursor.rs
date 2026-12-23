@@ -95,11 +95,7 @@ fn select_word(editor: &mut Editor) {
     editor.multi_pattern = Pattern::whole_word(&doc.text.slice(word.clone()).to_string()).ok();
     let (view, _) = editor.current_mut();
     view.cursors.collapse_to_primary();
-    *view.cursors.primary_mut() = Cursor {
-        pos: word.end - 1,
-        anchor: Some(word.start),
-        want_col: None,
-    };
+    *view.cursors.primary_mut() = Cursor::selecting(word.start, word.end);
     editor.mode = Mode::Visual(VisualKind::Char);
 }
 
@@ -141,11 +137,7 @@ fn add_match_after(editor: &mut Editor, from: usize) {
         return editor.set_info("No more matches");
     }
     let (view, _) = editor.current_mut();
-    view.cursors.push_primary(Cursor {
-        pos: m.end - 1,
-        anchor: Some(m.start),
-        want_col: None,
-    });
+    view.cursors.push_primary(Cursor::selecting(m.start, m.end));
     view.cursors.normalize();
 }
 
@@ -159,31 +151,17 @@ fn select_all(editor: &mut Editor) {
         return;
     };
     let (view, doc) = editor.current_mut();
-    let matches: Vec<(usize, usize)> = (0..doc.text.len_lines())
-        .flat_map(|l| matches_in_line(&doc.text, l, &pattern))
-        .collect();
-    for (s, e) in &matches {
-        let cursor = Cursor {
-            pos: e - 1,
-            anchor: Some(*s),
-            want_col: None,
-        };
-        if *s == word.start {
-            view.cursors.push_primary(cursor);
-        } else {
-            view.cursors.push(cursor);
+    view.cursors.collapse_to_primary();
+    for line in 0..doc.text.len_lines() {
+        for (start, end) in matches_in_line(&doc.text, line, &pattern) {
+            let selection = Cursor::selecting(start, end);
+            if start == word.start {
+                *view.cursors.primary_mut() = selection;
+            } else {
+                view.cursors.push(selection);
+            }
         }
     }
-    let primary = *view.cursors.primary();
-    view.cursors.collapse_to_primary();
-    for (s, e) in matches.into_iter().filter(|(s, _)| *s != word.start) {
-        view.cursors.push(Cursor {
-            pos: e - 1,
-            anchor: Some(s),
-            want_col: None,
-        });
-    }
-    *view.cursors.primary_mut() = primary;
     view.cursors.normalize();
     editor.multi_pattern = Some(pattern);
     editor.mode = Mode::Visual(VisualKind::Char);
