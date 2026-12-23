@@ -27,7 +27,7 @@ fn chars(text: &Rope, node: Node) -> (usize, usize) {
 
 /// The ranges of capture `name` in the whole tree, in chars.
 fn captures(syntax: &Syntax, text: &Rope, name: &str) -> Vec<(usize, usize)> {
-    let Some(query) = syntax.config.objects() else {
+    let Some(query) = syntax.layers[0].config.objects() else {
         return Vec::new();
     };
     let Some(index) = query.capture_index_for_name(name) else {
@@ -39,7 +39,7 @@ fn captures(syntax: &Syntax, text: &Rope, name: &str) -> Vec<(usize, usize)> {
             .chunks()
             .map(str::as_bytes)
     };
-    let mut matches = cursor.matches(query, syntax.tree.root_node(), provider);
+    let mut matches = cursor.matches(query, syntax.layers[0].tree.root_node(), provider);
     let mut out = Vec::new();
     while let Some(m) = matches.next() {
         out.extend(
@@ -156,7 +156,7 @@ impl SelectionLadder for SyntaxLadder<'_> {
         let (start, end) = (text.char_to_byte(range.0), text.char_to_byte(range.1));
         let mut node = self
             .0
-            .tree
+            .tree()
             .root_node()
             .named_descendant_for_byte_range(start, end)?;
         loop {

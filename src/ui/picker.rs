@@ -403,7 +403,7 @@ impl<T: PickerItem> Picker<T> {
         let highlights = cached.syntax.as_ref().map_or_else(Vec::new, |s| {
             s.highlights(&cached.text, top..top + vis)
                 .into_iter()
-                .map(|h| (h.start, h.end, theme.get(s.scope(h.capture))))
+                .map(|h| (h.start, h.end, theme.get(h.scope)))
                 .collect()
         });
         // Line numbers on the left, if the pane is wide enough.

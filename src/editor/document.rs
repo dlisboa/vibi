@@ -212,7 +212,7 @@ impl Document {
             lsp.changes.push(LspChange::Full);
         }
         if let Some(syntax) = &mut self.syntax {
-            syntax.reparse(&self.text, false);
+            syntax.reparse(&self.text);
         }
     }
 

@@ -16,7 +16,7 @@ task that removes it.
 | `:copen` lists the quickfix items on the message line, not in a window. | Phase 3 |
 | The help window shows `\|tag\|` links with their bars and with line numbers; it is a normal buffer that you can edit. | Phase 3 (help styling) |
 | `<C-o>` does not go back after `<C-]>` in the help. | open |
-| No syntax injections: code in a Markdown fence, JavaScript and CSS in HTML, and the shell text after `RUN` in a Dockerfile are not highlighted. Inline Markdown has its own layer (`docs/syntax.md`). | open |
+| Injections do not cover HTML `style="…"` and `onclick="…"` attributes, or `<script lang="ts">` (it parses as JavaScript). A text over 512 KB has no embedded colors (`docs/syntax.md`). | open |
 | `<Up>` and `<Down>` in insert mode cannot put the cursor after the last char of a longer line. | open |
 | A message stays on the last row until another message or `<Esc>` replaces it. | Phase 3 (message timeout) |
 | `dw` on an empty line deletes nothing. Vim deletes the line break. | open |

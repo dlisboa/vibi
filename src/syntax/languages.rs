@@ -18,7 +18,7 @@ pub struct LanguageConfig {
     parts: Vec<&'static str>,
     query: OnceLock<Option<Query>>,
     objects: OnceLock<Option<Query>>,
-    inline: OnceLock<Option<Query>>,
+    injections: OnceLock<Option<Query>>,
 }
 
 impl std::fmt::Debug for LanguageConfig {
@@ -46,30 +46,18 @@ impl LanguageConfig {
         self.objects.get_or_init(init).as_ref()
     }
 
-    /// The inline grammar of a language that has two layers. Only Markdown
-    /// has one: its block grammar leaves the text of each paragraph to the
-    /// inline grammar.
-    #[cfg(feature = "lang-markdown")]
-    pub fn inline_language(&self) -> Option<Language> {
-        (self.ids[0] == "markdown").then(|| tree_sitter_md::INLINE_LANGUAGE.into())
-    }
-
-    /// The inline grammar of a language that has two layers.
-    #[cfg(not(feature = "lang-markdown"))]
-    pub fn inline_language(&self) -> Option<Language> {
-        None
-    }
-
-    /// The highlight query of the inline grammar, compiled on first use.
-    /// `None` for a language with one layer.
-    pub fn inline_query(&self) -> Option<&Query> {
-        let init = || {
-            let language = self.inline_language()?;
-            Query::new(&language, inline_source(self.ids[0])?).ok()
-        };
-        self.inline.get_or_init(init).as_ref()
+    /// The injections query, compiled on first use. It finds the parts
+    /// of the text that are in another language (`syntax::injections`).
+    /// `None` for a language without one.
+    pub fn injections(&self) -> Option<&Query> {
+        let init = || Query::new(&self.language, injections_source(self.ids[0])?).ok();
+        self.injections.get_or_init(init).as_ref()
     }
 }
+
+/// The id of the inline grammar of Markdown. It is a part of Markdown, not
+/// a language that a buffer can have.
+pub const MARKDOWN_INLINE: &str = "markdown_inline";
 
 /// The source of one entry: ids, grammar and the query parts to join.
 type Source = (&'static [&'static str], Language, Vec<&'static str>);
@@ -83,7 +71,7 @@ static LANGUAGES: LazyLock<Vec<LanguageConfig>> = LazyLock::new(|| {
         parts,
         query: OnceLock::new(),
         objects: OnceLock::new(),
-        inline: OnceLock::new(),
+        injections: OnceLock::new(),
     };
     sources().into_iter().map(config).collect()
 });
@@ -95,7 +83,28 @@ pub fn for_id(id: &str) -> Option<&'static LanguageConfig> {
 
 /// The LSP language ids of all built-in grammars.
 pub fn ids() -> impl Iterator<Item = &'static str> {
-    LANGUAGES.iter().flat_map(|l| l.ids.iter().copied())
+    (LANGUAGES.iter().flat_map(|l| l.ids.iter().copied())).filter(|&id| id != MARKDOWN_INLINE)
+}
+
+/// The language id for a short name: a fence info string, a file type
+/// alias. Other names come back as they are.
+pub fn canonical_name(name: &str) -> &str {
+    match name {
+        "rs" => "rust",
+        "py" => "python",
+        "js" => "javascript",
+        "ts" => "typescript",
+        "tsx" => "typescriptreact",
+        "sh" | "bash" | "zsh" => "shellscript",
+        "md" => "markdown",
+        "yml" => "yaml",
+        other => other,
+    }
+}
+
+/// The grammar for the language that an injections query names.
+pub fn for_injection(name: &str) -> Option<&'static LanguageConfig> {
+    for_id(canonical_name(name))
 }
 
 #[allow(
@@ -118,11 +127,7 @@ fn sources() -> Vec<Source> {
         vec![tree_sitter_toml_ng::HIGHLIGHTS_QUERY],
     ));
     #[cfg(feature = "lang-markdown")]
-    out.push((
-        &["markdown"],
-        tree_sitter_md::LANGUAGE.into(),
-        vec![tree_sitter_md::HIGHLIGHT_QUERY_BLOCK],
-    ));
+    out.extend(markdown());
     #[cfg(feature = "lang-json")]
     out.push((
         &["json"],
@@ -202,6 +207,24 @@ fn sources() -> Vec<Source> {
     out
 }
 
+/// Markdown is two grammars: blocks, and the text inside them. The block
+/// grammar injects the inline one.
+#[cfg(feature = "lang-markdown")]
+fn markdown() -> [Source; 2] {
+    [
+        (
+            &["markdown"],
+            tree_sitter_md::LANGUAGE.into(),
+            vec![tree_sitter_md::HIGHLIGHT_QUERY_BLOCK],
+        ),
+        (
+            &[MARKDOWN_INLINE],
+            tree_sitter_md::INLINE_LANGUAGE.into(),
+            vec![tree_sitter_md::HIGHLIGHT_QUERY_INLINE],
+        ),
+    ]
+}
+
 #[cfg(feature = "lang-javascript")]
 fn javascript() -> Source {
     let parts = vec![
@@ -241,13 +264,21 @@ fn typescript() -> [Source; 2] {
     ]
 }
 
-/// The highlight query of the inline grammar of the language `id`.
-fn inline_source(id: &str) -> Option<&'static str> {
-    match id {
+/// The injections query of the grammar whose first id is `id`. The
+/// queries come from the grammar crates. Rust and Lua ship one too, but it
+/// makes a layer of each macro body for little gain.
+fn injections_source(id: &str) -> Option<&'static str> {
+    Some(match id {
+        #[cfg(feature = "lang-html")]
+        "html" => tree_sitter_html::INJECTIONS_QUERY,
         #[cfg(feature = "lang-markdown")]
-        "markdown" => Some(tree_sitter_md::HIGHLIGHT_QUERY_INLINE),
-        _ => None,
-    }
+        "markdown" => tree_sitter_md::INJECTION_QUERY_BLOCK,
+        #[cfg(feature = "lang-javascript")]
+        "javascript" | "typescript" | "typescriptreact" => tree_sitter_javascript::INJECTIONS_QUERY,
+        #[cfg(feature = "lang-dockerfile")]
+        "dockerfile" => tree_sitter_containerfile::INJECTIONS_QUERY,
+        _ => return None,
+    })
 }
 
 /// The Ruby query without its two catch-all patterns. The first marks

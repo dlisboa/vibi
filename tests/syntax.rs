@@ -16,7 +16,7 @@ fn scope_at(syntax: &Syntax, text: &Rope, pos: usize) -> Option<String> {
         .iter()
         .rev()
         .find(|h| h.start <= pos && pos < h.end)
-        .map(|h| syntax.scope(h.capture).to_string())
+        .map(|h| h.scope.to_string())
 }
 
 #[test]

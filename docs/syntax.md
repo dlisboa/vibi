@@ -11,6 +11,7 @@ Document::open ──▶ detect(rules, path, first line) ──▶ Document::set
 Document::apply(cs) ──▶ Syntax::update(cs, old text): InputEdits, then an incremental parse
 undo, redo, reload ──▶ Syntax::reparse(text) from nothing
 editor_view::render ──▶ Syntax::highlights(text, visible lines) ──▶ Theme::get(scope) ──▶ cells
+Document::apply also updates the child layers (below).
 ```
 
 ## Parsing
@@ -22,25 +23,56 @@ editor_view::render ──▶ Syntax::highlights(text, visible lines) ──▶ 
   colors".
 - Each query compiles on the first use of its language (`LanguageConfig::query`).
 
-## Markdown: two layers
+## Embedded languages: layers
 
-The Markdown grammar is two grammars. The block grammar (`tree-sitter-md`) finds headings, lists and
-code blocks. In each paragraph and heading it makes an `inline` node and stops. The inline grammar
-reads the text of those nodes: code spans, emphasis, strong text and links. Code: `src/syntax/inline.rs`.
+A document can hold more than one language. `Syntax` keeps a list of **layers**. Layer 0 is the
+tree of the document's language. Each other layer is the tree of one embedded region, with its own
+grammar. Code: `src/syntax/layers.rs`, `injections.rs`, `highlight.rs`. Decision: ADR
+[0017](adr/0017-injections.md).
 
-1. After each parse of the block tree, `Inline::reparse` collects the byte ranges of all `inline`
-   nodes.
-2. The inline parser gets the ranges with `set_included_ranges` and parses the whole rope. It sees
-   only those ranges, so its byte offsets are those of the whole text.
-3. `Syntax::highlights` runs the inline query on the inline tree and joins the captures. Their
-   indices start after those of the block query (`Syntax::scope` knows the split). On an equal
-   span the inline layer is painted last.
+```text
+layer 0  html         the whole file
+layer 1  css          the text of <style>
+layer 1  javascript   the text of <script>
+```
 
-The inline tree parses again from nothing after each edit, because the ranges move. A text over
-512 KB (`inline::MAX_BYTES`) has no inline layer: headings and blocks still have colors.
+The injections query of a grammar finds the regions. A child parser gets the region with
+`set_included_ranges` and reads the whole rope, so its byte offsets are those of the whole text.
+The child layers are searched in turn, so injections nest (Markdown → HTML → JavaScript), to a
+depth of 4 (`MAX_DEPTH`).
 
-The queries of the grammar crate use the names of Neovim. `Syntax::scope` maps them to the
-`markup.*` scopes of the theme (`docs/themes.md`).
+| Host | Regions |
+|---|---|
+| HTML | `<style>` as CSS, `<script>` as JavaScript |
+| Markdown | fences (by their info string), HTML blocks, front matter, inline text |
+| JavaScript, TypeScript, TSX | tagged templates (`` html`…` ``), by the name of the tag |
+| Dockerfile | `RUN` commands and heredocs |
+
+Rust and Lua ship an injections query too. vibi does not use them: the Rust one makes a layer of
+each macro body. A region whose language has no grammar gives no layer.
+
+The queries follow the tree-sitter names `@injection.content`, `@injection.language`,
+`injection.include-children` and `injection.combined`. One difference: `injection.combined` joins
+only the contents that have the same parent node (the parts of one template literal), not all the
+matches in the file.
+
+**Markdown** is two grammars. The block grammar (`tree-sitter-md`) finds headings, lists and code
+blocks. In each paragraph and heading it makes an `inline` node and stops. The block injections
+query gives each of those nodes to the inline grammar (`markdown_inline`), which finds code spans,
+emphasis, strong text and links. `markdown_inline` is not a filetype.
+
+**Updates.** After an edit, `layers::rebuild` runs the injections queries again. A region takes the
+old tree of the same grammar at the same start byte:
+
+- no edit touches the region: keep the tree, with no parse;
+- else: parse incrementally from the old tree. The inline grammar of Markdown parses from nothing,
+  because it gives wrong trees from an old tree.
+
+A text over 512 KB (`MAX_INJECTED_BYTES`) has no child layers: the query reads the whole tree after
+each edit.
+
+**Paint order.** A deeper layer paints over its host. A child layer paints only inside its
+included ranges.
 
 ## Help windows
 
@@ -113,12 +145,13 @@ compares the incremental tree with a fresh parse after each one.
 
 ## Highlights
 
-`Syntax::highlights(text, lines)` runs the query on the byte range of the visible lines and returns
-spans in **paint order**: wider spans first, so that an inner node (an escape in a string) is painted
+`Syntax::highlights(text, lines)` runs the query of each layer on the byte range of the visible
+lines and returns spans in **paint order**: outer layers first; in one layer, wider spans first, so
+that an inner node (an escape in a string) is painted
 over its parent; for equal spans, the earlier pattern last, because the first pattern in a query
 file wins.
 
-`editor_view` maps each span's capture name to a style with `Theme::get` (with parent fallback,
+`editor_view` maps each span's scope to a style with `Theme::get` (with parent fallback,
 `function.method` → `function`) and paints the foreground before the cursor line, selection and
 search layers. A span that crosses lines is clipped to each line.
 

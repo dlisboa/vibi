@@ -7,6 +7,10 @@
 //! editor_view ──▶ Syntax::highlights(text, visible lines) ──▶ Theme::get(scope)
 //! ```
 //!
+//! A document can hold more than one language (`layers`): CSS and
+//! JavaScript in HTML, a fence in Markdown. The injections query of each
+//! grammar finds them (`injections`).
+//!
 //! Positions in vibi are char indices; tree-sitter uses bytes. `update`
 //! converts each edit of the changeset with the old and new rope. The
 //! parser reads the rope chunk by chunk, so no `String` copy is made.
@@ -14,47 +18,53 @@
 //! Parsing runs on the main thread. A file over `MAX_BYTES` gets no
 //! syntax tree.
 
-mod inline;
+mod highlight;
+mod injections;
 pub mod languages;
+mod layers;
 pub mod objects;
 
 use std::ops::Range;
 
 use ropey::Rope;
-use tree_sitter::{InputEdit, Parser, Point, QueryCursor, StreamingIterator, Tree};
+use tree_sitter::{InputEdit, Parser, Point, Tree};
 
 use crate::core::changeset::{ChangeSet, Op};
-use languages::{LanguageConfig, for_id};
+pub use highlight::canonical_scope;
+use languages::{MARKDOWN_INLINE, for_id};
+use layers::Layer;
+pub use layers::MAX_INJECTED_BYTES;
 
 /// The largest file that gets a syntax tree (5 MB).
 pub const MAX_BYTES: usize = 5 << 20;
 
-/// The syntax tree of one document.
+/// The syntax trees of one document: its language and those inside it.
 pub struct Syntax {
-    config: &'static LanguageConfig,
     parser: Parser,
-    tree: Tree,
-    /// The second layer of Markdown, `None` for the other languages.
-    inline: Option<inline::Inline>,
+    /// The parser of the embedded layers.
+    child: Parser,
+    /// The layer of the document's language first (`layers`).
+    layers: Vec<Layer>,
 }
 
 impl std::fmt::Debug for Syntax {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Syntax")
-            .field("language", &self.config.ids)
+            .field("language", &self.layers[0].config.ids)
+            .field("layers", &self.layers.len())
             .finish_non_exhaustive()
     }
 }
 
-/// One highlighted span, in chars. `capture` names the scope (`scope`).
+/// One highlighted span, in chars.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Highlight {
     /// The first char.
     pub start: usize,
     /// The char after the last one.
     pub end: usize,
-    /// The capture index in the query.
-    pub capture: u32,
+    /// The theme scope: `keyword`, `function.method`.
+    pub scope: &'static str,
 }
 
 impl Syntax {
@@ -76,125 +86,86 @@ impl Syntax {
             crate::startup::mark(&format!("syntax: {language} text parsed"));
         }
         let mut syntax = Syntax {
-            config,
             parser,
-            tree,
-            inline: inline::Inline::new(config),
+            child: Parser::new(),
+            layers: vec![Layer {
+                config,
+                depth: 0,
+                tree,
+            }],
         };
-        syntax.reparse_inline(text);
+        layers::rebuild(&mut syntax.layers, &mut syntax.child, text, &[]);
         Some(syntax)
     }
 
-    /// Apply `cs` (which changed `old` into `new`) to the tree, and parse
-    /// again from the old tree.
+    /// Apply `cs` (which changed `old` into `new`) to the trees, and parse
+    /// again from the old trees.
     pub fn update(&mut self, cs: &ChangeSet, old: &Rope, new: &Rope) {
         for edit in input_edits(cs, old) {
-            self.tree.edit(&edit);
-        }
-        self.reparse(new, true);
-    }
-
-    /// Parse `text` again: from the old tree if `incremental`, else from
-    /// nothing (after undo and redo, which have no single changeset).
-    pub fn reparse(&mut self, text: &Rope, incremental: bool) {
-        let old = incremental.then_some(&self.tree);
-        if let Some(tree) = parse_rope(&mut self.parser, text, old) {
-            self.tree = tree;
-        }
-        self.reparse_inline(text);
-    }
-
-    /// Parse the second layer again, from the new block tree.
-    fn reparse_inline(&mut self, text: &Rope) {
-        if let Some(inline) = &mut self.inline {
-            inline.reparse(&self.tree, text);
-        }
-    }
-
-    /// The highlights on `lines`, in paint order: wider spans first, so that
-    /// an inner span (an escape in a string) is painted over its parent;
-    /// for the same span, the inline layer of Markdown last, and then the
-    /// earlier pattern of the query last, because it wins.
-    ///
-    /// The captures of the inline layer have the indices after those of
-    /// the main query (see `scope`).
-    pub fn highlights(&self, text: &Rope, lines: Range<usize>) -> Vec<Highlight> {
-        let last = text.len_lines();
-        let start = text.line_to_byte(lines.start.min(last));
-        let end = text.line_to_byte(lines.end.min(last));
-        let mut found = Vec::new();
-        if let Some(query) = self.config.query() {
-            let root = self.tree.root_node();
-            collect(query, root, text, start..end, 0, &mut found);
-        }
-        if let Some((query, tree)) = self.inline_layer() {
-            let offset = self.main_names().len();
-            let before = found.len();
-            collect(query, tree.root_node(), text, start..end, 1, &mut found);
-            for span in &mut found[before..] {
-                span.capture += u32::try_from(offset).unwrap_or(0);
+            for layer in &mut self.layers {
+                layer.tree.edit(&edit);
             }
         }
-        found.sort_by_key(|f| {
-            (
-                std::cmp::Reverse(f.end - f.start),
-                f.layer,
-                std::cmp::Reverse(f.pattern),
-            )
-        });
-        found
-            .into_iter()
-            .map(|f| Highlight {
-                start: f.start,
-                end: f.end,
-                capture: f.capture,
-            })
-            .collect()
+        if let Some(tree) = parse_rope(&mut self.parser, new, Some(&self.layers[0].tree)) {
+            self.layers[0].tree = tree;
+        }
+        let changed = changed_bytes(cs, new);
+        layers::rebuild(&mut self.layers, &mut self.child, new, &changed);
     }
 
-    /// The query and the tree of the inline layer, if there is one.
-    fn inline_layer(&self) -> Option<(&tree_sitter::Query, &Tree)> {
-        let tree = self.inline.as_ref()?.tree()?;
-        Some((self.config.inline_query()?, tree))
+    /// Parse `text` again from nothing (after undo and redo, which have no
+    /// single changeset).
+    pub fn reparse(&mut self, text: &Rope) {
+        if let Some(tree) = parse_rope(&mut self.parser, text, None) {
+            self.layers[0].tree = tree;
+        }
+        self.layers.truncate(1);
+        layers::rebuild(&mut self.layers, &mut self.child, text, &[]);
     }
 
-    /// The capture names of the main query.
-    fn main_names(&self) -> &'static [&'static str] {
-        self.config.query().map_or(&[][..], |q| q.capture_names())
+    /// The highlights on `lines`, in paint order: the layers from the
+    /// outside in; in one layer wider spans first, so that an inner span
+    /// (an escape in a string) is painted over its parent; for the same
+    /// span, the earlier pattern of the query last, because it wins.
+    pub fn highlights(&self, text: &Rope, lines: Range<usize>) -> Vec<Highlight> {
+        highlight::highlights(&self.layers, text, lines)
     }
 
-    /// The scope name of a capture: `keyword`, `function.method`. The
-    /// names of Neovim (`text.title`) become the names of vibi
-    /// (`markup.heading`).
-    pub fn scope(&self, capture: u32) -> &'static str {
-        let main = self.main_names();
-        let Ok(i) = usize::try_from(capture) else {
-            return "";
-        };
-        let name = match i.checked_sub(main.len()) {
-            None => main.get(i).copied(),
-            Some(j) => self
-                .config
-                .inline_query()
-                .and_then(|q| q.capture_names().get(j).copied()),
-        };
-        name.map_or("", canonical_scope)
+    /// The embedded language at char `pos`: the id of the deepest layer
+    /// there. `None` if `pos` is in the document's own language.
+    pub fn embedded_language(&self, text: &Rope, pos: usize) -> Option<&'static str> {
+        let layer = self.layer_at(text, pos);
+        (layer.depth > 0).then(|| layer.config.ids[0])
     }
 
-    /// The tree as an S-expression, for tests.
+    /// The deepest layer that holds char `pos`. The inline layers of
+    /// Markdown do not count: they are a part of Markdown.
+    fn layer_at(&self, text: &Rope, pos: usize) -> &Layer {
+        let byte = text.char_to_byte(pos.min(text.len_chars()));
+        (self.layers.iter().rev())
+            .find(|l| l.config.ids[0] != MARKDOWN_INLINE && l.contains(byte))
+            .unwrap_or(&self.layers[0])
+    }
+
+    /// The trees as S-expressions, one line for each layer, for tests.
     pub fn sexp(&self) -> String {
-        self.tree.root_node().to_sexp()
+        let lines: Vec<String> = (self.layers.iter())
+            .map(|l| format!("{} {}", l.config.ids[0], l.tree.root_node().to_sexp()))
+            .collect();
+        lines.join("\n")
     }
 
-    /// The tree.
+    /// The tree of the document's language.
     pub fn tree(&self) -> &Tree {
-        &self.tree
+        &self.layers[0].tree
     }
 
-    /// True if char position `pos` sits strictly inside a string literal node.
+    /// True if char position `pos` sits strictly inside a string literal
+    /// node of the language at `pos`.
     pub fn is_in_string(&self, text: &Rope, pos: usize) -> bool {
         let byte = text.char_to_byte(pos.min(text.len_chars()));
-        let mut node = self.tree.root_node().descendant_for_byte_range(byte, byte);
+        let root = self.layer_at(text, pos).tree.root_node();
+        let mut node = root.descendant_for_byte_range(byte, byte);
         while let Some(n) = node {
             let kind = n.kind();
             if kind.contains("string")
@@ -210,68 +181,23 @@ impl Syntax {
     }
 }
 
-/// One capture found by a query, in chars. `layer` is 0 for the main tree
-/// and 1 for the inline tree.
-struct Found {
-    start: usize,
-    end: usize,
-    layer: u8,
-    pattern: usize,
-    capture: u32,
-}
-
-/// Add the captures of `query` in `bytes` to `out`.
-fn collect(
-    query: &tree_sitter::Query,
-    root: tree_sitter::Node,
-    text: &Rope,
-    bytes: Range<usize>,
-    layer: u8,
-    out: &mut Vec<Found>,
-) {
-    let mut cursor = QueryCursor::new();
-    cursor.set_byte_range(bytes);
-    let provider = |node: tree_sitter::Node| {
-        text.byte_slice(node.byte_range())
-            .chunks()
-            .map(str::as_bytes)
-    };
-    let mut matches = cursor.matches(query, root, provider);
-    while let Some(m) = matches.next() {
-        for c in m.captures() {
-            if is_hint(query.capture_names()[c.index as usize]) {
+/// The byte spans of `new` that `cs` wrote. A deletion is an empty span.
+fn changed_bytes(cs: &ChangeSet, new: &Rope) -> Vec<(usize, usize)> {
+    let mut at = 0;
+    let mut out = Vec::new();
+    for op in cs.ops() {
+        let len = match op {
+            Op::Retain(n) => {
+                at += n;
                 continue;
             }
-            let range = c.node.byte_range();
-            out.push(Found {
-                start: text.byte_to_char(range.start),
-                end: text.byte_to_char(range.end),
-                layer,
-                pattern: m.pattern_index,
-                capture: c.index,
-            });
-        }
+            Op::Delete(_) => 0,
+            Op::Insert(s) => s.chars().count(),
+        };
+        out.push((new.char_to_byte(at), new.char_to_byte(at + len)));
+        at += len;
     }
-}
-
-/// A capture that is a hint for other tools (spell checking), not a color.
-fn is_hint(name: &str) -> bool {
-    matches!(name, "spell" | "nospell")
-}
-
-/// The vibi scope for a capture name. The Markdown queries of the grammar
-/// crate use the names of Neovim.
-pub fn canonical_scope(name: &'static str) -> &'static str {
-    match name {
-        "text.title" => "markup.heading",
-        "text.literal" => "markup.raw",
-        "text.emphasis" => "markup.italic",
-        "text.strong" => "markup.bold",
-        "text.reference" => "markup.link",
-        "text.uri" => "markup.link.url",
-        "escape" => "string.escape",
-        other => other,
-    }
+    out
 }
 
 /// Parse `text`, reading it chunk by chunk.
