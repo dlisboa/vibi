@@ -370,21 +370,21 @@ fn filter_prompt(editor: &mut Editor, range: OpRange) {
 /// Without a server, reflow at once.
 fn format_range(editor: &mut Editor, range: OpRange) {
     if !editor.has_lsp() {
-        return reflow_range(editor, range, None);
+        return reflow_range(editor, range);
     }
     let request = LspRequest::Format(Some((range.start, range.end)));
     editor.lsp_requests.push(request);
 }
 
-/// Reflow the whole lines that `range` touches, to `width`,
-/// `Options::text_width`, or `DEFAULT_TEXT_WIDTH`.
-pub fn reflow_range(editor: &mut Editor, range: OpRange, width: Option<usize>) {
+/// Reflow the whole lines that `range` touches.
+pub fn reflow_range(editor: &mut Editor, range: OpRange) {
     let (first, last) = range.lines(&editor.current().1.text).into_inner();
-    reflow_lines(editor, first, last, width);
+    reflow_lines(editor, first, last, None);
 }
 
-/// Reflow lines `first..=last` as one undo step. Move the cursor to the first
-/// non-blank char of `first`.
+/// Reflow lines `first..=last` as one undo step, to `width`,
+/// `Options::text_width`, or `DEFAULT_TEXT_WIDTH`. Move the cursor to the
+/// first non-blank char of `first`.
 pub fn reflow_lines(editor: &mut Editor, first: usize, last: usize, width: Option<usize>) {
     let opts = &editor.config.options;
     let max_width = width

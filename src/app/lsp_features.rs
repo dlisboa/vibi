@@ -269,7 +269,7 @@ impl<B: Backend> App<B> {
                 end,
                 linewise: true,
             };
-            return reflow_range(&mut self.editor, range, None);
+            return reflow_range(&mut self.editor, range);
         };
         let pending = PendingRequest {
             kind: RequestKind::Format,
