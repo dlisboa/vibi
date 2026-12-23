@@ -7,7 +7,7 @@ use super::operators::{operate, operate_lines};
 use super::{Context, Operator, first_non_blank_at};
 use crate::command;
 use crate::core::case::{Case, change_case};
-use crate::core::changeset::{Assoc, ChangeSet, Edit};
+use crate::core::changeset::Edit;
 use crate::core::cursor::{Cursor, Cursors};
 use crate::core::motion::Motion;
 use crate::core::position::{
@@ -410,28 +410,30 @@ fn edit_each(
     edit: impl Fn(&ropey::Rope, usize, usize) -> Option<(Edit, usize)>,
 ) {
     let (view, doc) = editor.current_mut();
-    let primary = view.cursors.primary_index();
-    let planned: Vec<(Edit, usize, bool)> = view
-        .cursors
-        .iter()
-        .enumerate()
-        .filter_map(|(i, c)| {
-            let (e, offset) = edit(&doc.text, i, c.pos.min(doc.text.len_chars()))?;
-            Some((e, offset, i == primary))
-        })
-        .collect();
-    if planned.is_empty() {
+    let (mut edits, mut offsets, mut primary) = (Vec::new(), Vec::new(), 0);
+    for (i, cursor) in view.cursors.iter().enumerate() {
+        let pos = cursor.pos.min(doc.text.len_chars());
+        let Some((edit, offset)) = edit(&doc.text, i, pos) else {
+            continue;
+        };
+        if i == view.cursors.primary_index() {
+            primary = edits.len();
+        }
+        edits.push(edit);
+        offsets.push(offset);
+    }
+    if edits.is_empty() {
         editor.failed = true;
         return;
     }
-    let edits: Vec<Edit> = planned.iter().map(|(e, _, _)| e.clone()).collect();
-    let cs = ChangeSet::from_edits(doc.text.len_chars(), edits);
-    doc.apply(cs.clone(), &mut view.cursors);
-    let positions: Vec<(usize, bool)> = planned
+    let starts: Vec<usize> = edits.iter().map(|edit| edit.start).collect();
+    let starts = doc.apply_edits_and_map(edits, &mut view.cursors, &starts);
+    let positions: Vec<usize> = starts
         .iter()
-        .map(|(e, offset, p)| (cs.map_pos(e.start, Assoc::Before) + offset, *p))
+        .zip(offsets)
+        .map(|(start, offset)| clamp_normal(&doc.text, start + offset))
         .collect();
-    super::multi_ops::set_cursors(editor, &positions, false);
+    view.cursors = Cursors::from_positions(&positions, primary);
 }
 
 /// `p`/`P` with several cursors: each cursor pastes its own part if the

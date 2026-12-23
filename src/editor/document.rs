@@ -198,6 +198,21 @@ impl Document {
         self.apply(ChangeSet::from_edits(self.text.len_chars(), edits), cursors);
     }
 
+    /// Apply `edits` as `apply_edits` does. Return where each of `positions`
+    /// is after the change: at an insert, before the new text.
+    pub fn apply_edits_and_map(
+        &mut self,
+        edits: impl IntoIterator<Item = Edit>,
+        cursors: &mut Cursors,
+        positions: &[usize],
+    ) -> Vec<usize> {
+        let cs = ChangeSet::from_edits(self.text.len_chars(), edits);
+        let map = |&pos: &usize| cs.map_pos(pos, Assoc::Before);
+        let mapped = positions.iter().map(map).collect();
+        self.apply(cs, cursors);
+        mapped
+    }
+
     /// Map the marks and tracked positions through `cs`, and log it for
     /// the other views.
     fn map_positions(&mut self, cs: &ChangeSet) {

@@ -63,7 +63,7 @@ Because the char is in the `Resolved` command, `.` repeats the surround with the
 
 ## Edits
 
-Each command builds one changeset for all cursors (`multi_ops::apply`), so it is one undo step.
+Each command builds one changeset for all cursors (`Document::apply_edits_and_map`), so it is one undo step.
 `ds` and `cs` look up the delimiters at each cursor, sort them and drop duplicates. If one cursor
 has no delimiters, nothing changes. The cursors go to the start of each open delimiter.
 

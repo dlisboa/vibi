@@ -12,13 +12,12 @@
 
 use super::Operator;
 use super::insert::begin_insert;
-use super::multi_ops::run_ranges;
 use super::operators::{run_operator, yank_text};
 use crate::command;
 use crate::core::case::{Case, change_case};
 use crate::core::changeset::Edit;
 use crate::core::cursor::{Cursor, Cursors};
-use crate::core::op_range::OpRange;
+use crate::core::op_range::{OpRange, OpRanges};
 use crate::core::position::{clamp_normal, line_end_char};
 use crate::core::selection::{Span, VisualKind, block_columns, selection_spans};
 use crate::core::textobject::TextObject;
@@ -241,32 +240,25 @@ fn operator(editor: &mut Editor, op: Operator) {
     }
     let ranges = selection_ranges(editor);
     exit(editor);
-    run_ranges(editor, op, ranges);
+    run_operator(editor, op, ranges);
 }
 
-/// The range of each cursor's selection, with a flag for the primary one.
-pub(super) fn selection_ranges(editor: &Editor) -> Vec<(OpRange, bool)> {
+/// The range of each cursor's selection.
+pub(super) fn selection_ranges(editor: &Editor) -> OpRanges {
     let kind = match editor.mode {
         Mode::Visual(kind) => kind,
         _ => VisualKind::Char,
     };
     let (view, doc) = editor.current();
     let tab = doc.effective_tab_width(&editor.config.options);
-    let primary = view.cursors.primary_index();
-    let spans = view.cursors.iter().enumerate().filter_map(|(i, cursor)| {
+    OpRanges::of_cursors(&view.cursors, |cursor| {
         let spans = selection_spans(&doc.text, cursor, kind, tab);
-        let span = spans.first()?;
-        let linewise = kind == VisualKind::Line;
-        Some((
-            OpRange {
-                start: span.start,
-                end: span.end,
-                linewise,
-            },
-            i == primary,
-        ))
-    });
-    spans.collect()
+        spans.first().map(|span| OpRange {
+            start: span.start,
+            end: span.end,
+            linewise: kind == VisualKind::Line,
+        })
+    })
 }
 
 /// An operator that always acts on whole lines (`>`, `<`, `=`): the
@@ -274,15 +266,12 @@ pub(super) fn selection_ranges(editor: &Editor) -> Vec<(OpRange, bool)> {
 fn lines_operator(editor: &mut Editor, op: Operator) {
     let (_, spans) = take_selection(editor);
     if let (Some(first), Some(last)) = (spans.first(), spans.last()) {
-        run_operator(
-            editor,
-            op,
-            OpRange {
-                start: first.start,
-                end: last.end.max(first.start + 1),
-                linewise: true,
-            },
-        );
+        let range = OpRange {
+            start: first.start,
+            end: last.end.max(first.start + 1),
+            linewise: true,
+        };
+        run_operator(editor, op, OpRanges::single(range));
     }
 }
 
@@ -291,8 +280,8 @@ fn block_operator(editor: &mut Editor, op: Operator, spans: &[Span]) {
     let Some(top) = spans.first().map(|s| s.start) else {
         return;
     };
-    if matches!(op, Operator::Yank | Operator::Delete | Operator::Change) {
-        store_block(editor, op, spans);
+    if let Some(kind) = op.yank_kind() {
+        store_block(editor, kind, spans);
     }
     let (view, doc) = editor.current_mut();
     if op == Operator::Change {
@@ -316,17 +305,12 @@ fn block_operator(editor: &mut Editor, op: Operator, spans: &[Span]) {
 }
 
 /// Store the text of a block in the register: one line per span.
-fn store_block(editor: &mut Editor, op: Operator, spans: &[Span]) {
+fn store_block(editor: &mut Editor, kind: YankKind, spans: &[Span]) {
     let text = &editor.current().1.text;
     let lines: Vec<String> = spans
         .iter()
         .map(|s| text.slice(s.start..s.end).to_string())
         .collect();
-    let kind = if op == Operator::Yank {
-        YankKind::Yank
-    } else {
-        YankKind::Delete
-    };
     let yank = Yank {
         parts: Vec::new(),
         text: lines.join("\n"),
@@ -390,15 +374,10 @@ fn block_cursors(editor: &mut Editor, append: bool) {
 /// primary. If a history step is already open (block `c`), the insert
 /// joins it.
 fn insert_at_columns(editor: &mut Editor, positions: &[usize]) {
-    let Some(&first) = positions.first() else {
+    if positions.is_empty() {
         return;
-    };
-    let mut cursors = Cursors::single(first);
-    for &pos in &positions[1..] {
-        cursors.push(Cursor::at(pos));
     }
-    cursors.normalize();
-    editor.current_mut().0.cursors = cursors;
+    editor.current_mut().0.cursors = Cursors::from_positions(positions, 0);
     begin_insert(editor, 1, String::new());
     if let Some(session) = editor.insert.as_mut() {
         session.collapse_on_exit = true;

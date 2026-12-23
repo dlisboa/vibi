@@ -14,7 +14,7 @@ use std::ops::RangeInclusive;
 use ropey::Rope;
 
 use super::chars::{char_class, is_blank};
-use super::cursor::Cursor;
+use super::cursor::{Cursor, Cursors};
 use super::motion::{Motion, MotionCtx, MotionKind, MotionResult, apply_motion};
 use super::position::{line_end_char, next_line_start, visible_line};
 
@@ -53,6 +53,68 @@ impl OpRange {
     pub fn lines(&self, text: &Rope) -> RangeInclusive<usize> {
         let last_char = self.end.saturating_sub(1).max(self.start);
         text.char_to_line(self.start)..=visible_line(text, last_char)
+    }
+}
+
+/// The ranges of an operator, one for each cursor that has one, in the order
+/// of the cursors.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpRanges {
+    /// The ranges.
+    pub list: Vec<OpRange>,
+    /// The index of the range of the primary cursor.
+    pub primary: usize,
+}
+
+impl OpRanges {
+    /// One range.
+    pub fn single(range: OpRange) -> Self {
+        Self {
+            list: vec![range],
+            primary: 0,
+        }
+    }
+
+    /// The range that `range_of` gives for each cursor. If the primary
+    /// cursor has none, the first range is the primary one.
+    pub fn of_cursors(cursors: &Cursors, range_of: impl Fn(&Cursor) -> Option<OpRange>) -> Self {
+        let mut list = Vec::new();
+        let mut primary = 0;
+        for (i, cursor) in cursors.iter().enumerate() {
+            let Some(range) = range_of(cursor) else {
+                continue;
+            };
+            if i == cursors.primary_index() {
+                primary = list.len();
+            }
+            list.push(range);
+        }
+        Self { list, primary }
+    }
+
+    /// The ranges sorted by start, without each range that overlaps the one
+    /// before it. The range before a dropped primary range becomes the
+    /// primary one.
+    #[must_use]
+    pub fn without_overlaps(self) -> Self {
+        let mut ranges: Vec<(usize, OpRange)> = self.list.into_iter().enumerate().collect();
+        ranges.sort_by_key(|(_, range)| range.start);
+        let mut list: Vec<OpRange> = Vec::new();
+        let mut primary = 0;
+        for (i, range) in ranges {
+            if list.last().is_none_or(|last| range.start >= last.end) {
+                list.push(range);
+            }
+            if i == self.primary {
+                primary = list.len() - 1;
+            }
+        }
+        Self { list, primary }
+    }
+
+    /// The start of each range.
+    pub fn starts(&self) -> Vec<usize> {
+        self.list.iter().map(|range| range.start).collect()
     }
 }
 
@@ -145,6 +207,34 @@ mod tests {
         assert_eq!(OpRange::chars(1, 4).lines(&text), 0..=1);
         assert_eq!(OpRange::chars(4, 4).lines(&text), 1..=1, "an empty range");
         assert_eq!(OpRange::whole_lines(&text, 1, 2).lines(&text), 1..=2);
+    }
+
+    #[test]
+    fn a_dropped_primary_range_goes_to_the_range_before_it() {
+        let ranges = OpRanges {
+            list: vec![
+                OpRange::chars(0, 4),
+                OpRange::chars(4, 9),
+                OpRange::chars(6, 8),
+            ],
+            primary: 2,
+        };
+        let kept = ranges.without_overlaps();
+        assert_eq!(kept.list, vec![OpRange::chars(0, 4), OpRange::chars(4, 9)]);
+        assert_eq!(kept.primary, 1);
+    }
+
+    #[test]
+    fn ranges_without_overlaps_are_sorted() {
+        let cursors = Cursors::from_positions(&[3, 5, 8], 1);
+        let mirrored = |cursor: &Cursor| {
+            let start = 10 - cursor.pos;
+            (cursor.pos > 3).then_some(OpRange::chars(start, start + 1))
+        };
+        let ranges = OpRanges::of_cursors(&cursors, mirrored);
+        assert_eq!((ranges.starts(), ranges.primary), (vec![5, 2], 0));
+        let ranges = ranges.without_overlaps();
+        assert_eq!((ranges.starts(), ranges.primary), (vec![2, 5], 1));
     }
 
     #[test]

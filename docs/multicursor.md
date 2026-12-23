@@ -1,6 +1,6 @@
 # Multiple cursors
 
-Code: `src/core/cursor.rs`, `src/commands/multicursor.rs`, `src/commands/multi_ops.rs`,
+Code: `src/core/cursor.rs`, `src/commands/multicursor.rs`, `src/commands/operators.rs`,
 `src/commands/edit.rs` (`edit_each`, `paste_each`, `join`), `src/commands/insert.rs`.
 
 A view holds a `Cursors` value: a list of `Cursor`s and the index of the **primary** cursor. The
@@ -35,16 +35,18 @@ act on the newest selection.
 
 ## Operators
 
-`operators::operate` computes one `OpRange` per cursor, then calls `multi_ops::run_ranges`:
+`operators::operate` computes one `OpRange` per cursor (`OpRanges::of_cursors`), then calls
+`operators::run_operator`:
 
 ```
 cursors        ranges                      one changeset           cursors after
  |foo |bar  →  [0,4) [4,8)  → drop overlaps → Delete 4, Delete 4 → map start of each range
 ```
 
-- With one range, `run_ranges` calls `run_operator`, the single-cursor path.
-- A range that overlaps the range before it is dropped.
-- `!` (filter) acts on the primary range only. A shell command per cursor is not useful.
+- One cursor is a list of one range. The code is the same for one and for several ranges. The module
+  doc of `operators.rs` lists the few differences.
+- `OpRanges::without_overlaps` sorts the ranges and drops a range that overlaps the range before it.
+- `!` (filter) and `gq` act on the primary range only. A shell command per cursor is not useful.
 - Visual `d c y ~ u U` use the selection of each cursor (`visual::selection_ranges`). Block
   selections keep their own path (`block_operator`).
 - `J` joins at each cursor, top down, in one step. Cursors on lines that an earlier join already

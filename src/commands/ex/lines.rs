@@ -16,7 +16,7 @@ use crate::commands::Operator;
 use crate::commands::operators::{run_operator, yank_text};
 use crate::core::changeset::Edit;
 use crate::core::cursor::Cursor;
-use crate::core::op_range::OpRange;
+use crate::core::op_range::{OpRange, OpRanges};
 use crate::core::position::{last_line, line_end_char, line_text};
 use crate::core::search::{Pattern, matches_in_line};
 use crate::editor::register::YankKind;
@@ -159,7 +159,7 @@ fn del(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
     let lines = args.lines(editor);
     let range = OpRange::whole_lines(&editor.current().1.text, lines.start, lines.end);
     editor.register = register_arg(args);
-    run_operator(editor, Operator::Delete, range);
+    run_operator(editor, Operator::Delete, OpRanges::single(range));
     editor.register = None;
     Ok(())
 }
@@ -280,7 +280,7 @@ fn shift(editor: &mut Editor, args: &ExArgs, op: Operator) -> Result<(), String>
     let levels = 1 + args.args.chars().filter(|&c| c == '>' || c == '<').count();
     for _ in 0..levels {
         let range = OpRange::whole_lines(&editor.current().1.text, lines.start, lines.end);
-        run_operator(editor, op, range);
+        run_operator(editor, op, OpRanges::single(range));
     }
     Ok(())
 }

@@ -4,25 +4,37 @@
 //!
 //! 1. Compute the range of each cursor. The vi special cases are in this
 //!    step (`core::op_range`).
-//! 2. Act on the range: `run_operator` yanks, deletes or changes it.
+//! 2. Act on the ranges: `run_operator` yanks, deletes or changes them.
 //!
-//! Phase 1 operators act on the primary cursor. Phase 2C runs them at each
-//! cursor in one changeset.
+//! All the edits of an operator are **one** changeset, so one `u` undoes
+//! the change at every cursor. One cursor is a list of one range. It
+//! differs from several cursors in these points:
+//!
+//! - The yank of several cursors has one part per range (`Yank::parts`), so
+//!   that `p` with the same number of cursors pastes each its own part.
+//! - With several ranges, the cursors that have no range go away.
+//! - `=` asks the language server only for one range.
+//! - One range that `gu`, `>` and similar operators do not change makes no
+//!   undo step. Several ranges do.
+//!
+//! `!` and `gq` act on the range of the primary cursor only.
 
 use ropey::Rope;
 
 use super::Operator;
 use crate::core::case::{Case, change_case};
 use crate::core::changeset::Edit;
-use crate::core::cursor::Cursor;
+use crate::core::cursor::{Cursor, Cursors};
 use crate::core::indent::{IndentOp, indent_edit};
 use crate::core::motion::{Motion, MotionCtx, apply_motion};
-use crate::core::op_range::{OpRange, change_word_range, motion_range};
+use crate::core::op_range::{OpRange, OpRanges, change_word_range, motion_range};
 use crate::core::position::{clamp_normal, indent_end, last_line, line_end_char, visible_line};
 use crate::core::textobject::TextObject;
 use crate::editor::Editor;
+use crate::editor::lsp_state::LspRequest;
 use crate::editor::mode::Mode;
-use crate::editor::register::{Yank, YankKind};
+use crate::editor::register::Yank;
+use crate::editor::view::View;
 
 /// Run `op` with `motion` from each cursor. Return false if no cursor
 /// gets a range (the motion failed or covers nothing): then nothing
@@ -34,23 +46,17 @@ pub fn operate(editor: &mut Editor, op: Operator, motion: Motion, count: Option<
     let inputs = super::MotionInputs::of(editor);
     let ctx = inputs.ctx();
     let (view, doc) = editor.current();
-    let primary = view.cursors.primary_index();
-    let ranges: Vec<(OpRange, bool)> = view
-        .cursors
-        .iter()
-        .enumerate()
-        .filter_map(|(i, cursor)| {
-            range_for(&doc.text, cursor, op, motion, count, &ctx).map(|r| (r, i == primary))
-        })
-        .collect();
-    if ranges.is_empty() {
+    let ranges = OpRanges::of_cursors(&view.cursors, |cursor| {
+        range_for(&doc.text, cursor, op, motion, count, &ctx)
+    });
+    if ranges.list.is_empty() {
         if let Motion::Mark { .. } = motion {
             editor.set_error("E20: Mark not set");
         }
         editor.failed = true;
         return false;
     }
-    super::multi_ops::run_ranges(editor, op, ranges);
+    run_operator(editor, op, ranges);
     true
 }
 
@@ -91,31 +97,24 @@ fn on_word(text: &Rope, pos: usize) -> bool {
     text.get_char(pos).is_some_and(|c| !c.is_whitespace())
 }
 
-/// Run `op` on the text object `obj` at each cursor (`diw`). Return false
-/// if no cursor has such an object.
+/// Run `op` on the text object `obj` at each cursor (`diw`). Do nothing if
+/// no cursor has such an object.
 pub fn operate_object(
     editor: &mut Editor,
     op: Operator,
     obj: TextObject,
     inner: bool,
     count: Option<usize>,
-) -> bool {
+) {
     let (view, doc) = editor.current();
-    let primary = view.cursors.primary_index();
-    let ranges: Vec<(OpRange, bool)> = view
-        .cursors
-        .iter()
-        .enumerate()
-        .filter_map(|(i, c)| {
-            let r = super::objects::select_object(doc, c.pos, obj, inner, count.unwrap_or(1))?;
-            (r.start < r.end || op == Operator::Change).then_some((r, i == primary))
-        })
-        .collect();
-    if ranges.is_empty() {
-        return false;
+    let ranges = OpRanges::of_cursors(&view.cursors, |cursor| {
+        let count = count.unwrap_or(1);
+        super::objects::select_object(doc, cursor.pos, obj, inner, count)
+            .filter(|range| range.start < range.end || op == Operator::Change)
+    });
+    if !ranges.list.is_empty() {
+        run_operator(editor, op, ranges);
     }
-    super::multi_ops::run_ranges(editor, op, ranges);
-    true
 }
 
 /// Run `op` on `count` whole lines from the line of each cursor (`dd`,
@@ -123,112 +122,227 @@ pub fn operate_object(
 pub fn operate_lines(editor: &mut Editor, op: Operator, count: Option<usize>) {
     let (view, doc) = editor.current();
     let text = &doc.text;
-    let primary = view.cursors.primary_index();
-    let ranges: Vec<(OpRange, bool)> = view
-        .cursors
-        .iter()
-        .enumerate()
-        .map(|(i, c)| {
-            let line = visible_line(text, c.pos);
-            let last = line
-                .saturating_add(count.unwrap_or(1) - 1)
-                .min(last_line(text));
-            (OpRange::whole_lines(text, line, last), i == primary)
-        })
-        .collect();
-    super::multi_ops::run_ranges(editor, op, ranges);
+    let ranges = OpRanges::of_cursors(&view.cursors, |cursor| {
+        let line = visible_line(text, cursor.pos);
+        let last = line.saturating_add(count.unwrap_or(1) - 1);
+        Some(OpRange::whole_lines(text, line, last.min(last_line(text))))
+    });
+    run_operator(editor, op, ranges);
 }
 
-/// Yank, delete or change `range`.
-pub fn run_operator(editor: &mut Editor, op: Operator, range: OpRange) {
-    if matches!(op, Operator::Yank | Operator::Delete | Operator::Change) {
-        let yank = yank_text(&editor.current().1.text, range);
-        let kind = if op == Operator::Yank {
-            YankKind::Yank
-        } else {
-            YankKind::Delete
-        };
+/// Run `op` on `ranges`, without the ranges that overlap the one before.
+pub fn run_operator(editor: &mut Editor, op: Operator, ranges: OpRanges) {
+    let ranges = &ranges.without_overlaps();
+    if let Some(kind) = op.yank_kind() {
+        let yank = yank_ranges(&editor.current().1.text, &ranges.list);
         editor.registers.set(editor.register, yank, kind);
     }
     match op {
-        Operator::Yank => yank_range(editor, range),
-        Operator::Delete => delete_range(editor, range),
-        Operator::Change => change_range(editor, range),
-        Operator::Lower => case_range(editor, Case::Lower, range),
-        Operator::Upper => case_range(editor, Case::Upper, range),
-        Operator::ToggleCase => case_range(editor, Case::Toggle, range),
-        Operator::Indent | Operator::Dedent => indent_range(editor, op, range),
-        Operator::Reindent => reindent_range(editor, range),
-        Operator::Filter => filter_prompt(editor, range),
-        Operator::Surround => super::surround::add(editor, &[(range, true)]),
-        Operator::Format => format_range(editor, range),
+        Operator::Yank => go_to_starts(editor, ranges),
+        Operator::Delete => delete(editor, ranges),
+        Operator::Change => change(editor, ranges),
+        Operator::Lower => set_case(editor, Case::Lower, ranges),
+        Operator::Upper => set_case(editor, Case::Upper, ranges),
+        Operator::ToggleCase => set_case(editor, Case::Toggle, ranges),
+        Operator::Indent | Operator::Dedent => indent(editor, op, ranges),
+        Operator::Reindent => reindent(editor, ranges),
+        Operator::Filter => filter_prompt(editor, ranges.list[ranges.primary]),
+        Operator::Format => format_range(editor, ranges.list[ranges.primary]),
+        Operator::Surround => super::surround::add(editor, ranges),
     }
 }
 
-/// `gu`, `gU`, `g~`: change the case of the range. The cursor goes to the
-/// start of the range.
-fn case_range(editor: &mut Editor, case: Case, range: OpRange) {
-    let (view, doc) = editor.current_mut();
-    let old = doc.text.slice(range.start..range.end).to_string();
-    let new = change_case(&old, case);
-    if new != old {
-        doc.apply_edits(
-            [Edit::replace(range.start..range.end, new)],
-            &mut view.cursors,
-        );
+/// The text of `ranges` as a yank: one part per range if there are several.
+fn yank_ranges(text: &Rope, ranges: &[OpRange]) -> Yank {
+    if let [range] = ranges {
+        return yank_text(text, *range);
     }
-    *view.cursors.primary_mut() = Cursor::at(clamp_normal(&doc.text, range.start));
+    let parts: Vec<String> = ranges
+        .iter()
+        .map(|r| text.slice(r.start..r.end).to_string())
+        .collect();
+    let linewise = ranges.iter().all(|r| r.linewise);
+    Yank {
+        text: parts.join(if linewise { "" } else { "\n" }),
+        linewise,
+        parts,
+    }
+}
+
+/// The text of `range` as a yank. A linewise yank always ends with `\n`.
+pub fn yank_text(text: &Rope, range: OpRange) -> Yank {
+    let mut s = text.slice(range.start..range.end).to_string();
+    if range.linewise && !s.ends_with('\n') {
+        s.push('\n');
+    }
+    Yank {
+        parts: Vec::new(),
+        text: s,
+        linewise: range.linewise,
+    }
+}
+
+/// Put the cursor of each range at its position in `positions`. With one
+/// range, only the primary cursor moves: a cursor without a range stays.
+fn place_cursors(view: &mut View, positions: &[usize], primary: usize) {
+    if let [pos] = positions {
+        *view.cursors.primary_mut() = Cursor::at(*pos);
+    } else {
+        view.cursors = Cursors::from_positions(positions, primary);
+    }
+}
+
+/// `y`: the cursors go to the start of their ranges. One cursor stays if its
+/// range is whole lines that start on the cursor line.
+fn go_to_starts(editor: &mut Editor, ranges: &OpRanges) {
+    let (view, doc) = editor.current_mut();
+    let text = &doc.text;
+    if let [range] = ranges.list.as_slice() {
+        let cursor = view.cursors.primary_mut();
+        let cursor_line = text.char_to_line(cursor.pos.min(text.len_chars()));
+        if !(range.linewise && cursor_line == text.char_to_line(range.start)) {
+            *cursor = Cursor::at(range.start);
+        }
+        return;
+    }
+    view.cursors = Cursors::from_positions(&clamped_starts(text, ranges), ranges.primary);
+}
+
+/// The start of each range, clamped for normal mode.
+fn clamped_starts(text: &Rope, ranges: &OpRanges) -> Vec<usize> {
+    let starts = ranges.list.iter().map(|r| clamp_normal(text, r.start));
+    starts.collect()
+}
+
+/// `d`: delete the ranges.
+fn delete(editor: &mut Editor, ranges: &OpRanges) {
+    let (view, doc) = editor.current_mut();
+    let edits: Vec<Edit> = ranges
+        .list
+        .iter()
+        .map(|r| delete_edit(&doc.text, *r))
+        .collect();
+    let starts = doc.apply_edits_and_map(edits, &mut view.cursors, &ranges.starts());
+    let cursor_of = |(range, &start): (&OpRange, &usize)| {
+        if range.linewise {
+            super::first_non_blank_at(&doc.text, start)
+        } else {
+            clamp_normal(&doc.text, start)
+        }
+    };
+    let positions: Vec<usize> = ranges.list.iter().zip(&starts).map(cursor_of).collect();
+    place_cursors(view, &positions, ranges.primary);
+}
+
+/// The edit of `d`. A linewise delete of the last line also deletes the
+/// line break before it, so no empty line stays at the end.
+fn delete_edit(text: &Rope, range: OpRange) -> Edit {
+    let at_end = range.linewise && range.end == text.len_chars() && range.start > 0;
+    if at_end && text.char(range.end - 1) != '\n' {
+        return Edit::delete(range.start - 1..range.end);
+    }
+    Edit::delete(range.start..range.end)
+}
+
+/// `c`: delete the ranges and start insert mode, in one undo step.
+fn change(editor: &mut Editor, ranges: &OpRanges) {
+    let (view, doc) = editor.current_mut();
+    doc.history.begin_session(&view.cursors);
+    let edits: Vec<Edit> = ranges
+        .list
+        .iter()
+        .map(|r| change_edit(&doc.text, *r))
+        .collect();
+    let starts: Vec<usize> = edits.iter().map(|edit| edit.start).collect();
+    let positions = doc.apply_edits_and_map(edits, &mut view.cursors, &starts);
+    place_cursors(view, &positions, ranges.primary);
+    editor.mode = Mode::Insert;
+}
+
+/// The edit of `c`. A linewise change keeps the indent of the first line
+/// and one line break.
+fn change_edit(text: &Rope, range: OpRange) -> Edit {
+    if !range.linewise {
+        return Edit::delete(range.start..range.end);
+    }
+    let start = indent_end(text, text.char_to_line(range.start));
+    let end = if range.end > range.start && text.char(range.end - 1) == '\n' {
+        range.end - 1
+    } else {
+        range.end
+    };
+    Edit::delete(start.min(end)..end)
+}
+
+/// `gu`, `gU`, `g~`: change the case of the ranges. The cursors go to the
+/// start of their ranges.
+fn set_case(editor: &mut Editor, case: Case, ranges: &OpRanges) {
+    let (view, doc) = editor.current_mut();
+    let several = ranges.list.len() > 1;
+    let edit_of = |range: &OpRange| {
+        let old = doc.text.slice(range.start..range.end).to_string();
+        let new = change_case(&old, case);
+        (several || new != old).then(|| Edit::replace(range.start..range.end, new))
+    };
+    let edits: Vec<Edit> = ranges.list.iter().filter_map(edit_of).collect();
+    if !edits.is_empty() {
+        doc.apply_edits(edits, &mut view.cursors);
+    }
+    let positions = clamped_starts(&doc.text, ranges);
+    place_cursors(view, &positions, ranges.primary);
 }
 
 /// `=`: with a language server, ask it to format the lines. The app sets
 /// the indent of the lines itself (`reindent_lines`) if the server cannot
 /// format a range. Without a server, set the indent at once. The cursor goes
 /// to the first non-blank char of the first line in both cases.
-fn reindent_range(editor: &mut Editor, range: OpRange) {
-    if !editor.has_lsp() {
-        return reindent_lines(editor, range);
+fn reindent(editor: &mut Editor, ranges: &OpRanges) {
+    if let [range] = ranges.list.as_slice()
+        && editor.has_lsp()
+    {
+        let (view, doc) = editor.current_mut();
+        let pos = super::first_non_blank_at(&doc.text, range.start);
+        *view.cursors.primary_mut() = Cursor::at(pos);
+        let request = LspRequest::Reindent((range.start, range.end));
+        editor.lsp_requests.push(request);
+    } else {
+        indent(editor, Operator::Reindent, ranges);
     }
-    let (view, doc) = editor.current_mut();
-    let first = doc.text.char_to_line(range.start);
-    let pos = super::first_non_blank_at(&doc.text, doc.text.line_to_char(first));
-    *view.cursors.primary_mut() = Cursor::at(pos);
-    let request = crate::editor::lsp_state::LspRequest::Reindent((range.start, range.end));
-    editor.lsp_requests.push(request);
 }
 
 /// `=` without a language server: indent the lines of `range` with the
 /// rules of the language (`editor::indent`).
 pub fn reindent_lines(editor: &mut Editor, range: OpRange) {
-    indent_range(editor, Operator::Reindent, range);
+    indent(editor, Operator::Reindent, &OpRanges::single(range));
 }
 
-/// `>`, `<`, `=`: change the indent of the whole lines that `range`
-/// touches, in one changeset. Empty lines stay empty. The cursor goes to
-/// the first non-blank char of the first line.
-fn indent_range(editor: &mut Editor, op: Operator, range: OpRange) {
+/// `>`, `<`, `=`: change the indent of the whole lines that the ranges
+/// touch. Empty lines stay empty. Each cursor goes to the first non-blank
+/// char of the first line of its range.
+fn indent(editor: &mut Editor, op: Operator, ranges: &OpRanges) {
     let text = &editor.current().1.text;
-    let first = text.char_to_line(range.start);
-    let lines: Vec<usize> = range.lines(text).collect();
+    let mut lines: Vec<usize> = ranges.list.iter().flat_map(|r| r.lines(text)).collect();
+    lines.dedup();
     let edits = match indent_edits(editor, &lines, op) {
         Ok(edits) => edits,
         Err(message) => return editor.set_info(message),
     };
+    let first_line = |range: &OpRange| text.char_to_line(range.start);
+    let first_lines: Vec<usize> = ranges.list.iter().map(first_line).collect();
     let (view, doc) = editor.current_mut();
-    if !edits.is_empty() {
+    if ranges.list.len() > 1 || !edits.is_empty() {
         doc.apply_edits(edits, &mut view.cursors);
     }
-    let pos = super::first_non_blank_at(&doc.text, doc.text.line_to_char(first));
-    *view.cursors.primary_mut() = Cursor::at(pos);
+    let text = &doc.text;
+    let cursor_on = |&line: &usize| super::first_non_blank_at(text, text.line_to_char(line));
+    let positions: Vec<usize> = first_lines.iter().map(cursor_on).collect();
+    place_cursors(view, &positions, ranges.primary);
 }
 
 /// The edits of `>`, `<` or `=` on `lines`, or the message that says why
 /// `=` cannot indent them. Each line indents by the rules of its own
 /// language.
-pub(super) fn indent_edits(
-    editor: &Editor,
-    lines: &[usize],
-    op: Operator,
-) -> Result<Vec<Edit>, String> {
+fn indent_edits(editor: &Editor, lines: &[usize], op: Operator) -> Result<Vec<Edit>, String> {
     let doc = editor.current().1;
     let op = match op {
         Operator::Indent => IndentOp::Indent,
@@ -253,73 +367,6 @@ fn filter_prompt(editor: &mut Editor, range: OpRange) {
     editor.cmdline.text = prefix;
 }
 
-/// The text of `range` as a yank. A linewise yank always ends with `\n`.
-pub fn yank_text(text: &Rope, range: OpRange) -> Yank {
-    let mut s = text.slice(range.start..range.end).to_string();
-    if range.linewise && !s.ends_with('\n') {
-        s.push('\n');
-    }
-    Yank {
-        parts: Vec::new(),
-        text: s,
-        linewise: range.linewise,
-    }
-}
-
-/// `y`: the cursor moves to the start of the range, unless the range is
-/// whole lines that start on the cursor line.
-fn yank_range(editor: &mut Editor, range: OpRange) {
-    let (view, doc) = editor.current_mut();
-    let cursor = view.cursors.primary_mut();
-    let same_line = doc.text.char_to_line(cursor.pos.min(doc.text.len_chars()))
-        == doc.text.char_to_line(range.start);
-    if !(range.linewise && same_line) {
-        cursor.pos = range.start;
-        cursor.want_col = None;
-    }
-}
-
-/// `d`: delete the range. A linewise delete of the last line also deletes
-/// the line break before it, so no empty line stays at the end.
-fn delete_range(editor: &mut Editor, range: OpRange) {
-    let (view, doc) = editor.current_mut();
-    let len = doc.text.len_chars();
-    let mut start = range.start;
-    if range.linewise && range.end == len && start > 0 && doc.text.char(len - 1) != '\n' {
-        start -= 1;
-    }
-    doc.apply_edits([Edit::delete(start..range.end)], &mut view.cursors);
-    let text = &doc.text;
-    let pos = if range.linewise {
-        super::first_non_blank_at(text, start)
-    } else {
-        clamp_normal(text, range.start)
-    };
-    *view.cursors.primary_mut() = Cursor::at(pos);
-}
-
-/// `c`: delete the range and start insert mode, in one undo step. A
-/// linewise change keeps the indent of the first line and one line break.
-fn change_range(editor: &mut Editor, range: OpRange) {
-    let (view, doc) = editor.current_mut();
-    doc.history.begin_session(&view.cursors);
-    let text = &doc.text;
-    let (start, end) = if range.linewise {
-        let content_start = indent_end(text, text.char_to_line(range.start));
-        let content_end = if range.end > range.start && text.char(range.end - 1) == '\n' {
-            range.end - 1
-        } else {
-            range.end
-        };
-        (content_start.min(content_end), content_end)
-    } else {
-        (range.start, range.end)
-    };
-    doc.apply_edits([Edit::delete(start..end)], &mut view.cursors);
-    *view.cursors.primary_mut() = Cursor::at(start);
-    editor.mode = Mode::Insert;
-}
-
 /// `gq`: with a language server, ask it to format the lines of `range`. The
 /// app reflows the lines (`reflow_range`) if the server cannot format a range.
 /// Without a server, reflow at once.
@@ -327,7 +374,7 @@ fn format_range(editor: &mut Editor, range: OpRange) {
     if !editor.has_lsp() {
         return reflow_range(editor, range, None);
     }
-    let request = crate::editor::lsp_state::LspRequest::Format(Some((range.start, range.end)));
+    let request = LspRequest::Format(Some((range.start, range.end)));
     editor.lsp_requests.push(request);
 }
 

@@ -33,7 +33,7 @@ sequenceDiagram
   O->>O: motion_range → OpRange 2..3
   O->>R: run_operator(Delete, 2..3)
   R->>R: yank "c" → registers
-  R->>Doc: apply_edits(Edit::delete(2..3))
+  R->>Doc: apply_edits_and_map(Edit::delete(2..3))
   Doc->>H: begin_step (none open)
   Doc->>Doc: invert, apply to rope, map cursors
   Doc->>H: record(forward, inverse), end_step
@@ -57,11 +57,11 @@ sequenceDiagram
    into `OpRange { start: 2, end: 3, linewise: false }`. On the last char of a line, `l` returns the
    position of the line ending, so `x` there still deletes the char. On an empty line, `l`
    fails, `operate` returns false, and nothing changes.
-5. **Store the text.** `src/commands/operators.rs:run_operator` calls `yank_text` and stores
+5. **Store the text.** `src/commands/operators.rs:run_operator` calls `yank_ranges` and stores
    `Yank { text: "c", linewise: false }` in `Editor::registers`.
-6. **Build the changeset.** `delete_range` gives `Edit::delete(2..3)` to
-   `src/editor/document.rs:apply_edits`. That builds the changeset for the whole text: the ops
-   `Retain 2 · Delete 1 · Retain 1`.
+6. **Build the changeset.** `delete` gives `Edit::delete(2..3)` to
+   `src/editor/document.rs:apply_edits_and_map`. That builds the changeset for the whole text: the
+   ops `Retain 2 · Delete 1 · Retain 1`.
 7. **Apply it.** `src/editor/document.rs:apply` is the only function that changes text:
    1. No history step is open, so it opens one for this change (`begin_step`).
    2. `src/core/changeset.rs:invert` computes the inverse from the old rope:
@@ -73,8 +73,8 @@ sequenceDiagram
    5. `src/core/history.rs:record` stores the pair, and `end_step` closes the step. The step
       becomes a new revision in the undo tree: a child of the current revision (see
       [rope.md](../rope.md) §7.1).
-8. **Place the cursor.** `delete_range` sets the cursor to `clamp_normal(2)`: position 2, now the
-   `d`. After `x` on the last char of a line, the clamp moves the cursor one char left.
+8. **Place the cursor.** `delete` sets the cursor to `clamp_normal(2)`: position 2, now the `d`.
+   After `x` on the last char of a line, the clamp moves the cursor one char left.
 8. **Draw.** The next frame differs in the text row and the status line (`[+]`). The backend
    writes those cells only.
 
@@ -91,7 +91,7 @@ revision of the last save, so `[+]` goes away.
 sequenceDiagram
   participant P as Pending
   participant O as operate
-  participant C as change_range
+  participant C as change
   participant H as History
   participant A as App
   P-->>O: Run(OperatorMotion(Change, WordStart))
@@ -110,7 +110,7 @@ sequenceDiagram
    `cw` acts like `ce`. `src/core/op_range.rs:change_word_range` computes the range to the end of the
    word. On the last char of a word, the range is only that char, because `ce` from there would go to
    the next word.
-3. **Open the step.** `change_range` calls `begin_session` **before** the delete. A session keeps
+3. **Open the step.** `change` calls `begin_session` **before** the delete. A session keeps
    the step open until `<Esc>` (see [rope.md](../rope.md) §7). The delete then joins the open step
    (`Document::apply` opens its own step only when none is open).
 4. **Delete and enter insert mode.** The range is deleted, the cursor goes to the start of the

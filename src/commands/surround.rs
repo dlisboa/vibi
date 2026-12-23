@@ -10,12 +10,12 @@
 //! after `<CR>`.
 
 use super::cmdline;
-use super::multi_ops::{apply, set_cursors};
 use super::visual::{exit, selection_ranges};
 use crate::command;
-use crate::core::changeset::{Assoc, Edit};
-use crate::core::op_range::OpRange;
-use crate::core::position::line_end_char;
+use crate::core::changeset::Edit;
+use crate::core::cursor::Cursors;
+use crate::core::op_range::{OpRange, OpRanges};
+use crate::core::position::{clamp_normal, line_end_char};
 use crate::core::surround::{Delimiters, find_delimiters, pair_for, tag_pair};
 use crate::editor::{Editor, SurroundRequest};
 
@@ -53,9 +53,9 @@ command!(
 /// The surround operator: add the delimiters of `Editor::op_char` around
 /// each range. A linewise range covers its lines without the indent and
 /// the line break. A charwise range drops its trailing white space.
-pub fn add(editor: &mut Editor, ranges: &[(OpRange, bool)]) {
+pub fn add(editor: &mut Editor, ranges: &OpRanges) {
     let Some(c) = editor.op_char else { return };
-    let spans: Vec<(usize, usize)> = ranges.iter().map(|(r, _)| span_of(editor, *r)).collect();
+    let spans: Vec<(usize, usize)> = ranges.list.iter().map(|r| span_of(editor, *r)).collect();
     if c == 't' {
         editor.surround_request = Some(SurroundRequest::Add(spans));
         return cmdline::open(editor, '<');
@@ -88,13 +88,8 @@ fn add_pair(editor: &mut Editor, spans: &[(usize, usize)], (open, close): &(Stri
         edits.push(Edit::insert(start, open));
         edits.push(Edit::insert(end, close));
     }
-    let cs = apply(editor, edits);
-    let starts: Vec<(usize, bool)> = spans
-        .iter()
-        .enumerate()
-        .map(|(i, &(s, _))| (cs.map_pos(s, Assoc::Before), i == 0))
-        .collect();
-    set_cursors(editor, &starts, false);
+    let starts: Vec<usize> = spans.iter().map(|&(start, _)| start).collect();
+    apply_at(editor, edits, &starts);
 }
 
 /// The delimiters of kind `c` around each cursor, sorted, without
@@ -142,13 +137,16 @@ fn replace(editor: &mut Editor, found: &[Delimiters], (open, close): &(String, S
         edits.push(Edit::replace(d.open.clone(), open));
         edits.push(Edit::replace(d.close.clone(), close));
     }
-    let cs = apply(editor, edits);
-    let starts: Vec<(usize, bool)> = found
-        .iter()
-        .enumerate()
-        .map(|(i, d)| (cs.map_pos(d.open.start, Assoc::Before), i == 0))
-        .collect();
-    set_cursors(editor, &starts, false);
+    let starts: Vec<usize> = found.iter().map(|d| d.open.start).collect();
+    apply_at(editor, edits, &starts);
+}
+
+/// Apply `edits` as one change, and put a cursor at each of `starts`.
+fn apply_at(editor: &mut Editor, edits: Vec<Edit>, starts: &[usize]) {
+    let (view, doc) = editor.current_mut();
+    let starts = doc.apply_edits_and_map(edits, &mut view.cursors, starts);
+    let clamped: Vec<usize> = starts.iter().map(|&s| clamp_normal(&doc.text, s)).collect();
+    view.cursors = Cursors::from_positions(&clamped, 0);
 }
 
 /// `<CR>` in the tag prompt: finish the waiting surround with the tag.

@@ -80,6 +80,17 @@ impl Cursors {
         }
     }
 
+    /// One point cursor at each of `positions`, of which there must be one
+    /// or more. The cursor of `positions[primary]` is the primary cursor.
+    pub fn from_positions(positions: &[usize], primary: usize) -> Self {
+        let mut cursors = Self::single(positions[0]);
+        let rest = positions[1..].iter().map(|&pos| Cursor::at(pos));
+        cursors.list.extend(rest);
+        cursors.primary = primary;
+        cursors.normalize();
+        cursors
+    }
+
     /// The primary cursor.
     pub fn primary(&self) -> &Cursor {
         &self.list[self.primary]
@@ -258,6 +269,13 @@ mod tests {
         cursors.normalize();
         assert_eq!(cursors.len(), 1);
         assert_eq!(cursors.primary().range(), (0, 4));
+    }
+
+    #[test]
+    fn from_positions_merges_and_keeps_primary() {
+        let cursors = Cursors::from_positions(&[2, 7, 7], 2);
+        assert_eq!(positions(&cursors), vec![2, 7]);
+        assert_eq!(cursors.primary().pos, 7);
     }
 
     #[test]

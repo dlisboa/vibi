@@ -26,7 +26,6 @@ pub mod lsp;
 pub mod marks;
 pub mod modifiable;
 pub mod motions;
-pub mod multi_ops;
 pub mod multicursor;
 pub mod normal;
 pub mod objects;
@@ -45,6 +44,7 @@ use ropey::Rope;
 use crate::core::motion::MotionCtx;
 use crate::core::position::{first_non_blank, visible_line};
 use crate::editor::Editor;
+use crate::editor::register::YankKind;
 use crate::input::pending::{Resolution, Resolved};
 
 /// The state that a command gets.
@@ -162,6 +162,16 @@ impl Operator {
             Operator::Filter => "Filter lines through a shell command (operator)",
             Operator::Format => "Format with the language server (operator)",
             Operator::Surround => "Surround (operator)",
+        }
+    }
+
+    /// How the operator stores its text in the registers. `None` if it does
+    /// not store it.
+    pub fn yank_kind(self) -> Option<YankKind> {
+        match self {
+            Operator::Yank => Some(YankKind::Yank),
+            Operator::Delete | Operator::Change => Some(YankKind::Delete),
+            _ => None,
         }
     }
 }
