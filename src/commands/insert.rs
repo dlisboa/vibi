@@ -564,11 +564,7 @@ fn move_each(editor: &mut Editor, to: impl Fn(&ropey::Rope, usize) -> usize) {
 
 /// `<Up>` and `<Down>` in insert mode.
 fn move_vertical(editor: &mut Editor, motion: Motion) {
-    let tab_width = editor.doc_tab_width(editor.current().1);
-    let ctx = MotionCtx {
-        tab_width,
-        ..MotionCtx::default()
-    };
+    let ctx = MotionCtx::with_tab_width(editor.doc_tab_width(editor.current().1));
     let (view, doc) = editor.current_mut();
     for cursor in view.cursors.iter_mut() {
         if let Some(result) = apply_motion(&doc.text, cursor, motion, None, &ctx) {

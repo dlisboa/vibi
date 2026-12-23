@@ -12,8 +12,8 @@
 
 use super::range::{LineRange, RangeCtx, address};
 use super::{ExArgs, ExCommand, substitute};
-use crate::commands::Operator;
 use crate::commands::operators::{run_operator, yank_text};
+use crate::commands::{Operator, cursor_line};
 use crate::core::changeset::Edit;
 use crate::core::cursor::Cursor;
 use crate::core::op_range::{OpRange, OpRanges};
@@ -298,7 +298,7 @@ fn reflow(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
     let (first, last) = if let Some(range) = args.range {
         (range.start, range.end)
     } else {
-        let line = super::cursor_line(editor);
+        let line = cursor_line(editor);
         let doc = editor.current().1;
         let markdown = doc.line_language(line) == Some("markdown");
         let Some(bounds) = crate::core::reflow::paragraph_bounds(&doc.text, line, markdown) else {

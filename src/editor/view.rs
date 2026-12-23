@@ -159,7 +159,7 @@ impl View {
         if height == 0 {
             return;
         }
-        let so = scrolloff.min((height - 1) / 2);
+        let so = limit_scrolloff(scrolloff, height);
         if line < self.top_line + so {
             self.top_line = line.saturating_sub(so);
         } else if line + so >= self.top_line + height {
@@ -178,4 +178,9 @@ impl View {
             self.left_col = col + 1 - width;
         }
     }
+}
+
+/// `scrolloff` for a view of `height` rows: never more than half of them.
+pub fn limit_scrolloff(scrolloff: usize, height: usize) -> usize {
+    scrolloff.min(height.saturating_sub(1) / 2)
 }

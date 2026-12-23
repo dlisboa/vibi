@@ -45,6 +45,7 @@ use crate::core::motion::MotionCtx;
 use crate::core::position::{first_non_blank, visible_line};
 use crate::editor::Editor;
 use crate::editor::register::YankKind;
+use crate::editor::view::{View, limit_scrolloff};
 use crate::input::pending::{Resolution, Resolved};
 
 /// The state that a command gets.
@@ -380,6 +381,12 @@ fn run_resolved(editor: &mut Editor, resolved: Resolved) {
     }
 }
 
+/// The line of the primary cursor.
+pub fn cursor_line(editor: &Editor) -> usize {
+    let (view, doc) = editor.current();
+    visible_line(&doc.text, view.cursors.primary().pos)
+}
+
 /// The first non-blank char of the line that holds `pos`. A position past
 /// the last visible line uses the last visible line.
 pub fn first_non_blank_at(text: &Rope, pos: usize) -> usize {
@@ -406,13 +413,8 @@ impl MotionInputs {
         let (view, doc) = editor.current();
         let text_area = view.text_area();
         let height = usize::from(text_area.h);
-        let gutter = crate::editor::view::View::gutter_width_for(doc, &editor.config.options);
+        let gutter = View::gutter_width_for(doc, &editor.config.options);
         let body_width = usize::from(text_area.w.saturating_sub(gutter));
-        let scrolloff = editor
-            .config
-            .options
-            .scrolloff
-            .min(height.saturating_sub(1) / 2);
         Self {
             tab_width: doc.effective_tab_width(&editor.config.options),
             last_find: editor.last_find,
@@ -424,7 +426,7 @@ impl MotionInputs {
             view: crate::core::motion::ViewInfo {
                 top: view.top_line,
                 height,
-                scrolloff,
+                scrolloff: limit_scrolloff(editor.config.options.scrolloff, height),
                 body_width,
                 soft_wrap: editor.config.options.soft_wrap,
             },

@@ -35,9 +35,8 @@ pub mod windows;
 
 use std::sync::LazyLock;
 
-use crate::commands::first_non_blank_at;
+use crate::commands::{cursor_line, first_non_blank_at};
 use crate::core::cursor::Cursor;
-use crate::core::position::visible_line;
 use crate::editor::Editor;
 use parser::parse_command;
 use range::{LineRange, RangeCtx};
@@ -205,11 +204,6 @@ pub(super) fn evaluate_range(editor: &Editor, text: &str) -> Result<Option<LineR
         last_search: editor.search.as_ref().map(|s| &s.pattern),
     };
     range::evaluate(text, &ctx)
-}
-
-pub(super) fn cursor_line(editor: &Editor) -> usize {
-    let (view, doc) = editor.current();
-    visible_line(&doc.text, view.cursors.primary().pos)
 }
 
 /// `:N`: go to line `line` (counted from 0), on its first non-blank char.

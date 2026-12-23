@@ -5,12 +5,12 @@
 //! `scrolloff` rows of margin, as vi does. If the cursor stayed outside,
 //! `Editor::prepare_frame` would scroll the view back to it.
 
-use super::Context;
+use super::{Context, cursor_line};
 use crate::command;
 use crate::core::motion::{Motion, MotionCtx, apply_motion};
-use crate::core::position::{last_line, visible_line};
+use crate::core::position::last_line;
 use crate::editor::Editor;
-use crate::editor::view::ViewId;
+use crate::editor::view::{ViewId, limit_scrolloff};
 
 command!(
     scroll_half_down,
@@ -109,18 +109,9 @@ fn height(editor: &Editor) -> usize {
     usize::from(editor.current().0.text_area().h)
 }
 
-/// The scrolloff for a view of `height` rows: never more than half of it.
+/// The scrolloff of the focused view.
 fn scrolloff(editor: &Editor) -> usize {
-    editor
-        .config
-        .options
-        .scrolloff
-        .min(height(editor).saturating_sub(1) / 2)
-}
-
-fn cursor_line(editor: &Editor) -> usize {
-    let (view, doc) = editor.current();
-    visible_line(&doc.text, view.cursors.primary().pos)
+    limit_scrolloff(editor.config.options.scrolloff, height(editor))
 }
 
 /// Move `top_line` by `n` lines, inside the file.
@@ -139,11 +130,7 @@ fn move_cursor_lines(editor: &mut Editor, n: usize, down: bool) {
     if n == 0 {
         return;
     }
-    let tab_width = editor.doc_tab_width(editor.current().1);
-    let ctx = MotionCtx {
-        tab_width,
-        ..MotionCtx::default()
-    };
+    let ctx = MotionCtx::with_tab_width(editor.doc_tab_width(editor.current().1));
     let (view, doc) = editor.current_mut();
     let cursor = view.cursors.primary_mut();
     let motion = if down { Motion::Down } else { Motion::Up };

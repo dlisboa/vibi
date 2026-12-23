@@ -21,6 +21,7 @@ use regex::Captures;
 
 use super::ExArgs;
 use super::range::LineRange;
+use crate::commands::cursor_line;
 use crate::core::changeset::Edit;
 use crate::core::cursor::Cursor;
 use crate::core::position::line_text;
@@ -53,7 +54,7 @@ pub fn preview_edits(editor: &Editor, cmdline: &str, visible: std::ops::Range<us
     let Ok(range_opt) = super::evaluate_range(editor, range_text) else {
         return Vec::new();
     };
-    let line = super::cursor_line(editor);
+    let line = cursor_line(editor);
     let raw = range_opt.unwrap_or(LineRange {
         start: line,
         end: line,

@@ -258,6 +258,16 @@ impl Default for MotionCtx<'_> {
     }
 }
 
+impl MotionCtx<'_> {
+    /// The context for a motion that needs only the tab width: `j` and `k`.
+    pub fn with_tab_width(tab_width: usize) -> Self {
+        Self {
+            tab_width,
+            ..Self::default()
+        }
+    }
+}
+
 /// Apply the motion `motion` to `cursor`.
 ///
 /// `count` is `None` if the user typed no count. Most motions use 1 then.
