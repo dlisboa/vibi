@@ -14,7 +14,7 @@
 
 use super::Operator;
 use super::operators::{OpRange, indent_edits, run_operator};
-use crate::core::case::change_case;
+use crate::core::case::{Case, change_case};
 use crate::core::changeset::{Assoc, ChangeSet, Edit};
 use crate::core::cursor::{Cursor, Cursors};
 use crate::core::position::{clamp_normal, indent_end, visible_line};
@@ -49,7 +49,9 @@ pub fn run_ranges(editor: &mut Editor, op: Operator, ranges: Vec<(OpRange, bool)
         ),
         Operator::Delete => delete(editor, &ranges),
         Operator::Change => change(editor, &ranges),
-        Operator::Lower | Operator::Upper | Operator::ToggleCase => case(editor, op, &ranges),
+        Operator::Lower => case(editor, Case::Lower, &ranges),
+        Operator::Upper => case(editor, Case::Upper, &ranges),
+        Operator::ToggleCase => case(editor, Case::Toggle, &ranges),
         Operator::Indent
         | Operator::Dedent
         | Operator::Reindent
@@ -192,16 +194,12 @@ fn change_edit(text: &ropey::Rope, r: OpRange) -> Edit {
     Edit::delete(content_start.min(content_end)..content_end)
 }
 
-fn case(editor: &mut Editor, op: Operator, ranges: &[(OpRange, bool)]) {
+fn case(editor: &mut Editor, case: Case, ranges: &[(OpRange, bool)]) {
     let text = &editor.current().1.text;
     let edits: Vec<Edit> = ranges
         .iter()
         .map(|(r, _)| {
-            let new = change_case(
-                &text.slice(r.start..r.end).to_string(),
-                op == Operator::Lower,
-                op == Operator::Upper,
-            );
+            let new = change_case(&text.slice(r.start..r.end).to_string(), case);
             Edit::replace(r.start..r.end, new)
         })
         .collect();

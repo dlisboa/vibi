@@ -18,6 +18,7 @@
 use ropey::Rope;
 
 use super::Operator;
+use crate::core::case::{Case, change_case};
 use crate::core::changeset::Edit;
 use crate::core::chars::{CharClass, char_class, is_blank};
 use crate::core::cursor::Cursor;
@@ -285,7 +286,9 @@ pub fn run_operator(editor: &mut Editor, op: Operator, range: OpRange) {
         Operator::Yank => yank_range(editor, range),
         Operator::Delete => delete_range(editor, range),
         Operator::Change => change_range(editor, range),
-        Operator::Lower | Operator::Upper | Operator::ToggleCase => case_range(editor, op, range),
+        Operator::Lower => case_range(editor, Case::Lower, range),
+        Operator::Upper => case_range(editor, Case::Upper, range),
+        Operator::ToggleCase => case_range(editor, Case::Toggle, range),
         Operator::Indent | Operator::Dedent => indent_range(editor, op, range),
         Operator::Reindent => reindent_range(editor, range),
         Operator::Filter => filter_prompt(editor, range),
@@ -294,14 +297,12 @@ pub fn run_operator(editor: &mut Editor, op: Operator, range: OpRange) {
     }
 }
 
-pub use crate::core::case::change_case;
-
 /// `gu`, `gU`, `g~`: change the case of the range. The cursor goes to the
 /// start of the range.
-fn case_range(editor: &mut Editor, op: Operator, range: OpRange) {
+fn case_range(editor: &mut Editor, case: Case, range: OpRange) {
     let (view, doc) = editor.current_mut();
     let old = doc.text.slice(range.start..range.end).to_string();
-    let new = change_case(&old, op == Operator::Lower, op == Operator::Upper);
+    let new = change_case(&old, case);
     if new != old {
         doc.apply_edits(
             [Edit::replace(range.start..range.end, new)],

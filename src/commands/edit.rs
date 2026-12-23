@@ -6,6 +6,7 @@
 use super::operators::{operate, operate_lines};
 use super::{Context, Operator, first_non_blank_at};
 use crate::command;
+use crate::core::case::{Case, change_case};
 use crate::core::changeset::{Assoc, ChangeSet, Edit};
 use crate::core::cursor::{Cursor, Cursors};
 use crate::core::motion::Motion;
@@ -348,8 +349,7 @@ command!(
         let count = cx.count.unwrap_or(1);
         edit_each(cx.editor, |text, _, pos| {
             let end = (pos + count).min(line_end_char(text, text.char_to_line(pos)));
-            let new =
-                crate::core::case::change_case(&text.slice(pos..end).to_string(), false, false);
+            let new = change_case(&text.slice(pos..end).to_string(), Case::Toggle);
             (pos < end).then(|| (Edit::replace(pos..end, new), end - pos))
         });
     }

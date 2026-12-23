@@ -15,7 +15,7 @@ use super::insert::begin_insert;
 use super::multi_ops::run_ranges;
 use super::operators::{OpRange, run_operator, yank_text};
 use crate::command;
-use crate::core::case::change_case;
+use crate::core::case::{Case, change_case};
 use crate::core::changeset::Edit;
 use crate::core::cursor::{Cursor, Cursors};
 use crate::core::position::{clamp_normal, line_end_char};
@@ -297,12 +297,12 @@ fn block_operator(editor: &mut Editor, op: Operator, spans: &[Span]) {
     if op == Operator::Change {
         doc.history.begin_step(&view.cursors);
     }
+    let mut case = |case| edit_spans(editor, spans, |old| Some(change_case(old, case)));
     match op {
+        Operator::Lower => case(Case::Lower),
+        Operator::Upper => case(Case::Upper),
+        Operator::ToggleCase => case(Case::Toggle),
         Operator::Delete | Operator::Change => edit_spans(editor, spans, |_| None),
-        Operator::Lower | Operator::Upper | Operator::ToggleCase => {
-            let (lower, upper) = (op == Operator::Lower, op == Operator::Upper);
-            edit_spans(editor, spans, |old| Some(change_case(old, lower, upper)));
-        }
         _ => {}
     }
     if op == Operator::Change {
