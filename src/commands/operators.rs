@@ -21,12 +21,11 @@ use super::Operator;
 use crate::core::changeset::{ChangeSet, Edit};
 use crate::core::chars::{CharClass, char_class};
 use crate::core::cursor::Cursor;
-use crate::core::indent::{IndentOp, indent_edit, indent_unit, reindent_edits};
+use crate::core::indent::{IndentOp, indent_edit, indent_unit};
 use crate::core::motion::{Motion, MotionCtx, MotionKind, MotionResult, apply_motion};
 use crate::core::position::{clamp_normal, last_line, line_end_char};
 use crate::core::textobject::TextObject;
 use crate::editor::Editor;
-use crate::editor::language::indent_rules;
 use crate::editor::mode::Mode;
 use crate::editor::register::{Yank, YankKind};
 
@@ -334,8 +333,8 @@ fn reindent_range(editor: &mut Editor, range: OpRange) {
     editor.lsp_requests.push(request);
 }
 
-/// `=` without a language server: set the indent of the lines of `range` to
-/// the indent of the line above the range.
+/// `=` without a language server: indent the lines of `range` with the
+/// rules of the language (`editor::indent`).
 pub fn reindent_lines(editor: &mut Editor, range: OpRange) {
     indent_range(editor, Operator::Reindent, range);
 }
@@ -347,7 +346,6 @@ fn indent_range(editor: &mut Editor, op: Operator, range: OpRange) {
     let doc = editor.current().1;
     let tab = editor.doc_indent_width(doc);
     let unit = indent_unit(editor.doc_expand_tab(doc), tab);
-    let rules = indent_rules(doc.language());
     let op = match op {
         Operator::Indent => IndentOp::Indent,
         Operator::Dedent => IndentOp::Dedent,
@@ -361,7 +359,10 @@ fn indent_range(editor: &mut Editor, op: Operator, range: OpRange) {
         .min(last_line(text));
     let lines: Vec<usize> = (first..=last).collect();
     let edits: Vec<Edit> = if op == IndentOp::Reindent {
-        reindent_edits(text, &lines, &unit, tab, rules)
+        match crate::editor::indent::reindent(doc, &lines, &unit, tab) {
+            Ok(edits) => edits,
+            Err(message) => return editor.set_info(message),
+        }
     } else {
         lines
             .iter()

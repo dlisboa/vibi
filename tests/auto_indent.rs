@@ -183,13 +183,7 @@ fn reindent_operator_without_lsp_indents_blocks() {
 }
 
 #[test]
-fn reindent_python_and_ruby_blocks() {
-    let raw = "|def f(x):\nif x:\nreturn 1\nelse:\nreturn 2\n";
-    let expected = "def f(x):\n\tif x:\n\t\treturn 1\n\telse:\n\t\treturn 2\n";
-    let mut h = with_lang(raw, "python");
-    h.keys("=G");
-    assert_eq!(h.text(), expected);
-
+fn reindent_ruby_blocks() {
     // Ruby uses 2-space indent by default
     let rb_raw = "|def f(x)\nif x\n1\nelse\n2\nend\nend\n";
     let rb_expected = "def f(x)\n  if x\n    1\n  else\n    2\n  end\nend\n";
@@ -365,4 +359,25 @@ fn multicursor_enter_continues_each_comment() {
     let mut h = with_lang("// one|\n// two|", "rust");
     h.keys("a<CR>more<Esc>");
     assert_eq!(h.text(), "// one\n// more\n// two\n// more");
+}
+
+#[test]
+fn a_multibyte_char_at_the_line_end_does_not_panic() {
+    let mut h = with_lang("see the next part →|", "markdown");
+    h.keys("onext<Esc>");
+    assert_eq!(h.text().trim_end(), "see the next part →\nnext");
+    h.keys("a<CR>“<CR>x<Esc>");
+    assert_eq!(h.text().trim_end(), "see the next part →\nnext\n“\nx");
+}
+
+#[test]
+fn reindent_leaves_indentation_sensitive_languages_unchanged() {
+    for language in ["python", "yaml", "markdown"] {
+        let raw = "a:\n    b:\n        c\n    d\n";
+        let mut h = with_lang(&format!("|{raw}"), language);
+        h.keys("=G");
+        assert_eq!(h.text(), raw, "{language}");
+        let want = format!("`=` cannot indent {language} without a language server");
+        assert_eq!(h.message(), Some(want));
+    }
 }

@@ -637,10 +637,8 @@ fn first_word(s: &str) -> &str {
 
 fn last_word(s: &str) -> &str {
     let s = s.trim_end_matches([';', ':']);
-    let start = s
-        .rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-        .map_or(0, |i| i + 1);
-    &s[start..]
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    &s[s.trim_end_matches(word).len()..]
 }
 
 #[cfg(test)]
