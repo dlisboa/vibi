@@ -5,11 +5,6 @@
 //! commands), so they push an `ExRequest` and the app runs it after this
 //! command returns.
 
-#![expect(
-    clippy::unnecessary_wraps,
-    reason = "every ex command has the ExFn signature"
-)]
-
 use super::range::{LineRange, RangeCtx, address};
 use super::{ExArgs, ExCommand, substitute};
 use crate::commands::operators::{run_operator, yank_text};
@@ -51,25 +46,31 @@ pub static COMMANDS: &[ExCommand] = &[
         .with_doc("Repeat the last :s (:&& keeps its flags)")
         .with_aliases(&["repeat-substitute"])
         .with_args(),
-    ExCommand::new("global", "g", global)
-        .with_doc("Run a command on lines that match: :[range]g/pattern/command")
-        .with_bang()
-        .with_args(),
-    ExCommand::new("vglobal", "v", vglobal)
+    ExCommand::new("global", "g", |editor, args| {
+        global(editor, args, !args.bang)
+    })
+    .with_doc("Run a command on lines that match: :[range]g/pattern/command")
+    .with_bang()
+    .with_args(),
+    ExCommand::new("vglobal", "v", |editor, args| global(editor, args, false))
         .with_doc("Run a command on lines that do not match: :[range]v/pattern/command")
         .with_args(),
     ExCommand::new("normal", "norm", normal)
         .with_doc("Run normal-mode keys on each line: :[range]norm keys")
         .with_bang()
         .with_args(),
-    ExCommand::new(">", ">", shift_right)
-        .with_doc("Indent lines (one level per >): :[range]>")
-        .with_aliases(&["indent"])
-        .with_args(),
-    ExCommand::new("<", "<", shift_left)
-        .with_doc("Remove one indent level per <: :[range]<")
-        .with_aliases(&["dedent"])
-        .with_args(),
+    ExCommand::new(">", ">", |editor, args| {
+        shift(editor, args, Operator::Indent)
+    })
+    .with_doc("Indent lines (one level per >): :[range]>")
+    .with_aliases(&["indent"])
+    .with_args(),
+    ExCommand::new("<", "<", |editor, args| {
+        shift(editor, args, Operator::Dedent)
+    })
+    .with_doc("Remove one indent level per <: :[range]<")
+    .with_aliases(&["dedent"])
+    .with_args(),
     ExCommand::new("reflow", "ref", reflow)
         .with_doc("Reflow lines to textwidth (or width): :[range]reflow [width]")
         .with_aliases(&["gq"])
@@ -193,6 +194,8 @@ fn join(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
     Ok(())
 }
 
+/// `:>` and `:<`: change the indent of the lines by one level, and by one
+/// more for each `>` or `<` in the arguments.
 fn shift(editor: &mut Editor, args: &ExArgs, op: Operator) -> Result<(), String> {
     let lines = args.lines(editor);
     let levels = 1 + args.args.chars().filter(|&c| c == '>' || c == '<').count();
@@ -201,14 +204,6 @@ fn shift(editor: &mut Editor, args: &ExArgs, op: Operator) -> Result<(), String>
         run_operator(editor, op, OpRanges::single(range));
     }
     Ok(())
-}
-
-fn shift_right(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
-    shift(editor, args, Operator::Indent)
-}
-
-fn shift_left(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
-    shift(editor, args, Operator::Dedent)
 }
 
 fn reflow(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
@@ -244,10 +239,6 @@ fn parse_reflow_width(raw: &str) -> Result<Option<usize>, String> {
 }
 
 /// `:normal keys`: the app sends the keys, on each line of the range.
-#[expect(
-    clippy::unnecessary_wraps,
-    reason = "every ex command has the ExFn signature"
-)]
 fn normal(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
     let lines = args.range.map(|r| (r.start, r.end));
     editor.ex_requests.push(ExRequest::Normal {
@@ -257,17 +248,9 @@ fn normal(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
     Ok(())
 }
 
-fn global(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
-    global_impl(editor, args, !args.bang)
-}
-
-fn vglobal(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
-    global_impl(editor, args, false)
-}
-
 /// `:g/pat/cmd` (`matching`) and `:v/pat/cmd`: track the lines, then the
 /// app runs `cmd` on each of them.
-fn global_impl(editor: &mut Editor, args: &ExArgs, matching: bool) -> Result<(), String> {
+fn global(editor: &mut Editor, args: &ExArgs, matching: bool) -> Result<(), String> {
     let mut chars = args.args.chars();
     let delim = chars.next().ok_or("E476: Invalid command")?;
     let rest: String = chars.collect();

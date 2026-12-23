@@ -3,7 +3,7 @@
 //! `:grep`, `:recent`), and the undo tree picker (`:undo`).
 
 use crate::command;
-use crate::commands::ex::{ExArgs, ExCommand};
+use crate::commands::ex::ExCommand;
 use crate::editor::{Editor, PickerRequest};
 
 command!(find_files, "Open the file fuzzy picker (<Space>f)", |cx| {
@@ -76,60 +76,45 @@ command!(
 
 /// Ex commands for opening fuzzy pickers.
 pub static EX_PICKER_COMMANDS: &[ExCommand] = &[
-    ExCommand::new("find-file", "find-file", ex_find_file)
-        .with_doc("Open the file fuzzy picker")
-        .with_aliases(&["Files", "file-picker"]),
-    ExCommand::new("buffer-picker", "buffer-picker", ex_buffer_picker)
-        .with_doc("Open the buffer fuzzy picker")
-        .with_aliases(&["Buffers"]),
-    ExCommand::new("symbols", "symbols", ex_symbols)
-        .with_doc("Open the document symbol picker")
-        .with_aliases(&["symbol-picker"]),
-    ExCommand::new("grep", "gr", ex_grep)
-        .with_doc("Search the project for text in a live picker: :grep [text]")
-        .with_aliases(&["Grep", "global-search"])
-        .with_args(),
-    ExCommand::new("recent", "recent", ex_recent)
-        .with_doc("Open the recent-files picker")
-        .with_aliases(&["oldfiles"]),
-    ExCommand::new("undo", "undo", ex_undo)
-        .with_doc("Open the undo tree picker: preview and go to any text state")
-        .with_aliases(&["undotree"]),
+    ExCommand::new("find-file", "find-file", |editor, _| {
+        pick(editor, PickerRequest::Files)
+    })
+    .with_doc("Open the file fuzzy picker")
+    .with_aliases(&["Files", "file-picker"]),
+    ExCommand::new("buffer-picker", "buffer-picker", |editor, _| {
+        pick(editor, PickerRequest::Buffers)
+    })
+    .with_doc("Open the buffer fuzzy picker")
+    .with_aliases(&["Buffers"]),
+    ExCommand::new("symbols", "symbols", |editor, _| {
+        pick(editor, PickerRequest::DocumentSymbols)
+    })
+    .with_doc("Open the document symbol picker")
+    .with_aliases(&["symbol-picker"]),
+    ExCommand::new("grep", "gr", |editor, args| {
+        pick(editor, PickerRequest::Grep(args.args.trim().to_string()))
+    })
+    .with_doc("Search the project for text in a live picker: :grep [text]")
+    .with_aliases(&["Grep", "global-search"])
+    .with_args(),
+    ExCommand::new("recent", "recent", |editor, _| {
+        pick(editor, PickerRequest::Recent)
+    })
+    .with_doc("Open the recent-files picker")
+    .with_aliases(&["oldfiles"]),
+    ExCommand::new("undo", "undo", |editor, _| {
+        pick(editor, PickerRequest::UndoTree)
+    })
+    .with_doc("Open the undo tree picker: preview and go to any text state")
+    .with_aliases(&["undotree"]),
 ];
 
-#[expect(clippy::unnecessary_wraps, reason = "matches ExFn signature")]
-fn ex_find_file(editor: &mut Editor, _args: &ExArgs) -> Result<(), String> {
-    editor.picker_request = Some(PickerRequest::Files);
-    Ok(())
-}
-
-#[expect(clippy::unnecessary_wraps, reason = "matches ExFn signature")]
-fn ex_buffer_picker(editor: &mut Editor, _args: &ExArgs) -> Result<(), String> {
-    editor.picker_request = Some(PickerRequest::Buffers);
-    Ok(())
-}
-
-#[expect(clippy::unnecessary_wraps, reason = "matches ExFn signature")]
-fn ex_symbols(editor: &mut Editor, _args: &ExArgs) -> Result<(), String> {
-    editor.picker_request = Some(PickerRequest::DocumentSymbols);
-    Ok(())
-}
-
-#[expect(clippy::unnecessary_wraps, reason = "matches ExFn signature")]
-fn ex_grep(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
-    let pattern = args.args.trim().to_string();
-    editor.picker_request = Some(PickerRequest::Grep(pattern));
-    Ok(())
-}
-
-#[expect(clippy::unnecessary_wraps, reason = "matches ExFn signature")]
-fn ex_undo(editor: &mut Editor, _args: &ExArgs) -> Result<(), String> {
-    editor.picker_request = Some(PickerRequest::UndoTree);
-    Ok(())
-}
-
-#[expect(clippy::unnecessary_wraps, reason = "matches ExFn signature")]
-fn ex_recent(editor: &mut Editor, _args: &ExArgs) -> Result<(), String> {
-    editor.picker_request = Some(PickerRequest::Recent);
+/// Ask the app to open a picker, as an ex command.
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "every ex command has the ExFn signature"
+)]
+fn pick(editor: &mut Editor, request: PickerRequest) -> Result<(), String> {
+    editor.picker_request = Some(request);
     Ok(())
 }

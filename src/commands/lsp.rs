@@ -130,7 +130,7 @@ fn word_under_cursor(editor: &Editor) -> String {
 }
 
 /// Move `count` items through the quickfix list and go there.
-fn quickfix_step(editor: &mut Editor, count: usize, forward: bool) {
+pub fn quickfix_step(editor: &mut Editor, count: usize, forward: bool) {
     let len = editor.quickfix.items.len();
     if len == 0 {
         return editor.set_error("E42: No Errors");

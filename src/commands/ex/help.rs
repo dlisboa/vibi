@@ -8,10 +8,6 @@ pub static COMMANDS: &[ExCommand] = &[ExCommand::new("help", "h", help)
     .with_doc("Show the help for a tag, or the help index")
     .with_args()];
 
-#[expect(
-    clippy::unnecessary_wraps,
-    reason = "every ex command has the ExFn signature"
-)]
 fn help(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
     crate::commands::help::open(editor, &args.args);
     Ok(())

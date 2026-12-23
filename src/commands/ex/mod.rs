@@ -19,6 +19,11 @@
 //! So `:w`, `:wri`, `:write` all match `write`, and `:write-quit` matches
 //! `wq`. Errors are messages for the user.
 
+#![expect(
+    clippy::unnecessary_wraps,
+    reason = "every ex command has the ExFn signature"
+)]
+
 pub mod args;
 pub mod buffers;
 pub mod files;
@@ -251,10 +256,6 @@ fn goto_line(editor: &mut Editor, line: usize) {
     *view.cursors.primary_mut() = Cursor::at(pos);
 }
 
-#[expect(
-    clippy::unnecessary_wraps,
-    reason = "every ex command has the ExFn signature"
-)]
 fn nohlsearch(editor: &mut Editor, _args: &ExArgs) -> Result<(), String> {
     editor.hlsearch = false;
     Ok(())

@@ -18,11 +18,11 @@ pub static COMMANDS: &[ExCommand] = &[
         .with_doc("List the buffers")
         .with_aliases(&["buffers", "buffer-list", "files"])
         .with_bang(),
-    ExCommand::new("bnext", "bn", next)
+    ExCommand::new("bnext", "bn", |editor, _| cycle(editor, true))
         .with_doc("Show the next buffer")
         .with_aliases(&["buffer-next"])
         .with_bang(),
-    ExCommand::new("bprevious", "bp", previous)
+    ExCommand::new("bprevious", "bp", |editor, _| cycle(editor, false))
         .with_doc("Show the previous buffer")
         .with_aliases(&["bNext", "buffer-previous"])
         .with_bang(),
@@ -66,10 +66,6 @@ pub static COMMANDS: &[ExCommand] = &[
 /// `:ls`: one line per buffer: `  2 %a + "name" line 3`. `%` is the
 /// current buffer, `#` the alternate, `a` shown in a window, `h` hidden,
 /// `+` modified.
-#[expect(
-    clippy::unnecessary_wraps,
-    reason = "every ex command has the ExFn signature"
-)]
 fn list(editor: &mut Editor, _args: &ExArgs) -> Result<(), String> {
     let current = editor.current().1.id;
     let lines: Vec<String> = editor
@@ -101,14 +97,10 @@ fn list(editor: &mut Editor, _args: &ExArgs) -> Result<(), String> {
     Ok(())
 }
 
-/// The buffer ids, in order.
-fn ids(editor: &Editor) -> Vec<DocId> {
-    editor.docs.keys().copied().collect()
-}
-
-/// Show the buffer `steps` after (or before) the current one.
-fn cycle(editor: &mut Editor, forward: bool) {
-    let ids = ids(editor);
+/// `:bnext` and `:bprevious`: show the buffer after (or before) the current
+/// one. The first one comes after the last one.
+fn cycle(editor: &mut Editor, forward: bool) -> Result<(), String> {
+    let ids: Vec<DocId> = editor.docs.keys().copied().collect();
     let current = editor.current().1.id;
     let at = ids.iter().position(|id| *id == current).unwrap_or(0);
     let n = ids.len();
@@ -118,23 +110,6 @@ fn cycle(editor: &mut Editor, forward: bool) {
         (at + n - 1) % n
     };
     editor.with_jump(|ed| ed.show_doc(ids[next]));
-}
-
-#[expect(
-    clippy::unnecessary_wraps,
-    reason = "every ex command has the ExFn signature"
-)]
-fn next(editor: &mut Editor, _args: &ExArgs) -> Result<(), String> {
-    cycle(editor, true);
-    Ok(())
-}
-
-#[expect(
-    clippy::unnecessary_wraps,
-    reason = "every ex command has the ExFn signature"
-)]
-fn previous(editor: &mut Editor, _args: &ExArgs) -> Result<(), String> {
-    cycle(editor, false);
     Ok(())
 }
 

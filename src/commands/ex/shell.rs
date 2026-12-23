@@ -251,10 +251,6 @@ fn sh(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
 }
 
 /// `:suspend` (`:sus`, `:stop`): suspend vibi and return to the parent shell.
-#[expect(
-    clippy::unnecessary_wraps,
-    reason = "every ex command has the ExFn signature"
-)]
 fn suspend(editor: &mut Editor, _args: &ExArgs) -> Result<(), String> {
     editor.ex_requests.push(ExRequest::Suspend);
     Ok(())
