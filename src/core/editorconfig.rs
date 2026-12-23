@@ -636,11 +636,7 @@ pub fn trim_trailing_edits(text: &Rope) -> Vec<Edit> {
             keep -= 1;
         }
         if keep < end {
-            edits.push(Edit {
-                start: keep,
-                end,
-                text: None,
-            });
+            edits.push(Edit::delete(keep..end));
         }
     }
     edits

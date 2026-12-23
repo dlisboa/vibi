@@ -192,7 +192,7 @@ With this form, equal edits give equal changesets, and tests can compare changes
 | What | Where |
 |---|---|
 | ops, `Edit`, `Assoc` | `src/core/changeset.rs` |
-| build: `identity`, `from_edits`, `insert`, `delete`, `replace` | `src/core/changeset.rs` |
+| build: `identity`, `from_edits`, `insert`, `delete`, `replace`; `Edit` has the last three, too | `src/core/changeset.rs` |
 | use: `apply`, `invert`, `map_pos`, `is_empty` | `src/core/changeset.rs` |
 | canonical form: `push`, `merge_or_push` | `src/core/changeset.rs` |
 | history: steps, the undo tree, undo, redo and `jump` | `src/core/history.rs` |

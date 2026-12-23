@@ -300,18 +300,10 @@ fn comment_line(
     edits: &mut Vec<Edit>,
 ) {
     let at = text.line_to_char(line) + indent;
-    edits.push(Edit {
-        start: at,
-        end: at,
-        text: Some(format!("{} ", style.open)),
-    });
+    edits.push(Edit::insert(at, format!("{} ", style.open)));
     if let Some(close) = style.close {
         let end = line_end_char(text, line);
-        edits.push(Edit {
-            start: end,
-            end,
-            text: Some(format!(" {close}")),
-        });
+        edits.push(Edit::insert(end, format!(" {close}")));
     }
 }
 
@@ -333,20 +325,12 @@ fn uncomment_line(text: &Rope, line: usize, style: CommentStyle, edits: &mut Vec
     if open_end < text_end && text.char(open_end) == ' ' {
         open_end += 1;
     }
-    edits.push(delete(start, open_end));
+    edits.push(Edit::delete(start..open_end));
     if style.close.is_some() {
         if open_end < text_end && text.char(text_end - 1) == ' ' {
             text_end -= 1;
         }
-        edits.push(delete(text_end, comment_end));
-    }
-}
-
-fn delete(start: usize, end: usize) -> Edit {
-    Edit {
-        start,
-        end,
-        text: None,
+        edits.push(Edit::delete(text_end..comment_end));
     }
 }
 

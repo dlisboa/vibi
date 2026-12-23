@@ -219,11 +219,8 @@ pub fn auto_wrap_edit(
     let prefix_chars = parsed.first_prefix().chars().count();
     let (ws_start, ws_end) = find_wrap_break(&before, prefix_chars, width, cfg.tab_width)?;
     let cont = parsed.continuation_prefix(cfg.tab_width);
-    Some(Edit {
-        start: line_start + ws_start,
-        end: line_start + ws_end,
-        text: Some(format!("\n{cont}")),
-    })
+    let blanks = line_start + ws_start..line_start + ws_end;
+    Some(Edit::replace(blanks, format!("\n{cont}")))
 }
 
 /// The state of `reflow_lines`.

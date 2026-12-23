@@ -247,11 +247,8 @@ pub fn closing_dedent(text: &Rope, pos: usize, ch: char, rules: IndentRules) -> 
     }
     let open_line = matching_opener_line(text, line, &[ch], rules)?;
     let target = indent_text(text, open_line);
-    (target.chars().count() < before.chars().count()).then(|| Edit {
-        start: bounds.start,
-        end: pos,
-        text: Some(format!("{target}{ch}")),
-    })
+    (target.chars().count() < before.chars().count())
+        .then(|| Edit::replace(bounds.start..pos, format!("{target}{ch}")))
 }
 
 /// Compute reindent edits (`=`) for `lines` (sorted, deduplicated). A line
@@ -315,18 +312,10 @@ pub fn indent_edit(text: &Rope, line: usize, op: IndentOp, own: &LineIndent) -> 
     }
     let start = text.line_to_char(line);
     match op {
-        IndentOp::Indent => Some(Edit {
-            start,
-            end: start,
-            text: Some(own.unit.clone()),
-        }),
+        IndentOp::Indent => Some(Edit::insert(start, &own.unit)),
         IndentOp::Dedent => {
             let remove = dedent_width(&indent_text(text, line), own.tab);
-            (remove > 0).then_some(Edit {
-                start,
-                end: start + remove,
-                text: None,
-            })
+            (remove > 0).then(|| Edit::delete(start..start + remove))
         }
     }
 }
@@ -334,11 +323,8 @@ pub fn indent_edit(text: &Rope, line: usize, op: IndentOp, own: &LineIndent) -> 
 /// The edit that gives `line` the indent `target` (`=`), if it has another
 /// indent now.
 fn reindent_edit(text: &Rope, line: usize, target: &str) -> Option<Edit> {
-    (indent_text(text, line) != target).then(|| Edit {
-        start: text.line_to_char(line),
-        end: indent_end(text, line),
-        text: Some(target.to_string()),
-    })
+    let indent = text.line_to_char(line)..indent_end(text, line);
+    (indent_text(text, line) != target).then(|| Edit::replace(indent, target))
 }
 
 /// Compute the target indent for `line` during `=` reindent.

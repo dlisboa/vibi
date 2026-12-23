@@ -50,6 +50,31 @@ pub struct Edit {
     pub text: Option<String>,
 }
 
+impl Edit {
+    /// Insert `text` at char index `at`.
+    pub fn insert(at: usize, text: impl Into<String>) -> Self {
+        Self::replace(at..at, text)
+    }
+
+    /// Delete the chars in `range`.
+    pub fn delete(range: Range<usize>) -> Self {
+        Self {
+            start: range.start,
+            end: range.end,
+            text: None,
+        }
+    }
+
+    /// Replace the chars in `range` with `text`.
+    pub fn replace(range: Range<usize>, text: impl Into<String>) -> Self {
+        Self {
+            start: range.start,
+            end: range.end,
+            text: Some(text.into()),
+        }
+    }
+}
+
 /// Which side of an insert a position goes to, when the insert is at that
 /// exact position.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,27 +140,12 @@ impl ChangeSet {
 
     /// Delete the chars in `range`.
     pub fn delete(len: usize, range: Range<usize>) -> Self {
-        Self::from_edits(
-            len,
-            [Edit {
-                start: range.start,
-                end: range.end,
-                text: None,
-            }],
-        )
+        Self::from_edits(len, [Edit::delete(range)])
     }
 
     /// Replace the chars in `range` with `text`.
     pub fn replace(len: usize, range: Range<usize>, text: &str) -> Self {
-        let text = Some(text.to_string());
-        Self::from_edits(
-            len,
-            [Edit {
-                start: range.start,
-                end: range.end,
-                text,
-            }],
-        )
+        Self::from_edits(len, [Edit::replace(range, text)])
     }
 
     /// The ops, in canonical form.
