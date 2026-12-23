@@ -49,6 +49,7 @@ fn other_languages_parse() {
         ("ruby", "def hi\n  puts 1\nend\n"),
         ("fish", "set -l a 1\n"),
         ("dockerfile", "FROM rust:1\n"),
+        ("sql", "SELECT 1;\n"),
     ] {
         let text = Rope::from_str(src);
         let syntax = Syntax::parse(&text, lang).unwrap_or_else(|| panic!("{lang} has a grammar"));
@@ -265,6 +266,7 @@ fn every_scope_has_a_style() {
         "json",
         "toml",
         "go",
+        "sql",
     ] {
         let config = vibi::syntax::languages::for_id(lang).expect("grammar");
         let query = config.query().expect("query");

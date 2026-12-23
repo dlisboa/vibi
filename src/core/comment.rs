@@ -95,6 +95,7 @@ pub fn style_for(language: &str) -> Option<CommentStyle> {
             line("#", &[])
         }
         "lua" => line("--", &["---"]),
+        "sql" => line("--", &[]),
         "css" => wrap("/*", "*/"),
         "html" | "markdown" => wrap("<!--", "-->"),
         _ => return None,

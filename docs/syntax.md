@@ -47,6 +47,7 @@ depth of 4 (`MAX_DEPTH`).
 | Markdown | fences (by their info string), HTML blocks, front matter, inline text |
 | JavaScript, TypeScript, TSX | tagged templates (`` html`…` ``), by the name of the tag |
 | Dockerfile | `RUN` commands and heredocs |
+| Go | SQL in a string (below) |
 
 Rust and Lua ship an injections query too. vibi does not use them: the Rust one makes a layer of
 each macro body. A region whose language has no grammar gives no layer.
@@ -55,6 +56,13 @@ The queries follow the tree-sitter names `@injection.content`, `@injection.langu
 `injection.include-children` and `injection.combined`. One difference: `injection.combined` joins
 only the contents that have the same parent node (the parts of one template literal), not all the
 matches in the file.
+
+**SQL in Go.** `queries/go.injections.scm` is vibi's own query. A raw or plain string is SQL if it
+starts with `-- ` (sqlc writes `-- name: GetAuthor :one` first) or with a statement keyword in
+capitals: `SELECT`, `INSERT INTO`, `UPDATE … SET`, `DELETE FROM`, `WITH … AS`, `CREATE`, `ALTER
+TABLE`, `DROP TABLE`. The grammar is SQLite's (ADR [0018](adr/0018-sql-grammar.md)): in Postgres
+SQL, a few constructs (`::`, `ILIKE`, `FOR UPDATE SKIP LOCKED`, `sqlc.arg`) are a local parse error
+and have no color.
 
 **Markdown** is two grammars. The block grammar (`tree-sitter-md`) finds headings, lists and code
 blocks. In each paragraph and heading it makes an `inline` node and stops. The block injections
@@ -72,7 +80,8 @@ A text over 512 KB (`MAX_INJECTED_BYTES`) has no child layers: the query reads t
 each edit.
 
 **Paint order.** A deeper layer paints over its host. A child layer paints only inside its
-included ranges.
+included ranges. A string color of a host is cut out of those ranges: without the cut, the names
+that the inner query leaves plain would look like a string.
 
 ## Help windows
 
@@ -84,7 +93,7 @@ paints them with `markup.link` and an underline, after the syntax spans. `<C-]>`
 ## Languages
 
 Rust, TOML, Markdown, JSON, Python, JavaScript, TypeScript and TSX, Go, Bash, C, Lua, HTML, CSS,
-YAML, Ruby (ADR [0011](adr/0011-ruby-grammar.md)), Fish and Dockerfile
+YAML, SQL (ADR [0018](adr/0018-sql-grammar.md)), Ruby (ADR [0011](adr/0011-ruby-grammar.md)), Fish and Dockerfile
 (ADR [0012](adr/0012-fish-and-dockerfile-grammars.md)). A file gets its language from a user rule
 (`cfg.filetypes`, see [configuration.md](configuration.md)), then from its extension, its name
 (`Gemfile`, `Dockerfile.dev`) or its `#!` line (`editor::language::detect`).

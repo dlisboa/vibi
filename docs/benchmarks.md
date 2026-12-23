@@ -47,6 +47,29 @@ release (`tests/pickers.rs::picker_100k_items_under_16ms`). The picker keeps onl
 rows (`select_nth_unstable_by`, then a sort of 200), so the filter no longer sorts all matches.
 The file list and grep run on a worker thread, so their time does not count against a frame.
 
+## Injections and SQL (2026-12-23)
+
+| Measure | `main` | with SQL and injections | Phase 3 target |
+|---|---|---|---|
+| release binary | 13.09 MB | 13.97 MB | < 15 MB |
+| start-up to first frame (a Rust file, highlighted) | 22.9 ms | 22.2 ms | < 40 ms |
+| peak RSS, 10 MB file | 35.3 MB | 35.2 MB | < 40 MB |
+
+The SQLite grammar adds 0.9 MB (ADR 0018).
+
+One typed char in the middle of a large file, parse only (release build):
+
+| File | `main` | with injections | Regions |
+|---|---|---|---|
+| HTML, 30 KB | 0.3 ms | 1.7 ms | 470 |
+| HTML, 500 KB | 4.3 ms | 30 ms | 7800 |
+| Go, 30 KB | 0.1 ms | 0.9 ms | 210 |
+| Go, 500 KB | 2.1 ms | 15 ms | 3500 |
+
+The files repeat a small block, so they have far more regions than usual files. Most of the time
+is the injections queries, which read the whole tree of each layer after each edit. A query of the
+changed ranges only would remove most of it.
+
 ## Find where startup time goes
 
 Run `vibi --startuptime startup.out FILE`. The file lists each step of the startup with its time

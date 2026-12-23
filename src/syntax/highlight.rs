@@ -26,6 +26,7 @@ pub(super) fn highlights(layers: &[Layer], text: &Rope, lines: Range<usize>) -> 
     for layer in layers {
         collect(layer, text, start..end, &mut found);
     }
+    let mut found = cut_host_strings(layers, found);
     found.sort_by_key(|f| {
         (
             f.depth,
@@ -41,6 +42,37 @@ pub(super) fn highlights(layers: &[Layer], text: &Rope, lines: Range<usize>) -> 
             scope: f.scope,
         })
         .collect()
+}
+
+/// A string color of a host does not paint inside a region that another
+/// grammar reads: the names that the inner query leaves plain are not a
+/// string (SQL in a Go string, a fence in Markdown).
+fn cut_host_strings(layers: &[Layer], found: Vec<Found>) -> Vec<Found> {
+    let inner: Vec<(usize, tree_sitter::Range)> = (layers.iter().filter(|l| l.depth > 0))
+        .flat_map(|l| l.tree.included_ranges().into_iter().map(|r| (l.depth, r)))
+        .collect();
+    let mut out = Vec::with_capacity(found.len());
+    for mut f in found {
+        if !(f.scope.starts_with("string") || f.scope == "markup.raw") {
+            out.push(f);
+            continue;
+        }
+        for (_, r) in inner.iter().filter(|(depth, _)| *depth > f.depth) {
+            if r.start_byte < f.end && f.start < r.end_byte {
+                if f.start < r.start_byte {
+                    out.push(Found {
+                        end: r.start_byte,
+                        ..f
+                    });
+                }
+                f.start = r.end_byte.min(f.end);
+            }
+        }
+        if f.start < f.end {
+            out.push(f);
+        }
+    }
+    out
 }
 
 /// Add the captures of `layer` in `bytes` to `out`. A child layer paints

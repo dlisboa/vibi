@@ -4,7 +4,7 @@
 
 Toggle comment tokens on [count] lines from the cursor. The buffer
 language selects the tokens: `//` (Rust, JS, TS, Go, C, C++), `#`
-(Python, Ruby, shell, Fish, TOML, YAML, Dockerfile), `--` (Lua),
+(Python, Ruby, shell, Fish, TOML, YAML, Dockerfile), `--` (Lua, SQL),
 `/* ... */` (CSS) and `<!-- ... -->` (HTML, Markdown).
 
 In a file with more than one language (CSS and JavaScript in HTML, a

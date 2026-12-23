@@ -98,6 +98,7 @@ pub fn canonical_name(name: &str) -> &str {
         "sh" | "bash" | "zsh" => "shellscript",
         "md" => "markdown",
         "yml" => "yaml",
+        "sqlite" | "postgres" | "postgresql" | "mysql" => "sql",
         other => other,
     }
 }
@@ -186,6 +187,12 @@ fn sources() -> Vec<Source> {
         tree_sitter_yaml::LANGUAGE.into(),
         vec![tree_sitter_yaml::HIGHLIGHTS_QUERY],
     ));
+    #[cfg(feature = "lang-sql")]
+    out.push((
+        &["sql"],
+        tree_sitter_sqlite3::LANGUAGE.into(),
+        vec![tree_sitter_sqlite3::HIGHLIGHTS_QUERY],
+    ));
     #[cfg(feature = "lang-fish")]
     out.push((
         &["fish"],
@@ -265,8 +272,9 @@ fn typescript() -> [Source; 2] {
 }
 
 /// The injections query of the grammar whose first id is `id`. The
-/// queries come from the grammar crates. Rust and Lua ship one too, but it
-/// makes a layer of each macro body for little gain.
+/// queries come from the grammar crates, but the Go one is vibi's own.
+/// Rust and Lua ship one too, but it makes a layer of each macro body for
+/// little gain.
 fn injections_source(id: &str) -> Option<&'static str> {
     Some(match id {
         #[cfg(feature = "lang-html")]
@@ -277,6 +285,7 @@ fn injections_source(id: &str) -> Option<&'static str> {
         "javascript" | "typescript" | "typescriptreact" => tree_sitter_javascript::INJECTIONS_QUERY,
         #[cfg(feature = "lang-dockerfile")]
         "dockerfile" => tree_sitter_containerfile::INJECTIONS_QUERY,
+        "go" => include_str!("queries/go.injections.scm"),
         _ => return None,
     })
 }
