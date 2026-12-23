@@ -66,17 +66,29 @@ pub enum CommentAction {
     },
 }
 
-/// Pre-sliced fields of the cursor line for `<CR>` inspection.
+/// The parts of the cursor line that `<CR>` looks at.
 struct LineCtx<'a> {
     line: usize,
-    start: usize,
-    end: usize,
-    col: usize,
+    bounds: Range<usize>,
     indent: &'a str,
-    indent_chars: usize,
+    /// The line after the indent.
     rest: &'a str,
+    /// The line before the cursor, with the indent.
     before: &'a str,
+    /// The line after the cursor.
     after: &'a str,
+}
+
+impl LineCtx<'_> {
+    /// True if the cursor is after `marker`, which is the start of `rest`.
+    fn is_after(&self, marker: &str) -> bool {
+        self.before.len() >= self.indent.len() + marker.len()
+    }
+
+    /// True if a `*/` is between the indent and the cursor.
+    fn is_after_close(&self) -> bool {
+        has_closing_star_slash(&self.before[self.indent.len()..])
+    }
 }
 
 /// The line comment style for an LSP language id, or `None` if the
@@ -141,29 +153,29 @@ pub fn on_newline(text: &Rope, pos: usize, syntax: CommentSyntax) -> Option<Comm
         return None;
     }
     let line = text.char_to_line(pos.min(text.len_chars()));
-    let Range { start, end } = line_bounds(text, line);
+    let bounds = line_bounds(text, line);
     let line_str = line_text(text, line);
-    let col = pos.saturating_sub(start);
     let (indent, rest) = split_indent(&line_str);
-    let byte_col = char_to_byte_offset(&line_str, col);
+    let col = pos.saturating_sub(bounds.start);
+    let (before, after) = line_str.split_at(char_to_byte_offset(&line_str, col));
     let ctx = LineCtx {
         line,
-        start,
-        end,
-        col,
+        bounds,
         indent,
-        indent_chars: indent.chars().count(),
         rest,
-        before: &line_str[..byte_col],
-        after: &line_str[byte_col..],
+        before,
+        after,
     };
-    if let Some(marker) = matching_line_marker(ctx.rest, syntax.line) {
-        return line_comment_newline(&ctx, marker);
+    if let Some(marker) = matching_line_marker(rest, syntax.line) {
+        return ctx
+            .is_after(marker)
+            .then(|| continue_marker(&ctx, marker, indent));
     }
-    syntax
-        .c_block
-        .then(|| block_comment_newline(text, &ctx))
-        .flatten()
+    if syntax.c_block {
+        block_comment_newline(text, &ctx)
+    } else {
+        None
+    }
 }
 
 /// Compute the inserted prefix (indent + comment leader) for `o` below `line`.
@@ -171,8 +183,7 @@ pub fn on_open_below(text: &Rope, line: usize, syntax: CommentSyntax) -> Option<
     let line_str = line_text(text, line);
     let (indent, rest) = split_indent(&line_str);
     if let Some(marker) = matching_line_marker(rest, syntax.line) {
-        let gap = marker_gap(&rest[marker.len()..]);
-        return Some(format!("{indent}{marker}{gap}"));
+        return Some(marker_prefix(indent, marker, rest));
     }
     if !syntax.c_block {
         return None;
@@ -180,15 +191,12 @@ pub fn on_open_below(text: &Rope, line: usize, syntax: CommentSyntax) -> Option<
     if rest.starts_with("/*") {
         return (!has_closing_star_slash(rest)).then(|| format!("{indent} * "));
     }
-    if rest.starts_with("*/") && in_block_comment(text, line) {
-        return Some(block_base_indent(indent));
-    }
     if rest.starts_with('*') && in_block_comment(text, line) {
-        if has_closing_star_slash(rest) {
-            return Some(block_base_indent(indent));
-        }
-        let gap = marker_gap(&rest[1..]);
-        return Some(format!("{indent}*{gap}"));
+        return Some(if has_closing_star_slash(rest) {
+            block_base_indent(indent)
+        } else {
+            marker_prefix(indent, "*", rest)
+        });
     }
     None
 }
@@ -198,17 +206,10 @@ pub fn on_open_above(text: &Rope, line: usize, syntax: CommentSyntax) -> Option<
     let line_str = line_text(text, line);
     let (indent, rest) = split_indent(&line_str);
     if let Some(marker) = matching_line_marker(rest, syntax.line) {
-        let gap = marker_gap(&rest[marker.len()..]);
-        return Some(format!("{indent}{marker}{gap}"));
+        return Some(marker_prefix(indent, marker, rest));
     }
-    if syntax.c_block
-        && !rest.starts_with("/*")
-        && (rest.starts_with('*') || rest.starts_with("*/"))
-        && in_block_comment(text, line)
-    {
-        return Some(format!("{indent}* "));
-    }
-    None
+    let in_block = syntax.c_block && rest.starts_with('*') && in_block_comment(text, line);
+    in_block.then(|| format!("{indent}* "))
 }
 
 /// True if `line` sits inside an unclosed `/*` block comment opened on an earlier line.
@@ -314,45 +315,31 @@ fn comment_line(
     }
 }
 
-/// Append edits that remove the comment tokens from `line`.
+/// Append edits that remove the comment tokens from `line`, each with one
+/// space on its inner side.
 fn uncomment_line(text: &Rope, line: usize, style: CommentStyle, edits: &mut Vec<Edit>) {
-    let end = line_end_char(text, line);
     let content = line_text(text, line);
     let trimmed = content.trim_matches(is_blank);
     let open = matched_open(trimmed, style).unwrap_or(style.open);
-    let open_start = indent_end(text, line);
-    let mut open_end = open_start + open.chars().count();
-    if let Some(close) = style.close {
-        uncomment_wrapped(text, &content, end, open_start, open_end, close, edits);
-        return;
-    }
-    if open_end < end && text.char(open_end) == ' ' {
-        open_end += 1;
-    }
-    edits.push(delete(open_start, open_end));
-}
+    let start = indent_end(text, line);
+    let mut open_end = start + open.chars().count();
 
-/// Append edits that remove paired comment delimiters (`/* ... */`, `<!-- ... -->`).
-fn uncomment_wrapped(
-    text: &Rope,
-    content: &str,
-    end: usize,
-    open_start: usize,
-    mut open_end: usize,
-    close: &str,
-    edits: &mut Vec<Edit>,
-) {
-    let trail = content.chars().rev().take_while(|&c| is_blank(c)).count();
-    let trail_end = end - trail;
-    let mut close_start = trail_end - close.chars().count();
-    if open_end < close_start && text.char(open_end) == ' ' {
+    // The text of the comment ends at the close token, or at the line end.
+    let comment_end = start + trimmed.chars().count();
+    let mut text_end = match style.close {
+        Some(close) => comment_end - close.chars().count(),
+        None => line_end_char(text, line),
+    };
+    if open_end < text_end && text.char(open_end) == ' ' {
         open_end += 1;
     }
-    if close_start > open_end && text.char(close_start - 1) == ' ' {
-        close_start -= 1;
+    edits.push(delete(start, open_end));
+    if style.close.is_some() {
+        if open_end < text_end && text.char(text_end - 1) == ' ' {
+            text_end -= 1;
+        }
+        edits.push(delete(text_end, comment_end));
     }
-    edits.push(delete(open_start, open_end));
-    edits.push(delete(close_start, trail_end));
 }
 
 fn delete(start: usize, end: usize) -> Edit {
@@ -363,84 +350,53 @@ fn delete(start: usize, end: usize) -> Edit {
     }
 }
 
-/// Handle `<CR>` on a line that starts with a line comment marker.
-fn line_comment_newline(ctx: &LineCtx<'_>, marker: &str) -> Option<CommentAction> {
-    if ctx.col < ctx.indent_chars + marker.chars().count() {
-        return None;
+/// `<CR>` after `marker` on a comment line. Continue the comment on the new
+/// line. If the line has a marker but no text, end the comment: the indent
+/// `base` replaces the marker.
+fn continue_marker(ctx: &LineCtx<'_>, marker: &str, base: &str) -> CommentAction {
+    if ctx.rest[marker.len()..].trim().is_empty() {
+        return CommentAction::StripEmpty {
+            start: ctx.bounds.start,
+            end: ctx.bounds.end,
+            replacement: base.to_string(),
+        };
     }
-    let after_marker = &ctx.rest[marker.len()..];
-    if after_marker.trim().is_empty() && ctx.after.trim().is_empty() {
-        return Some(CommentAction::StripEmpty {
-            start: ctx.start,
-            end: ctx.end,
-            replacement: ctx.indent.to_string(),
-        });
-    }
-    let gap = if after_marker.starts_with(' ') || after_marker.starts_with('\t') {
-        " "
-    } else {
-        ""
-    };
-    Some(CommentAction::Continue {
-        prefix: format!("{}{marker}{gap}", ctx.indent),
+    CommentAction::Continue {
+        prefix: marker_prefix(ctx.indent, marker, ctx.rest),
         tail: None,
-    })
+    }
 }
 
 /// Handle `<CR>` inside or on a `/* ... */` block comment line.
 fn block_comment_newline(text: &Rope, ctx: &LineCtx<'_>) -> Option<CommentAction> {
+    let indent = ctx.indent;
     if ctx.rest.starts_with("/*") {
-        if ctx.col < ctx.indent_chars + 2 || has_closing_star_slash(&ctx.before[ctx.indent.len()..])
-        {
+        if !ctx.is_after("/*") || ctx.is_after_close() {
             return None;
         }
-        let tail = ctx
-            .after
-            .starts_with("*/")
-            .then(|| format!("\n{} ", ctx.indent));
+        let splits_empty = ctx.after.starts_with("*/");
         return Some(CommentAction::Continue {
-            prefix: format!("{} * ", ctx.indent),
-            tail,
+            prefix: format!("{indent} * "),
+            tail: splits_empty.then(|| format!("\n{indent} ")),
         });
     }
-    if ctx.rest.starts_with("*/") {
-        return (ctx.col >= ctx.indent_chars + 2 && in_block_comment(text, ctx.line)).then(|| {
-            CommentAction::Continue {
-                prefix: block_base_indent(ctx.indent),
-                tail: None,
-            }
-        });
-    }
-    if ctx.rest.starts_with('*') && in_block_comment(text, ctx.line) {
-        return star_comment_newline(ctx);
-    }
-    None
-}
-
-/// Handle `<CR>` on a `*` continuation line inside a `/* ... */` block comment.
-fn star_comment_newline(ctx: &LineCtx<'_>) -> Option<CommentAction> {
-    if ctx.col < ctx.indent_chars + 1 {
+    // A `*/` is one token: there is no comment to continue between its chars.
+    let marker = if ctx.rest.starts_with("*/") {
+        "*/"
+    } else {
+        "*"
+    };
+    if !ctx.rest.starts_with(marker) || !ctx.is_after(marker) || !in_block_comment(text, ctx.line) {
         return None;
     }
-    if has_closing_star_slash(&ctx.before[ctx.indent.len()..]) {
+    let base = block_base_indent(indent);
+    if ctx.is_after_close() {
         return Some(CommentAction::Continue {
-            prefix: block_base_indent(ctx.indent),
+            prefix: base,
             tail: None,
         });
     }
-    let after_star = &ctx.rest[1..];
-    if after_star.trim().is_empty() && ctx.after.trim().is_empty() {
-        return Some(CommentAction::StripEmpty {
-            start: ctx.start,
-            end: ctx.end,
-            replacement: block_base_indent(ctx.indent),
-        });
-    }
-    let gap = marker_gap(after_star);
-    Some(CommentAction::Continue {
-        prefix: format!("{}*{gap}", ctx.indent),
-        tail: None,
-    })
+    Some(continue_marker(ctx, marker, &base))
 }
 
 /// First marker in `markers` that `rest` starts with.
@@ -448,13 +404,16 @@ fn matching_line_marker<'a>(rest: &str, markers: &'a [&'a str]) -> Option<&'a st
     markers.iter().copied().find(|m| rest.starts_with(m))
 }
 
-/// Return `" "` when the comment body starts with whitespace or is empty.
-fn marker_gap(after_marker: &str) -> &'static str {
-    if after_marker.is_empty() || after_marker.starts_with(' ') || after_marker.starts_with('\t') {
+/// The indent and the `marker` for a new comment line, with a space if the
+/// text after the marker in `rest` starts with a blank, or if there is none.
+fn marker_prefix(indent: &str, marker: &str, rest: &str) -> String {
+    let body = &rest[marker.len()..];
+    let gap = if body.is_empty() || body.starts_with(is_blank) {
         " "
     } else {
         ""
-    }
+    };
+    format!("{indent}{marker}{gap}")
 }
 
 /// Scan a single line for `/*` and `*/`, returning the last state seen:
