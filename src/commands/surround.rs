@@ -83,16 +83,8 @@ fn span_of(editor: &Editor, range: OpRange) -> (usize, usize) {
 fn add_pair(editor: &mut Editor, spans: &[(usize, usize)], (open, close): &(String, String)) {
     let mut edits = Vec::new();
     for &(start, end) in spans {
-        edits.push(Edit {
-            start,
-            end: start,
-            text: Some(open.clone()),
-        });
-        edits.push(Edit {
-            start: end,
-            end,
-            text: Some(close.clone()),
-        });
+        edits.push(Edit::insert(start, open));
+        edits.push(Edit::insert(end, close));
     }
     let cs = apply(editor, edits);
     let starts: Vec<(usize, bool)> = spans
@@ -145,16 +137,8 @@ fn change(editor: &mut Editor, old: char, new: char) {
 fn replace(editor: &mut Editor, found: &[Delimiters], (open, close): &(String, String)) {
     let mut edits = Vec::new();
     for d in found {
-        edits.push(Edit {
-            start: d.open.start,
-            end: d.open.end,
-            text: Some(open.clone()),
-        });
-        edits.push(Edit {
-            start: d.close.start,
-            end: d.close.end,
-            text: Some(close.clone()),
-        });
+        edits.push(Edit::replace(d.open.clone(), open));
+        edits.push(Edit::replace(d.close.clone(), close));
     }
     let cs = apply(editor, edits);
     let starts: Vec<(usize, bool)> = found

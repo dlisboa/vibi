@@ -110,11 +110,7 @@ fn start_insert(editor: &mut Editor) {
 fn replace(editor: &mut Editor, c: char, count: usize) {
     edit_each(editor, |text, _, pos| {
         let line_end = line_end_char(text, text.char_to_line(pos));
-        let edit = Edit {
-            start: pos,
-            end: pos + count,
-            text: Some(c.to_string().repeat(count)),
-        };
+        let edit = Edit::replace(pos..pos + count, c.to_string().repeat(count));
         (pos + count <= line_end).then_some((edit, count - 1))
     });
 }
@@ -359,16 +355,7 @@ command!(
             let end = (pos + count).min(line_end_char(text, text.char_to_line(pos)));
             let new =
                 crate::core::case::change_case(&text.slice(pos..end).to_string(), false, false);
-            (pos < end).then(|| {
-                (
-                    Edit {
-                        start: pos,
-                        end,
-                        text: Some(new),
-                    },
-                    end - pos,
-                )
-            })
+            (pos < end).then(|| (Edit::replace(pos..end, new), end - pos))
         });
     }
 );
@@ -502,12 +489,5 @@ fn paste_edit(
             s.chars().count().saturating_sub(1),
         )
     };
-    (
-        Edit {
-            start: at,
-            end: at,
-            text: Some(s),
-        },
-        offset,
-    )
+    (Edit::insert(at, s), offset)
 }

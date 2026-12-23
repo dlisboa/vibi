@@ -253,11 +253,8 @@ fn plan(editor: &Editor, range: LineRange, pattern: &Pattern, state: &Substitute
         for caps in pattern.regex().captures_iter(&content) {
             let m = caps.get(0).expect("group 0 is the match");
             let at = |byte: usize| start + content[..byte].chars().count();
-            edits.push(Edit {
-                start: at(m.start()),
-                end: at(m.end()),
-                text: Some(expand(&state.replacement, &caps, &previous)),
-            });
+            let new = expand(&state.replacement, &caps, &previous);
+            edits.push(Edit::replace(at(m.start())..at(m.end()), new));
             if !state.flags.global {
                 break;
             }

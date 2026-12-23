@@ -85,11 +85,7 @@ command!(
         edit_each(cx.editor, |text, pos| {
             // Between `(` and `)`, delete both.
             let both = pairs && autopair::between_pair(text, pos);
-            (pos > 0).then(|| Edit {
-                start: pos - 1,
-                end: pos + usize::from(both),
-                text: None,
-            })
+            (pos > 0).then(|| Edit::delete(pos - 1..pos + usize::from(both)))
         });
         if let Some(session) = cx.editor.insert.as_mut() {
             session.typed.pop();
@@ -99,11 +95,7 @@ command!(
 
 command!(delete_forward, "Delete the char under the cursor", |cx| {
     edit_each(cx.editor, |text, pos| {
-        (pos < text.len_chars()).then(|| Edit {
-            start: pos,
-            end: pos + 1,
-            text: None,
-        })
+        (pos < text.len_chars()).then(|| Edit::delete(pos..pos + 1))
     });
 });
 
@@ -124,11 +116,7 @@ command!(
             } else {
                 "\t".to_string()
             };
-            Some(Edit {
-                start: pos,
-                end: pos,
-                text: Some(s),
-            })
+            Some(Edit::insert(pos, s))
         });
     }
 );
@@ -139,11 +127,7 @@ command!(
     |cx| {
         edit_each(cx.editor, |text, pos| {
             let start = word_start_before(text, pos);
-            (start < pos).then_some(Edit {
-                start,
-                end: pos,
-                text: None,
-            })
+            (start < pos).then(|| Edit::delete(start..pos))
         });
     }
 );
@@ -154,11 +138,7 @@ command!(
     |cx| {
         edit_each(cx.editor, |text, pos| {
             let start = text.line_to_char(text.char_to_line(pos));
-            (start < pos).then_some(Edit {
-                start,
-                end: pos,
-                text: None,
-            })
+            (start < pos).then(|| Edit::delete(start..pos))
         });
     }
 );
@@ -224,13 +204,7 @@ pub fn begin_insert(editor: &mut Editor, count: usize, repeat_prefix: String) {
 
 /// Type `s` at each cursor. Each cursor ends after the text.
 pub fn insert_text(editor: &mut Editor, s: &str) {
-    edit_each(editor, |_, pos| {
-        Some(Edit {
-            start: pos,
-            end: pos,
-            text: Some(s.to_string()),
-        })
-    });
+    edit_each(editor, |_, pos| Some(Edit::insert(pos, s)));
 }
 
 /// Type the char `c` at each cursor. With `Options::autopairs`, an opening
@@ -280,11 +254,7 @@ fn type_char_autopair(editor: &mut Editor, c: char, rules: &CursorRules) -> Vec<
         .collect();
     edit_each(editor, |text, pos| match autopair::decide(text, pos, c) {
         Act::Jump(_) => None,
-        Act::Pair(close) => Some(Edit {
-            start: pos,
-            end: pos,
-            text: Some(format!("{c}{close}")),
-        }),
+        Act::Pair(close) => Some(Edit::insert(pos, format!("{c}{close}"))),
         Act::Plain => Some(plain_char_edit(text, pos, c, rules.at(pos))),
     });
     finish_pair_acts(editor, c, &acts);
@@ -293,11 +263,7 @@ fn type_char_autopair(editor: &mut Editor, c: char, rules: &CursorRules) -> Vec<
 
 /// Insert `c` at `pos`, dedenting a closing bracket on an indented blank line.
 fn plain_char_edit(text: &ropey::Rope, pos: usize, c: char, rules: IndentRules) -> Edit {
-    indent::closing_dedent(text, pos, c, rules).unwrap_or_else(|| Edit {
-        start: pos,
-        end: pos,
-        text: Some(c.to_string()),
-    })
+    indent::closing_dedent(text, pos, c, rules).unwrap_or_else(|| Edit::insert(pos, c))
 }
 
 /// Adjust cursors and `InsertSession::typed` after `type_char` applies autopairs.
@@ -514,15 +480,7 @@ fn newline_plan(
                 start,
                 end,
                 replacement,
-            } => (
-                Edit {
-                    start,
-                    end,
-                    text: Some(replacement),
-                },
-                0,
-                String::new(),
-            ),
+            } => (Edit::replace(start..end, replacement), 0, String::new()),
             CommentAction::Continue { prefix, tail } => newline_edit(pos, &prefix, tail.as_deref()),
         };
     }
@@ -544,15 +502,7 @@ fn newline_edit(pos: usize, prefix: &str, tail: Option<&str>) -> (Edit, usize, S
         Some(t) => format!("{head}{t}"),
         None => head.clone(),
     };
-    (
-        Edit {
-            start: pos,
-            end: pos,
-            text: Some(full),
-        },
-        back,
-        head,
-    )
+    (Edit::insert(pos, full), back, head)
 }
 
 /// The start of the word before `pos` for `<C-w>`: skip blanks, then one

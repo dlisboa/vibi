@@ -137,11 +137,7 @@ fn delete(editor: &mut Editor, ranges: &[(OpRange, bool)]) {
         |r: &OpRange| r.linewise && r.end == len && r.start > 0 && !ends_with_newline;
     let edits: Vec<Edit> = ranges
         .iter()
-        .map(|(r, _)| Edit {
-            start: r.start - usize::from(takes_eol_before(r)),
-            end: r.end,
-            text: None,
-        })
+        .map(|(r, _)| Edit::delete(r.start - usize::from(takes_eol_before(r))..r.end))
         .collect();
     let cs = apply(editor, edits);
     let text = &editor.current().1.text;
@@ -185,11 +181,7 @@ fn change(editor: &mut Editor, ranges: &[(OpRange, bool)]) {
 /// its line break, as `cc` does.
 fn change_edit(text: &ropey::Rope, r: OpRange) -> Edit {
     if !r.linewise {
-        return Edit {
-            start: r.start,
-            end: r.end,
-            text: None,
-        };
+        return Edit::delete(r.start..r.end);
     }
     let content_start = indent_end(text, text.char_to_line(r.start));
     let content_end = if r.end > r.start && text.char(r.end - 1) == '\n' {
@@ -197,11 +189,7 @@ fn change_edit(text: &ropey::Rope, r: OpRange) -> Edit {
     } else {
         r.end
     };
-    Edit {
-        start: content_start.min(content_end),
-        end: content_end,
-        text: None,
-    }
+    Edit::delete(content_start.min(content_end)..content_end)
 }
 
 fn case(editor: &mut Editor, op: Operator, ranges: &[(OpRange, bool)]) {
@@ -214,11 +202,7 @@ fn case(editor: &mut Editor, op: Operator, ranges: &[(OpRange, bool)]) {
                 op == Operator::Lower,
                 op == Operator::Upper,
             );
-            Edit {
-                start: r.start,
-                end: r.end,
-                text: Some(new),
-            }
+            Edit::replace(r.start..r.end, new)
         })
         .collect();
     apply(editor, edits);
