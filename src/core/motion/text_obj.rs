@@ -50,7 +50,8 @@ fn is_end(c: char) -> bool {
     matches!(c, '.' | '!' | '?')
 }
 
-fn is_blank(c: char) -> bool {
+/// True for the chars between two sentences: a blank or a line break.
+fn is_gap(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\n')
 }
 
@@ -60,10 +61,10 @@ pub fn sentence_forward(text: &Rope, pos: usize) -> Option<usize> {
     let mut i = pos;
     while i + 1 < len {
         let (c, next) = (text.char(i), text.char(i + 1));
-        if (is_end(c) && is_blank(next)) || (c == '\n' && next == '\n') {
+        if (is_end(c) && is_gap(next)) || (c == '\n' && next == '\n') {
             let mut j = i + 1;
             while j < len
-                && is_blank(text.char(j))
+                && is_gap(text.char(j))
                 && !(text.char(j) == '\n' && j + 1 < len && text.char(j + 1) == '\n')
             {
                 j += 1;
@@ -92,7 +93,7 @@ fn sentence_start(text: &Rope, pos: usize) -> usize {
     let mut j = pos;
     while j > 0 {
         let c = text.char(j - 1);
-        let boundary = (is_blank(c) && j >= 2 && is_end(text.char(j - 2)))
+        let boundary = (is_gap(c) && j >= 2 && is_end(text.char(j - 2)))
             || (c == '\n' && j >= 2 && text.char(j - 2) == '\n');
         if boundary {
             break;
@@ -100,7 +101,7 @@ fn sentence_start(text: &Rope, pos: usize) -> usize {
         j -= 1;
     }
     let len = text.len_chars();
-    while j < pos && j < len && is_blank(text.char(j)) {
+    while j < pos && j < len && is_gap(text.char(j)) {
         j += 1;
     }
     j

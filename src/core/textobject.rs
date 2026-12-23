@@ -25,7 +25,7 @@ use std::ops::Range;
 use ropey::Rope;
 
 use crate::core::bracket::{find_close, find_open};
-use crate::core::chars::{CharClass, char_class, is_word};
+use crate::core::chars::{CharClass, char_class, is_word, run_end, run_start};
 use crate::core::position::{
     indent_end, last_line, line_bounds, line_end_char, line_len_no_eol, next_line_start,
     visible_line,
@@ -171,27 +171,14 @@ pub fn select(
     })
 }
 
-/// The class of the char at `pos`, with line breaks as blanks.
-fn class_at(text: &Rope, pos: usize, big: bool) -> CharClass {
-    char_class(text.char(pos), big)
-}
-
 /// The run of chars of the same class as `pos`, inside its line.
 fn run(text: &Rope, pos: usize, big: bool) -> (usize, usize) {
     let line = line_bounds(text, text.char_to_line(pos));
     if pos >= line.end {
         return (pos, pos);
     }
-    let class = class_at(text, pos, big);
-    let mut start = pos;
-    while start > line.start && class_at(text, start - 1, big) == class {
-        start -= 1;
-    }
-    let mut end = pos + 1;
-    while end < line.end && class_at(text, end, big) == class {
-        end += 1;
-    }
-    (start, end)
+    let start = run_start(text, pos, line.start, big);
+    (start, run_end(text, pos, line.end, big))
 }
 
 fn is_space_at(text: &Rope, pos: usize) -> bool {

@@ -89,7 +89,7 @@ result with `core::position::clamp_normal`. `j`, `k` and `$` clamp their result 
 
 `core::chars::char_class` puts each char in one class: `Space`, `Eol`, `Word` or `Punct`. A small
 word is a run of `Word` chars or a run of `Punct` chars. For a big word, `Punct` is in the `Word`
-class. Examples with the cursor at `|`:
+class. `run_start` and `run_end` give the ends of a run. Examples with the cursor at `|`:
 
 | Before | Key | After |
 |---|---|---|

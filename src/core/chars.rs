@@ -7,6 +7,8 @@
 //!
 //! `is_word` and `is_blank` are the char tests that the rest of vibi uses.
 
+use ropey::Rope;
+
 /// The class of a char, for word motions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CharClass {
@@ -28,6 +30,28 @@ pub fn char_class(c: char, big_word: bool) -> CharClass {
         c if big_word || is_word(c) => CharClass::Word,
         _ => CharClass::Punct,
     }
+}
+
+/// The start of the run of chars that have the class of the char at `pos`.
+/// The run does not go before `floor`.
+pub fn run_start(text: &Rope, pos: usize, floor: usize, big_word: bool) -> usize {
+    let class = char_class(text.char(pos), big_word);
+    let mut start = pos;
+    while start > floor && char_class(text.char(start - 1), big_word) == class {
+        start -= 1;
+    }
+    start
+}
+
+/// The end of the run of chars that have the class of the char at `pos`: the
+/// index after its last char. The run does not go past `limit`.
+pub fn run_end(text: &Rope, pos: usize, limit: usize, big_word: bool) -> usize {
+    let class = char_class(text.char(pos), big_word);
+    let mut end = pos + 1;
+    while end < limit && char_class(text.char(end), big_word) == class {
+        end += 1;
+    }
+    end
 }
 
 /// True for a char of a small word: a letter, a digit or `_`.
@@ -62,5 +86,25 @@ mod tests {
         assert_eq!(char_class('.', true), CharClass::Word);
         assert_eq!(char_class('a', true), CharClass::Word);
         assert_eq!(char_class(' ', true), CharClass::Space);
+    }
+    #[test]
+    fn a_run_has_one_class_and_stops_at_its_limits() {
+        let text = Rope::from_str("ab_1..x y");
+        assert_eq!(
+            (run_start(&text, 2, 0, false), run_end(&text, 2, 9, false)),
+            (0, 4)
+        );
+        assert_eq!(
+            (run_start(&text, 5, 0, false), run_end(&text, 5, 9, false)),
+            (4, 6)
+        );
+        assert_eq!(
+            (run_start(&text, 5, 0, true), run_end(&text, 5, 9, true)),
+            (0, 7)
+        );
+        assert_eq!(
+            (run_start(&text, 2, 1, false), run_end(&text, 2, 3, false)),
+            (1, 3)
+        );
     }
 }
