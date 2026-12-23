@@ -95,6 +95,17 @@ pub struct IndentRules {
     pub keyword_blocks: KeywordBlocks,
 }
 
+/// How one line indents. Each line can be in another language.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LineIndent {
+    /// The rules of the line's language.
+    pub rules: IndentRules,
+    /// The text of one indent level.
+    pub unit: String,
+    /// The width of one level, which a dedent removes.
+    pub tab: usize,
+}
+
 /// The text of one indent level.
 pub fn indent_unit(expand_tab: bool, tab_width: usize) -> String {
     if expand_tab {
@@ -262,13 +273,12 @@ pub fn closing_dedent(text: &Rope, pos: usize, ch: char, rules: IndentRules) -> 
 
 /// Compute reindent edits (`=`) for `lines` (sorted, deduplicated). A line
 /// with a `hint` follows it. The other lines use bracket matching, block
-/// rules and block comment alignment.
+/// rules and block comment alignment. `style` gives the rules and the
+/// indent unit of each line.
 pub fn reindent_edits(
     text: &Rope,
     lines: &[usize],
-    unit: &str,
-    tab: usize,
-    rules: IndentRules,
+    style: impl Fn(usize) -> LineIndent,
     hint: &dyn Fn(usize) -> Option<Hint>,
 ) -> Vec<Edit> {
     let mut computed: BTreeMap<usize, String> = BTreeMap::new();
@@ -277,11 +287,13 @@ pub fn reindent_edits(
         if is_blank(text, line) {
             continue;
         }
+        let own = style(line);
         let target = match hint(line) {
-            Some(hint) => hinted_indent(text, line, hint, unit, &computed),
-            None => target_indent_for(text, line, unit, tab, rules, &computed),
+            Some(hint) => hinted_indent(text, line, hint, &own.unit, &computed),
+            None => target_indent_for(text, line, &own, &style, &computed),
         };
-        if let Some(edit) = indent_edit(text, line, IndentOp::Reindent, unit, tab, &target) {
+        let reindent = IndentOp::Reindent;
+        if let Some(edit) = indent_edit(text, line, reindent, &own.unit, own.tab, &target) {
             edits.push(edit);
         }
         computed.insert(line, target);
@@ -356,11 +368,11 @@ pub fn indent_edit(
 fn target_indent_for(
     text: &Rope,
     line: usize,
-    unit: &str,
-    tab: usize,
-    rules: IndentRules,
+    own: &LineIndent,
+    style: &impl Fn(usize) -> LineIndent,
     computed: &BTreeMap<usize, String>,
 ) -> String {
+    let rules = own.rules;
     let cur = line_str(text, line);
     let trimmed = cur.trim_start();
     if rules.comments.c_block
@@ -381,9 +393,10 @@ fn target_indent_for(
     let Some(prev) = prev_non_blank(text, line) else {
         return String::new();
     };
-    let expected = expected_after_prev(text, prev, unit, rules, computed);
+    // The line above opens a block by the rules of its own language.
+    let expected = expected_after_prev(text, prev, &own.unit, style(prev).rules, computed);
     if !closers.is_empty() || dedents_line(trimmed, rules) {
-        dedent_once(&expected, tab)
+        dedent_once(&expected, own.tab)
     } else {
         expected
     }
@@ -758,7 +771,12 @@ mod tests {
         let src = "fn f() {\nfoo(bar(\nbaz\n));\n/*\n* hi\n*/\nlet x = 1;\n}\n";
         let mut rope = Rope::from_str(src);
         let lines: Vec<usize> = (0..9).collect();
-        let edits = reindent_edits(&rope, &lines, "    ", 4, RUST, &|_| None);
+        let style = |_| LineIndent {
+            rules: RUST,
+            unit: "    ".into(),
+            tab: 4,
+        };
+        let edits = reindent_edits(&rope, &lines, style, &|_| None);
         let cs = crate::core::changeset::ChangeSet::from_edits(rope.len_chars(), edits);
         cs.apply(&mut rope);
         assert_eq!(

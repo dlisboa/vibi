@@ -11,6 +11,7 @@ Document::open ──▶ detect(rules, path, first line) ──▶ Document::set
 Document::apply(cs) ──▶ Syntax::update(cs, old text): InputEdits, then an incremental parse
 undo, redo, reload ──▶ Syntax::reparse(text) from nothing
 editor_view::render ──▶ Syntax::highlights(text, visible lines) ──▶ Theme::get(scope) ──▶ cells
+Document::apply also updates the child layers (below).
 ```
 
 ## Parsing
@@ -22,25 +23,65 @@ editor_view::render ──▶ Syntax::highlights(text, visible lines) ──▶ 
   colors".
 - Each query compiles on the first use of its language (`LanguageConfig::query`).
 
-## Markdown: two layers
+## Embedded languages: layers
 
-The Markdown grammar is two grammars. The block grammar (`tree-sitter-md`) finds headings, lists and
-code blocks. In each paragraph and heading it makes an `inline` node and stops. The inline grammar
-reads the text of those nodes: code spans, emphasis, strong text and links. Code: `src/syntax/inline.rs`.
+A document can hold more than one language. `Syntax` keeps a list of **layers**. Layer 0 is the
+tree of the document's language. Each other layer is the tree of one embedded region, with its own
+grammar. Code: `src/syntax/layers.rs`, `injections.rs`, `highlight.rs`. Decision: ADR
+[0018](adr/0018-injections.md).
 
-1. After each parse of the block tree, `Inline::reparse` collects the byte ranges of all `inline`
-   nodes.
-2. The inline parser gets the ranges with `set_included_ranges` and parses the whole rope. It sees
-   only those ranges, so its byte offsets are those of the whole text.
-3. `Syntax::highlights` runs the inline query on the inline tree and joins the captures. Their
-   indices start after those of the block query (`Syntax::scope` knows the split). On an equal
-   span the inline layer is painted last.
+```text
+layer 0  html         the whole file
+layer 1  css          the text of <style>
+layer 1  javascript   the text of <script>
+```
 
-The inline tree parses again from nothing after each edit, because the ranges move. A text over
-512 KB (`inline::MAX_BYTES`) has no inline layer: headings and blocks still have colors.
+The injections query of a grammar finds the regions. A child parser gets the region with
+`set_included_ranges` and reads the whole rope, so its byte offsets are those of the whole text.
+The child layers are searched in turn, so injections nest (Markdown → HTML → JavaScript), to a
+depth of 4 (`MAX_DEPTH`).
 
-The queries of the grammar crate use the names of Neovim. `Syntax::scope` maps them to the
-`markup.*` scopes of the theme (`docs/themes.md`).
+| Host | Regions |
+|---|---|
+| HTML | `<style>` as CSS, `<script>` as JavaScript |
+| Markdown | fences (by their info string), HTML blocks, front matter, inline text |
+| JavaScript, TypeScript, TSX | tagged templates (`` html`…` ``), by the name of the tag |
+| Dockerfile | `RUN` commands and heredocs |
+| Go | SQL in a string (below) |
+
+Rust and Lua ship an injections query too. vibi does not use them: the Rust one makes a layer of
+each macro body. A region whose language has no grammar gives no layer.
+
+The queries follow the tree-sitter names `@injection.content`, `@injection.language`,
+`injection.include-children` and `injection.combined`. One difference: `injection.combined` joins
+only the contents that have the same parent node (the parts of one template literal), not all the
+matches in the file.
+
+**SQL in Go.** `queries/go.injections.scm` is vibi's own query. A raw or plain string is SQL if it
+starts with `-- ` (sqlc writes `-- name: GetAuthor :one` first) or with a statement keyword in
+capitals: `SELECT`, `INSERT INTO`, `UPDATE … SET`, `DELETE FROM`, `WITH … AS`, `CREATE`, `ALTER
+TABLE`, `DROP TABLE`. The grammar is SQLite's (ADR [0019](adr/0019-sql-grammar.md)): in Postgres
+SQL, a few constructs (`::`, `ILIKE`, `FOR UPDATE SKIP LOCKED`, `sqlc.arg`) are a local parse error
+and have no color.
+
+**Markdown** is two grammars. The block grammar (`tree-sitter-md`) finds headings, lists and code
+blocks. In each paragraph and heading it makes an `inline` node and stops. The block injections
+query gives each of those nodes to the inline grammar (`markdown_inline`), which finds code spans,
+emphasis, strong text and links. `markdown_inline` is not a filetype.
+
+**Updates.** After an edit, `layers::rebuild` runs the injections queries again. A region takes the
+old tree of the same grammar at the same start byte:
+
+- no edit touches the region: keep the tree, with no parse;
+- else: parse incrementally from the old tree. The inline grammar of Markdown parses from nothing,
+  because it gives wrong trees from an old tree.
+
+A text over 512 KB (`MAX_INJECTED_BYTES`) has no child layers: the query reads the whole tree after
+each edit.
+
+**Paint order.** A deeper layer paints over its host. A child layer paints only inside its
+included ranges. A string color of a host is cut out of those ranges: without the cut, the names
+that the inner query leaves plain would look like a string.
 
 ## Help windows
 
@@ -52,7 +93,7 @@ paints them with `markup.link` and an underline, after the syntax spans. `<C-]>`
 ## Languages
 
 Rust, TOML, Markdown, JSON, Python, JavaScript, TypeScript and TSX, Go, Bash, C, Lua, HTML, CSS,
-YAML, Ruby (ADR [0011](adr/0011-ruby-grammar.md)), Fish and Dockerfile
+YAML, SQL (ADR [0019](adr/0019-sql-grammar.md)), Ruby (ADR [0011](adr/0011-ruby-grammar.md)), Fish and Dockerfile
 (ADR [0012](adr/0012-fish-and-dockerfile-grammars.md)). A file gets its language from a user rule
 (`cfg.filetypes`, see [configuration.md](configuration.md)), then from its extension, its name
 (`Gemfile`, `Dockerfile.dev`) or its `#!` line (`editor::language::detect`).
@@ -67,9 +108,25 @@ has a path:
 - the sign column (`Editor::update_sign_columns`), for a buffer that has a file.
 - the language server: `attach` picks the server of the language, and `didOpen` sends it as the
   `languageId` (`app::lsp`).
-- the indent: the indent query ([Indent](#indent)), `indent_rules` and the defaults of `Options::language_indent`
-  (`Document::effective_tab_width`, `Document::effective_expand_tab`).
-- the comment tokens of `gcc` and `gc` (`commands::comment`), and the Markdown rules of reflow.
+
+Editing commands do not ask for the language of the buffer. A part of the text can be in another
+language, so they ask for the language at a position (`editor::embedded`):
+
+| Function | Answer | Users |
+|---|---|---|
+| `line_language(line)` | the language at the first non-blank char | `gcc`, `gc`, `O`, `=`, `>`, `<`, reflow |
+| `language_before(pos)` | the language of the char before the cursor | `<CR>`, `o`, `<Tab>`, a typed `}` |
+| `language_at(pos)` | the language of the char | the two above |
+
+`Editor::line_indent` and `indent_style` give the bracket rules (`indent_rules`) and the indent unit
+of that language. The indent query comes from the layer (see [Indent](#indent)). The `.editorconfig` and the indent that vibi detects in the file win over the
+default of the language (`Options::language_indent`), for all parts of the file.
+
+`gcc` takes one comment style for each block of adjacent lines, from its first non-blank line.
+`<script>` and its body then get one kind of comment, and the page stays valid.
+
+The syntax text objects and `]f` search the object queries of all layers. `<C-9>` takes the
+smallest larger node of all layers, so it grows through the script and then into the page.
 
 The picker preview has no document. `load_preview` calls `detect` with the same rules
 (`Config::filetypes`), so the preview and the buffer agree.
@@ -98,10 +155,24 @@ of an anchor that is in the range.
 
 The queries count one level for each line that opens a node: `foo({` adds one level, not two.
 
+**Layers.** Each layer runs the query of its own language (ADR [0018](adr/0018-injections.md)).
+The deepest layer that holds the first token of a line answers, with these rules:
+
+- A string of a host wins: a line of SQL in a Go string does not change.
+- The first line of a region keeps its offset from the line before it (`Shift` from the
+  `<script>` tag or the fence).
+- A line at the top level of a region counts from the first line of the region, not from column 0.
+- If a region gives no answer (no query or a syntax error), the nearest host that can answer does.
+  CSS in `<style>` moves with the tag, because the HTML query has `@shift` on it. With no answer
+  from a host, the bracket rules answer.
+
+`=` also decides which lines it can change for each line, from the language of that line
+(`editor::indent::refusal`). In a Markdown file, the prose stays and the Rust in a fence changes.
+
 For a new line there is no token yet. `Syntax::probe` inserts the line break in a copy of the text,
-with the name `x` if the line is blank, and parses the copy from the old tree. The document does not
-change. If the answer is column 0 and no multi-line statement ends there, vibi uses the bracket
-rules: the text can be an indented fragment.
+with the name `x` if the line is blank, and parses the copy from the old tree. It parses only the
+layer at the cursor. The document does not change. If the answer is column 0 and no multi-line
+statement ends there, vibi uses the bracket rules: the text can be an indented fragment.
 
 To add a language, write its query, add it to `languages::indent_source` and add a test to
 `tests/syntax_indent.rs`.
@@ -141,12 +212,13 @@ compares the incremental tree with a fresh parse after each one.
 
 ## Highlights
 
-`Syntax::highlights(text, lines)` runs the query on the byte range of the visible lines and returns
-spans in **paint order**: wider spans first, so that an inner node (an escape in a string) is painted
+`Syntax::highlights(text, lines)` runs the query of each layer on the byte range of the visible
+lines and returns spans in **paint order**: outer layers first; in one layer, wider spans first, so
+that an inner node (an escape in a string) is painted
 over its parent; for equal spans, the earlier pattern last, because the first pattern in a query
 file wins.
 
-`editor_view` maps each span's capture name to a style with `Theme::get` (with parent fallback,
+`editor_view` maps each span's scope to a style with `Theme::get` (with parent fallback,
 `function.method` → `function`) and paints the foreground before the cursor line, selection and
 search layers. A span that crosses lines is clipped to each line.
 

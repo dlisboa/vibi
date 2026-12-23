@@ -6,6 +6,7 @@
 mod arglist;
 pub mod document;
 pub mod editorconfig;
+mod embedded;
 mod filetype;
 pub mod git;
 pub mod indent;

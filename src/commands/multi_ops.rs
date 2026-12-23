@@ -13,11 +13,10 @@
 //!    change. The cursor of the primary range stays primary.
 
 use super::Operator;
-use super::operators::{OpRange, run_operator};
+use super::operators::{OpRange, indent_edits, run_operator};
 use crate::core::case::change_case;
 use crate::core::changeset::{Assoc, ChangeSet, Edit};
 use crate::core::cursor::{Cursor, Cursors};
-use crate::core::indent::{IndentOp, indent_edit, indent_unit};
 use crate::core::position::{clamp_normal, last_line};
 use crate::editor::Editor;
 use crate::editor::mode::Mode;
@@ -238,15 +237,7 @@ fn case(editor: &mut Editor, op: Operator, ranges: &[(OpRange, bool)]) {
 }
 
 fn indent(editor: &mut Editor, op: Operator, ranges: &[(OpRange, bool)]) {
-    let doc = editor.current().1;
-    let tab = editor.doc_indent_width(doc);
-    let unit = indent_unit(editor.doc_expand_tab(doc), tab);
-    let op = match op {
-        Operator::Indent => IndentOp::Indent,
-        Operator::Dedent => IndentOp::Dedent,
-        _ => IndentOp::Reindent,
-    };
-    let text = &doc.text;
+    let text = &editor.current().1.text;
     let mut lines: Vec<usize> = ranges
         .iter()
         .flat_map(|(r, _)| {
@@ -257,16 +248,9 @@ fn indent(editor: &mut Editor, op: Operator, ranges: &[(OpRange, bool)]) {
         })
         .collect();
     lines.dedup();
-    let edits: Vec<Edit> = if op == IndentOp::Reindent {
-        match crate::editor::indent::reindent(doc, &lines, &unit, tab) {
-            Ok(edits) => edits,
-            Err(message) => return editor.set_info(message),
-        }
-    } else {
-        lines
-            .iter()
-            .filter_map(|&l| indent_edit(text, l, op, &unit, tab, ""))
-            .collect()
+    let edits = match indent_edits(editor, &lines, op) {
+        Ok(edits) => edits,
+        Err(message) => return editor.set_info(message),
     };
     let starts: Vec<(usize, bool)> = ranges.iter().map(|(r, p)| (r.start, *p)).collect();
     let cs = apply(editor, edits);

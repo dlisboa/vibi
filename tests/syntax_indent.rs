@@ -377,14 +377,16 @@ fn a_block_comment_moves_with_its_first_line() {
     );
 }
 
+/// The first line of a script keeps its offset from the tag. The later lines
+/// indent as JavaScript.
 #[test]
-fn html_script_keeps_its_relative_indent() {
+fn html_script_indents_as_javascript_from_its_first_line() {
     let text = "<div>\n<script>\n  if (a) {\n      b();\n  }\n</script>\n</div>\n";
     let mut h = buffer(text, "html");
     h.keys("=G");
     assert_eq!(
         h.text(),
-        "<div>\n\t<script>\n\t  if (a) {\n\t      b();\n\t  }\n\t</script>\n</div>\n"
+        "<div>\n\t<script>\n\t  if (a) {\n\t  \tb();\n\t  }\n\t</script>\n</div>\n"
     );
 }
 

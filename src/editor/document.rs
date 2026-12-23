@@ -212,7 +212,7 @@ impl Document {
             lsp.changes.push(LspChange::Full);
         }
         if let Some(syntax) = &mut self.syntax {
-            syntax.reparse(&self.text, false);
+            syntax.reparse(&self.text);
         }
     }
 
@@ -254,10 +254,15 @@ impl Document {
     /// Effective indent width for this document (`indent_size` when set in
     /// `.editorconfig`, else [`Document::effective_tab_width`]).
     pub fn effective_indent_width(&self, options: &Options) -> usize {
+        self.effective_indent_width_for(options, self.language())
+    }
+
+    /// `effective_indent_width` for text of `language` inside the document.
+    pub fn effective_indent_width_for(&self, options: &Options, language: Option<&str>) -> usize {
         let fallback = self
             .indent
             .tab_width
-            .unwrap_or_else(|| options.tab_width_for(self.language()));
+            .unwrap_or_else(|| options.tab_width_for(language));
         if options.editorconfig {
             self.editorconfig.effective_indent_size(fallback)
         } else {
@@ -269,10 +274,15 @@ impl Document {
     /// buffer-local override (`:set` or detected), per-language default,
     /// then `options.expand_tab`.
     pub fn effective_expand_tab(&self, options: &Options) -> bool {
+        self.effective_expand_tab_for(options, self.language())
+    }
+
+    /// `effective_expand_tab` for text of `language` inside the document.
+    pub fn effective_expand_tab_for(&self, options: &Options, language: Option<&str>) -> bool {
         let fallback = self
             .indent
             .expand_tab
-            .unwrap_or_else(|| options.expand_tab_for(self.language()));
+            .unwrap_or_else(|| options.expand_tab_for(language));
         if options.editorconfig {
             self.editorconfig.effective_expand_tab(fallback)
         } else {

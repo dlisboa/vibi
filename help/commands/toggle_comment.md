@@ -4,8 +4,13 @@
 
 Toggle comment tokens on [count] lines from the cursor. The buffer
 language selects the tokens: `//` (Rust, JS, TS, Go, C, C++), `#`
-(Python, Ruby, shell, Fish, TOML, YAML, Dockerfile), `--` (Lua),
+(Python, Ruby, shell, Fish, TOML, YAML, Dockerfile), `--` (Lua, SQL),
 `/* ... */` (CSS) and `<!-- ... -->` (HTML, Markdown).
+
+In a file with more than one language (CSS and JavaScript in HTML, a
+fence in Markdown), the language at the line selects the tokens. A block
+of adjacent lines takes the tokens of its first non-blank line, so a
+`<script>` tag and its body get HTML comments together.
 
 If every non-blank line in the range is commented (including doc comments
 such as `///`, `//!` and `---`), `gcc` removes the tokens. Otherwise it

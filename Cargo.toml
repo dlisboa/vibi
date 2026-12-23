@@ -31,11 +31,12 @@ tree-sitter-yaml = { version = "0.7", optional = true }
 tree-sitter-ruby = { version = "0.23", optional = true }
 tree-sitter-fish = { version = "3.6", optional = true }
 tree-sitter-containerfile = { version = "0.9", optional = true }
+tree-sitter-sqlite3 = { version = "0.1", optional = true }
 
 [features]
 # The tree-sitter grammars (ADR 0009). Build with --no-default-features
 # and a few `lang-*` features for a smaller binary.
-default = ["lang-rust", "lang-toml", "lang-markdown", "lang-json", "lang-python", "lang-javascript", "lang-typescript", "lang-go", "lang-bash", "lang-c", "lang-lua", "lang-html", "lang-css", "lang-yaml", "lang-ruby", "lang-fish", "lang-dockerfile"]
+default = ["lang-rust", "lang-toml", "lang-markdown", "lang-json", "lang-python", "lang-javascript", "lang-typescript", "lang-go", "lang-bash", "lang-c", "lang-lua", "lang-html", "lang-css", "lang-yaml", "lang-ruby", "lang-fish", "lang-dockerfile", "lang-sql"]
 lang-rust = ["dep:tree-sitter-rust"]
 lang-toml = ["dep:tree-sitter-toml-ng"]
 lang-markdown = ["dep:tree-sitter-md"]
@@ -53,6 +54,7 @@ lang-yaml = ["dep:tree-sitter-yaml"]
 lang-ruby = ["dep:tree-sitter-ruby"]
 lang-fish = ["dep:tree-sitter-fish"]
 lang-dockerfile = ["dep:tree-sitter-containerfile"]
+lang-sql = ["dep:tree-sitter-sqlite3"]
 
 [profile.release]
 opt-level = 3

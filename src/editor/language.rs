@@ -27,6 +27,7 @@ const DETECTED: &[&str] = &[
     "ruby",
     "rust",
     "shellscript",
+    "sql",
     "toml",
     "typescript",
     "typescriptreact",
@@ -72,6 +73,10 @@ pub fn comment_syntax(language: Option<&str>) -> CommentSyntax {
             | "go",
         ) => CommentSyntax {
             line: &["///", "//"],
+            c_block: true,
+        },
+        Some("sql") => CommentSyntax {
+            line: &["--"],
             c_block: true,
         },
         Some("css") => CommentSyntax {
@@ -137,7 +142,7 @@ pub fn indent_rules(language: Option<&str>) -> IndentRules {
             keyword_blocks: KeywordBlocks::Fish,
             ..IndentRules::default()
         },
-        Some("css") => IndentRules {
+        Some("css" | "sql") => IndentRules {
             comments,
             single_quote_strings: true,
             ..IndentRules::default()
@@ -187,6 +192,7 @@ fn by_extension(ext: &str) -> Option<&'static str> {
         "lua" => "lua",
         "md" | "markdown" => "markdown",
         "toml" => "toml",
+        "sql" => "sql",
         "json" | "jsonc" => "json",
         "css" | "scss" => "css",
         "html" | "htm" => "html",

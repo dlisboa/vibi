@@ -95,17 +95,7 @@ fn normalize_lang(tag: &str) -> Option<&str> {
     if tag.is_empty() {
         return None;
     }
-    Some(match tag {
-        "rs" => "rust",
-        "py" => "python",
-        "js" => "javascript",
-        "ts" => "typescript",
-        "tsx" => "typescriptreact",
-        "sh" | "bash" | "zsh" => "shellscript",
-        "md" => "markdown",
-        "yml" => "yaml",
-        other => other,
-    })
+    Some(crate::syntax::languages::canonical_name(tag))
 }
 
 /// Highlight a fenced code block using tree-sitter if a grammar exists.
@@ -116,7 +106,7 @@ fn render_code_block(code: &str, lang: Option<&str>, theme: &Theme) -> Vec<Line>
     let spans: Vec<(usize, usize, Style)> = syntax.as_ref().map_or_else(Vec::new, |s| {
         s.highlights(&text, 0..total)
             .into_iter()
-            .map(|h| (h.start, h.end, theme.get(s.scope(h.capture))))
+            .map(|h| (h.start, h.end, theme.get(h.scope)))
             .collect()
     });
     let mut out = Vec::new();

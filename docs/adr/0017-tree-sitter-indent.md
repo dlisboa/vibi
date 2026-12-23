@@ -44,4 +44,6 @@ Lines that `=G` changes in well-formatted code (2026-12-23, system sources and v
 - TypeScript, TSX and HTML have tests (`tests/syntax_indent.rs`), but no sample.
 - The release binary grows by 17 KB.
 - `=G` takes 52 ms on 6,000 lines of Rust. A new line takes less than 1 ms.
-- There are no injections. CSS and JavaScript in HTML keep their relative indent.
+- There are no injections. CSS and JavaScript in HTML keep their relative indent. ADR
+  [0018](0018-injections.md) added injections later: a script now indents with the JavaScript
+  query, and CSS still keeps its relative indent (`docs/syntax.md`).

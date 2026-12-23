@@ -515,8 +515,7 @@ fn syntax_styles(
     let theme = &editor.config.theme;
     let mut out = Vec::new();
     if let Some(syntax) = &doc.syntax {
-        let style =
-            |h: crate::syntax::Highlight| (h.start, h.end, theme.get(syntax.scope(h.capture)));
+        let style = |h: crate::syntax::Highlight| (h.start, h.end, theme.get(h.scope));
         out.extend(
             syntax
                 .highlights(&doc.text, lines.clone())
