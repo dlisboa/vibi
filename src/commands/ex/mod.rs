@@ -42,8 +42,8 @@ use std::sync::LazyLock;
 
 use crate::commands::{cursor_line, first_non_blank_at};
 use crate::core::cursor::Cursor;
+use crate::core::search::Pattern;
 use crate::editor::Editor;
-use parser::parse_command;
 use range::{LineRange, RangeCtx};
 
 /// The arguments of one ex command.
@@ -60,13 +60,8 @@ pub struct ExArgs {
 impl ExArgs {
     /// The range, or the cursor line if there is none.
     pub fn lines(&self, editor: &Editor) -> LineRange {
-        self.range.unwrap_or_else(|| {
-            let line = cursor_line(editor);
-            LineRange {
-                start: line,
-                end: line,
-            }
-        })
+        self.range
+            .unwrap_or_else(|| LineRange::single(cursor_line(editor)))
     }
 }
 
@@ -203,10 +198,8 @@ pub fn execute(editor: &mut Editor, line: &str) {
 }
 
 fn run(editor: &mut Editor, line: &str) -> Result<(), String> {
-    let line = line.trim_start().trim_start_matches(':');
-    let (range_text, rest) = range::split(line);
-    let range = evaluate_range(editor, range_text)?;
-    let parsed = parse_command(rest);
+    let parsed = parser::parse(line);
+    let range = evaluate_range(editor, &parsed.range_text)?;
     if parsed.name.is_empty() {
         if let Some(range) = range {
             goto_line(editor, range.end);
@@ -237,15 +230,28 @@ fn run(editor: &mut Editor, line: &str) -> Result<(), String> {
     )
 }
 
-pub(super) fn evaluate_range(editor: &Editor, text: &str) -> Result<Option<LineRange>, String> {
-    let (_, doc) = editor.current();
-    let ctx = RangeCtx {
+/// The lines that the range `text` selects. `None` if it is empty.
+fn evaluate_range(editor: &Editor, text: &str) -> Result<Option<LineRange>, String> {
+    range::evaluate(text, &range_ctx(editor, cursor_line(editor)))
+}
+
+/// What a range needs from the editor. `line` is the line of `.`.
+fn range_ctx(editor: &Editor, line: usize) -> RangeCtx<'_> {
+    let doc = editor.current().1;
+    RangeCtx {
         text: &doc.text,
-        line: cursor_line(editor),
+        line,
         marks: &doc.marks,
         last_search: editor.search.as_ref().map(|s| &s.pattern),
-    };
-    range::evaluate(text, &ctx)
+    }
+}
+
+/// The pattern of the last search, for a command with an empty pattern.
+fn last_search(editor: &Editor) -> Result<&Pattern, String> {
+    let search = editor.search.as_ref();
+    search
+        .map(|s| &s.pattern)
+        .ok_or_else(|| "E35: No previous regular expression".to_string())
 }
 
 /// `:N`: go to line `line` (counted from 0), on its first non-blank char.

@@ -5,8 +5,8 @@
 //! commands), so they push an `ExRequest` and the app runs it after this
 //! command returns.
 
-use super::range::{LineRange, RangeCtx, address};
-use super::{ExArgs, ExCommand, substitute};
+use super::range::{LineRange, address};
+use super::{ExArgs, ExCommand, last_search, range_ctx, substitute};
 use crate::commands::operators::{run_operator, yank_text};
 use crate::commands::{Operator, cursor_line};
 use crate::core::changeset::Edit;
@@ -108,16 +108,10 @@ fn target_line(editor: &Editor, args: &ExArgs) -> Result<Option<usize>, String> 
         return Ok(None);
     }
     let (view, doc) = editor.current();
-    let ctx = RangeCtx {
-        text: &doc.text,
-        line: doc
-            .text
-            .char_to_line(view.cursors.primary().pos.min(doc.text.len_chars())),
-        marks: &doc.marks,
-        last_search: editor.search.as_ref().map(|s| &s.pattern),
-    };
+    let pos = view.cursors.primary().pos.min(doc.text.len_chars());
+    let line = doc.text.char_to_line(pos);
     let mut rest = arg;
-    address(&mut rest, &ctx, ctx.line).map(Some)
+    address(&mut rest, &range_ctx(editor, line), line).map(Some)
 }
 
 /// The lines `first..=last` of the text, without line breaks.
@@ -256,11 +250,7 @@ fn global(editor: &mut Editor, args: &ExArgs, matching: bool) -> Result<(), Stri
     let rest: String = chars.collect();
     let (body, command) = rest.split_once(delim).unwrap_or((&rest, ""));
     let pattern = if body.is_empty() {
-        editor
-            .search
-            .as_ref()
-            .map(|s| s.pattern.clone())
-            .ok_or("E35: No previous regular expression")?
+        last_search(editor)?.clone()
     } else {
         Pattern::new(body)?
     };
