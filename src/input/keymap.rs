@@ -120,6 +120,23 @@ pub enum Node {
     },
 }
 
+impl Node {
+    fn empty_group(label: &'static str) -> Self {
+        Node::Group {
+            label,
+            children: BTreeMap::new(),
+        }
+    }
+
+    /// The children of a group. `keys` is the binding, for the panic text.
+    fn children_mut(&mut self, keys: &str) -> &mut BTreeMap<KeyEvent, Node> {
+        match self {
+            Node::Group { children, .. } => children,
+            Node::Leaf(_) => panic!("key binding {keys:?} goes through a complete sequence"),
+        }
+    }
+}
+
 /// The result of a lookup.
 #[derive(Debug, Clone, Copy)]
 pub enum Lookup<'a> {
@@ -140,10 +157,7 @@ pub struct Keymap {
 impl Default for Keymap {
     fn default() -> Self {
         Self {
-            root: Node::Group {
-                label: "",
-                children: BTreeMap::new(),
-            },
+            root: Node::empty_group(""),
         }
     }
 }
@@ -158,12 +172,8 @@ impl Keymap {
     /// an existing leaf. Key bindings are built at start-up, and a test
     /// builds the defaults, so a bad binding fails early.
     pub fn bind(&mut self, keys: &str, action: Action) {
-        let seq = parse_keys(keys).unwrap_or_else(|e| panic!("bad key binding {keys:?}: {e}"));
-        let (last, prefix) = seq
-            .split_last()
-            .unwrap_or_else(|| panic!("empty key binding"));
-        let group = self.group_mut(prefix, keys);
-        group.insert(*last, Node::Leaf(action));
+        let (group, last) = self.group_of(keys);
+        group.insert(last, Node::Leaf(action));
     }
 
     /// Remove the binding or group at `keys`, if there is one.
@@ -172,11 +182,8 @@ impl Keymap {
     ///
     /// Panics as `bind` does.
     pub fn unbind(&mut self, keys: &str) {
-        let seq = parse_keys(keys).unwrap_or_else(|e| panic!("bad key binding {keys:?}: {e}"));
-        let (last, prefix) = seq
-            .split_last()
-            .unwrap_or_else(|| panic!("empty key binding"));
-        self.group_mut(prefix, keys).remove(last);
+        let (group, last) = self.group_of(keys);
+        group.remove(&last);
     }
 
     /// Give the group at `keys` a label for which-key.
@@ -185,36 +192,30 @@ impl Keymap {
     ///
     /// Panics as `bind` does.
     pub fn label(&mut self, keys: &str, label: &'static str) {
-        let seq = parse_keys(keys).unwrap_or_else(|e| panic!("bad key binding {keys:?}: {e}"));
-        let (last, prefix) = seq
-            .split_last()
-            .unwrap_or_else(|| panic!("empty key binding"));
-        let parent = self.group_mut(prefix, keys);
-        let node = parent.entry(*last).or_insert_with(|| Node::Group {
-            label,
-            children: BTreeMap::new(),
-        });
+        let (group, last) = self.group_of(keys);
+        let node = group
+            .entry(last)
+            .or_insert_with(|| Node::empty_group(label));
         if let Node::Group { label: l, .. } = node {
             *l = label;
         }
     }
 
-    /// The children of the group at `prefix`. Missing groups are created.
-    fn group_mut(&mut self, prefix: &[KeyEvent], keys: &str) -> &mut BTreeMap<KeyEvent, Node> {
-        let mut node = &mut self.root;
+    /// The group that holds the last key of `keys`, and that key. Missing
+    /// groups are created.
+    fn group_of(&mut self, keys: &str) -> (&mut BTreeMap<KeyEvent, Node>, KeyEvent) {
+        let seq = parse_keys(keys).unwrap_or_else(|e| panic!("bad key binding {keys:?}: {e}"));
+        let (last, prefix) = seq
+            .split_last()
+            .unwrap_or_else(|| panic!("empty key binding"));
+        let mut group = self.root.children_mut(keys);
         for key in prefix {
-            let Node::Group { children, .. } = node else {
-                panic!("key binding {keys:?} goes through a complete sequence");
-            };
-            node = children.entry(*key).or_insert_with(|| Node::Group {
-                label: "",
-                children: BTreeMap::new(),
-            });
+            group = group
+                .entry(*key)
+                .or_insert_with(|| Node::empty_group(""))
+                .children_mut(keys);
         }
-        match node {
-            Node::Group { children, .. } => children,
-            Node::Leaf(_) => panic!("key binding {keys:?} goes through a complete sequence"),
-        }
+        (group, *last)
     }
 
     /// The root group of the keymap.
