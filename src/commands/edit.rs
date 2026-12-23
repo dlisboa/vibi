@@ -121,36 +121,20 @@ fn paste(cx: &mut Context, after: bool) {
     let Some(yank) = cx.editor.registers.get(cx.register) else {
         return;
     };
-    if cx.editor.current().0.cursors.len() > 1 {
-        return paste_each(cx.editor, &yank, after, cx.count_or(1));
-    }
-    let text = yank.text.repeat(cx.count_or(1));
-    if text.is_empty() {
+    let one_cursor = cx.editor.current().0.cursors.len() == 1;
+    if one_cursor && yank.text.is_empty() {
         return;
     }
-    if yank.linewise {
-        paste_lines(cx.editor, &text, after);
+    if one_cursor && yank.linewise {
+        paste_lines(cx.editor, &yank.text.repeat(cx.count_or(1)), after);
     } else {
-        paste_chars(cx.editor, &text, after);
+        paste_each(cx.editor, &yank, after, cx.count_or(1));
     }
 }
 
-/// Paste text in the line, after or at the cursor. The cursor goes to the
-/// last pasted char.
-fn paste_chars(editor: &mut Editor, s: &str, after: bool) {
-    let (view, doc) = editor.current_mut();
-    let text = &doc.text;
-    let pos = view.cursors.primary().pos.min(text.len_chars());
-    let line = visible_line(text, pos);
-    let step = usize::from(after && line_len_no_eol(text, line) > 0);
-    let at = (pos + step).min(line_end_char(text, line));
-    doc.apply_edits([Edit::insert(at, s)], &mut view.cursors);
-    let end = at + s.chars().count() - 1;
-    *view.cursors.primary_mut() = Cursor::at(clamp_normal(&doc.text, end));
-}
-
-/// Paste whole lines below (`after`) or above the cursor line. The cursor
-/// goes to the first non-blank char of the first pasted line.
+/// `p`/`P` of whole lines with one cursor: paste them below (`after`) or
+/// above the cursor line. The cursor goes to the first non-blank char of
+/// the first pasted line.
 fn paste_lines(editor: &mut Editor, s: &str, after: bool) {
     let (view, doc) = editor.current_mut();
     let text = &doc.text;
@@ -422,8 +406,8 @@ fn edit_each(
     view.cursors = Cursors::from_positions(&positions, primary);
 }
 
-/// `p`/`P` with several cursors: each cursor pastes its own part if the
-/// yank has one part per cursor, else the whole text.
+/// `p`/`P` at each cursor. Each pastes its own part if the yank has one part
+/// per cursor, else the whole text.
 fn paste_each(
     editor: &mut Editor,
     yank: &crate::editor::register::Yank,
