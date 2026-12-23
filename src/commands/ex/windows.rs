@@ -7,61 +7,29 @@ use crate::editor::Editor;
 use crate::editor::layout::Dir;
 
 /// The commands of this module, in match order.
-pub static COMMANDS: [ExCommand; 6] = [
-    ExCommand {
-        name: "split",
-        abbrev: "sp",
-        aliases: &["horizontal-split", "hsplit"],
-        doc: "Split the window, the new one below; with a file, show it there",
-        bang: false,
-        takes_args: true,
-        run: split,
-    },
-    ExCommand {
-        name: "vsplit",
-        abbrev: "vs",
-        aliases: &["vertical-split"],
-        doc: "Split the window, the new one on the right; with a file, show it there",
-        bang: false,
-        takes_args: true,
-        run: vsplit,
-    },
-    ExCommand {
-        name: "new",
-        abbrev: "new",
-        aliases: &["new-window"],
-        doc: "Open a new window below with an empty buffer",
-        bang: false,
-        takes_args: false,
-        run: new,
-    },
-    ExCommand {
-        name: "vnew",
-        abbrev: "vne",
-        aliases: &["new-vertical-window"],
-        doc: "Open a new window on the right with an empty buffer",
-        bang: false,
-        takes_args: false,
-        run: vnew,
-    },
-    ExCommand {
-        name: "close",
-        abbrev: "clo",
-        aliases: &["window-close"],
-        doc: "Close the window (not the last one)",
-        bang: true,
-        takes_args: false,
-        run: close,
-    },
-    ExCommand {
-        name: "only",
-        abbrev: "on",
-        aliases: &["window-only"],
-        doc: "Close all other windows",
-        bang: true,
-        takes_args: false,
-        run: only,
-    },
+pub static COMMANDS: &[ExCommand] = &[
+    ExCommand::new("split", "sp", split)
+        .with_doc("Split the window, the new one below; with a file, show it there")
+        .with_aliases(&["horizontal-split", "hsplit"])
+        .with_args(),
+    ExCommand::new("vsplit", "vs", vsplit)
+        .with_doc("Split the window, the new one on the right; with a file, show it there")
+        .with_aliases(&["vertical-split"])
+        .with_args(),
+    ExCommand::new("new", "new", new)
+        .with_doc("Open a new window below with an empty buffer")
+        .with_aliases(&["new-window"]),
+    ExCommand::new("vnew", "vne", vnew)
+        .with_doc("Open a new window on the right with an empty buffer")
+        .with_aliases(&["new-vertical-window"]),
+    ExCommand::new("close", "clo", close)
+        .with_doc("Close the window (not the last one)")
+        .with_aliases(&["window-close"])
+        .with_bang(),
+    ExCommand::new("only", "on", only)
+        .with_doc("Close all other windows")
+        .with_aliases(&["window-only"])
+        .with_bang(),
 ];
 
 fn split_with(editor: &mut Editor, dir: Dir, args: &ExArgs) -> Result<(), String> {

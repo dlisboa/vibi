@@ -25,43 +25,20 @@ use crate::core::position::{last_line, line_end_char, next_line_start};
 use crate::editor::{Editor, ExRequest, root};
 
 /// The commands of this module, in match order.
-pub static COMMANDS: [ExCommand; 4] = [
-    ExCommand {
-        name: "!",
-        abbrev: "!",
-        aliases: &["shell-command"],
-        doc: "Run a shell command; with a range, filter the lines through it",
-        bang: false,
-        takes_args: true,
-        run: bang,
-    },
-    ExCommand {
-        name: "read",
-        abbrev: "r",
-        aliases: &[],
-        doc: "Insert a file, or the output of !cmd, below the cursor line",
-        bang: false,
-        takes_args: true,
-        run: read,
-    },
-    ExCommand {
-        name: "sh",
-        abbrev: "sh",
-        aliases: &[],
-        doc: "Run a shell command; show its output in a popup",
-        bang: false,
-        takes_args: true,
-        run: sh,
-    },
-    ExCommand {
-        name: "suspend",
-        abbrev: "sus",
-        aliases: &["stop"],
-        doc: "Suspend vibi and return to the parent shell",
-        bang: false,
-        takes_args: false,
-        run: suspend,
-    },
+pub static COMMANDS: &[ExCommand] = &[
+    ExCommand::new("!", "!", bang)
+        .with_doc("Run a shell command; with a range, filter the lines through it")
+        .with_aliases(&["shell-command"])
+        .with_args(),
+    ExCommand::new("read", "r", read)
+        .with_doc("Insert a file, or the output of !cmd, below the cursor line")
+        .with_args(),
+    ExCommand::new("sh", "sh", sh)
+        .with_doc("Run a shell command; show its output in a popup")
+        .with_args(),
+    ExCommand::new("suspend", "sus", suspend)
+        .with_doc("Suspend vibi and return to the parent shell")
+        .with_aliases(&["stop"]),
 ];
 
 /// The output of a captured command.

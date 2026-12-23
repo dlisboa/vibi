@@ -23,132 +23,58 @@ use crate::editor::register::YankKind;
 use crate::editor::{Editor, ExRequest, SearchState};
 
 /// The commands of this module, in match order.
-pub static COMMANDS: [ExCommand; 13] = [
-    command(
-        "delete",
-        "d",
-        &["delete-lines"],
-        "Delete lines [into register x]: :[range]d [x]",
-        false,
-        del,
-    ),
-    command(
-        "yank",
-        "y",
-        &["yank-lines"],
-        "Yank lines [into register x]: :[range]y [x]",
-        false,
-        yank,
-    ),
-    command(
-        "move",
-        "m",
-        &["move-lines"],
-        "Move lines below line N: :[range]m N (0 = to the top)",
-        false,
-        move_lines,
-    ),
-    command(
-        "copy",
-        "co",
-        &["t", "copy-lines"],
-        "Copy lines below line N: :[range]t N",
-        false,
-        copy_lines,
-    ),
-    command(
-        "join",
-        "j",
-        &["join-lines"],
-        "Join lines: :[range]j",
-        false,
-        join,
-    ),
-    command(
-        "substitute",
-        "s",
-        &[],
-        "Replace matches: :[range]s/pattern/replacement/[gIicn]",
-        false,
-        substitute::substitute,
-    ),
-    command(
-        "&",
-        "&",
-        &["repeat-substitute"],
-        "Repeat the last :s (:&& keeps its flags)",
-        false,
-        substitute::repeat_substitute,
-    ),
-    command(
-        "global",
-        "g",
-        &[],
-        "Run a command on lines that match: :[range]g/pattern/command",
-        true,
-        global,
-    ),
-    command(
-        "vglobal",
-        "v",
-        &[],
-        "Run a command on lines that do not match: :[range]v/pattern/command",
-        false,
-        vglobal,
-    ),
-    command(
-        "normal",
-        "norm",
-        &[],
-        "Run normal-mode keys on each line: :[range]norm keys",
-        true,
-        normal,
-    ),
-    command(
-        ">",
-        ">",
-        &["indent"],
-        "Indent lines (one level per >): :[range]>",
-        false,
-        shift_right,
-    ),
-    command(
-        "<",
-        "<",
-        &["dedent"],
-        "Remove one indent level per <: :[range]<",
-        false,
-        shift_left,
-    ),
-    command(
-        "reflow",
-        "ref",
-        &["gq"],
-        "Reflow lines to textwidth (or width): :[range]reflow [width]",
-        false,
-        reflow,
-    ),
+pub static COMMANDS: &[ExCommand] = &[
+    ExCommand::new("delete", "d", del)
+        .with_doc("Delete lines [into register x]: :[range]d [x]")
+        .with_aliases(&["delete-lines"])
+        .with_args(),
+    ExCommand::new("yank", "y", yank)
+        .with_doc("Yank lines [into register x]: :[range]y [x]")
+        .with_aliases(&["yank-lines"])
+        .with_args(),
+    ExCommand::new("move", "m", move_lines)
+        .with_doc("Move lines below line N: :[range]m N (0 = to the top)")
+        .with_aliases(&["move-lines"])
+        .with_args(),
+    ExCommand::new("copy", "co", copy_lines)
+        .with_doc("Copy lines below line N: :[range]t N")
+        .with_aliases(&["t", "copy-lines"])
+        .with_args(),
+    ExCommand::new("join", "j", join)
+        .with_doc("Join lines: :[range]j")
+        .with_aliases(&["join-lines"])
+        .with_args(),
+    ExCommand::new("substitute", "s", substitute::substitute)
+        .with_doc("Replace matches: :[range]s/pattern/replacement/[gIicn]")
+        .with_args(),
+    ExCommand::new("&", "&", substitute::repeat_substitute)
+        .with_doc("Repeat the last :s (:&& keeps its flags)")
+        .with_aliases(&["repeat-substitute"])
+        .with_args(),
+    ExCommand::new("global", "g", global)
+        .with_doc("Run a command on lines that match: :[range]g/pattern/command")
+        .with_bang()
+        .with_args(),
+    ExCommand::new("vglobal", "v", vglobal)
+        .with_doc("Run a command on lines that do not match: :[range]v/pattern/command")
+        .with_args(),
+    ExCommand::new("normal", "norm", normal)
+        .with_doc("Run normal-mode keys on each line: :[range]norm keys")
+        .with_bang()
+        .with_args(),
+    ExCommand::new(">", ">", shift_right)
+        .with_doc("Indent lines (one level per >): :[range]>")
+        .with_aliases(&["indent"])
+        .with_args(),
+    ExCommand::new("<", "<", shift_left)
+        .with_doc("Remove one indent level per <: :[range]<")
+        .with_aliases(&["dedent"])
+        .with_args(),
+    ExCommand::new("reflow", "ref", reflow)
+        .with_doc("Reflow lines to textwidth (or width): :[range]reflow [width]")
+        .with_aliases(&["gq"])
+        .with_args(),
 ];
-
-/// Build an `ExCommand` that accepts arguments.
-const fn command(
-    name: &'static str,
-    abbrev: &'static str,
-    aliases: &'static [&'static str],
-    doc: &'static str,
-    bang: bool,
-    run: super::ExFn,
-) -> ExCommand {
-    ExCommand {
-        name,
-        abbrev,
-        aliases,
-        doc,
-        bang,
-        takes_args: true,
-        run,
-    }
-}
 
 /// The register name in the arguments of `:d x` and `:y x`.
 fn register_arg(args: &ExArgs) -> Option<char> {

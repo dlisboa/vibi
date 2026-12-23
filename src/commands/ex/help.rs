@@ -4,15 +4,9 @@ use super::{ExArgs, ExCommand};
 use crate::editor::Editor;
 
 /// The commands of this module.
-pub static COMMANDS: [ExCommand; 1] = [ExCommand {
-    name: "help",
-    abbrev: "h",
-    aliases: &[],
-    doc: "Show the help for a tag, or the help index",
-    bang: false,
-    takes_args: true,
-    run: help,
-}];
+pub static COMMANDS: &[ExCommand] = &[ExCommand::new("help", "h", help)
+    .with_doc("Show the help for a tag, or the help index")
+    .with_args()];
 
 #[expect(
     clippy::unnecessary_wraps,

@@ -22,15 +22,10 @@ use crate::editor::Editor;
 use crate::editor::document::Document;
 
 /// The command of this module.
-pub static COMMANDS: [ExCommand; 1] = [ExCommand {
-    name: "set",
-    abbrev: "se",
-    aliases: &["option"],
-    doc: "Set or show options: :set nu nonu nu! ts=2 ts? (alone: list on/off options)",
-    bang: false,
-    takes_args: true,
-    run: set,
-}];
+pub static COMMANDS: &[ExCommand] = &[ExCommand::new("set", "se", set)
+    .with_doc("Set or show options: :set nu nonu nu! ts=2 ts? (alone: list on/off options)")
+    .with_aliases(&["option"])
+    .with_args()];
 
 /// The value kinds of options.
 #[derive(Debug, Clone, Copy)]

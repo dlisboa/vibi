@@ -1,47 +1,44 @@
-//! Ex commands for the language server of the current buffer. The app
-//! does the work (`ExRequest::Lsp`), because only it holds the servers.
+//! Ex commands for the language server of the current buffer, and for the
+//! quickfix list. The app starts and stops the servers (`ExRequest::Lsp`),
+//! because only it holds them.
 
 use super::{ExArgs, ExCommand};
 use crate::editor::{Editor, ExRequest, LspAction};
 
 /// The commands of this module, in match order.
-pub static COMMANDS: [ExCommand; 4] = [
-    ExCommand {
-        name: "lsp-log",
-        abbrev: "lsp-log",
-        aliases: &[],
-        doc: "Open the log (stderr) of the language server of this buffer",
-        bang: false,
-        takes_args: false,
-        run: |editor, args| request(editor, args, LspAction::Log),
-    },
-    ExCommand {
-        name: "lsp-start",
-        abbrev: "lsp-start",
-        aliases: &[],
-        doc: "Start the language server of this buffer, if none is running",
-        bang: false,
-        takes_args: false,
-        run: |editor, args| request(editor, args, LspAction::Start),
-    },
-    ExCommand {
-        name: "lsp-restart",
-        abbrev: "lsp-restart",
-        aliases: &[],
-        doc: "Restart the running language server of this buffer",
-        bang: false,
-        takes_args: false,
-        run: |editor, args| request(editor, args, LspAction::Restart),
-    },
-    ExCommand {
-        name: "lsp-stop",
-        abbrev: "lsp-stop",
-        aliases: &[],
-        doc: "Stop the language server of this buffer",
-        bang: false,
-        takes_args: false,
-        run: |editor, args| request(editor, args, LspAction::Stop),
-    },
+pub static COMMANDS: &[ExCommand] = &[
+    ExCommand::new("lsp-log", "lsp-log", |editor, args| {
+        request(editor, args, LspAction::Log)
+    })
+    .with_doc("Open the log (stderr) of the language server of this buffer"),
+    ExCommand::new("lsp-start", "lsp-start", |editor, args| {
+        request(editor, args, LspAction::Start)
+    })
+    .with_doc("Start the language server of this buffer, if none is running"),
+    ExCommand::new("lsp-restart", "lsp-restart", |editor, args| {
+        request(editor, args, LspAction::Restart)
+    })
+    .with_doc("Restart the running language server of this buffer"),
+    ExCommand::new("lsp-stop", "lsp-stop", |editor, args| {
+        request(editor, args, LspAction::Stop)
+    })
+    .with_doc("Stop the language server of this buffer"),
+    ExCommand::new("format", "form", format)
+        .with_doc("Format the buffer with the language server")
+        .with_aliases(&["fmt"]),
+    ExCommand::new("copen", "cope", copen)
+        .with_doc("List the quickfix items")
+        .with_aliases(&["quickfix-list"]),
+    ExCommand::new("cnext", "cn", |editor, _| {
+        run_command(editor, &crate::commands::lsp::quickfix_next)
+    })
+    .with_doc("Go to the next quickfix item")
+    .with_aliases(&["quickfix-next"]),
+    ExCommand::new("cprevious", "cp", |editor, _| {
+        run_command(editor, &crate::commands::lsp::quickfix_prev)
+    })
+    .with_doc("Go to the previous quickfix item")
+    .with_aliases(&["cprev", "quickfix-prev"]),
 ];
 
 #[expect(
@@ -52,46 +49,6 @@ fn request(editor: &mut Editor, _args: &ExArgs, action: LspAction) -> Result<(),
     editor.ex_requests.push(ExRequest::Lsp(action));
     Ok(())
 }
-
-/// The LSP and quickfix commands that the editor runs itself.
-pub static FEATURE_COMMANDS: [ExCommand; 4] = [
-    ExCommand {
-        name: "format",
-        abbrev: "form",
-        aliases: &["fmt"],
-        doc: "Format the buffer with the language server",
-        bang: false,
-        takes_args: false,
-        run: format,
-    },
-    ExCommand {
-        name: "copen",
-        abbrev: "cope",
-        aliases: &["quickfix-list"],
-        doc: "List the quickfix items",
-        bang: false,
-        takes_args: false,
-        run: copen,
-    },
-    ExCommand {
-        name: "cnext",
-        abbrev: "cn",
-        aliases: &["quickfix-next"],
-        doc: "Go to the next quickfix item",
-        bang: false,
-        takes_args: false,
-        run: |editor, _| run_command(editor, &crate::commands::lsp::quickfix_next),
-    },
-    ExCommand {
-        name: "cprevious",
-        abbrev: "cp",
-        aliases: &["cprev", "quickfix-prev"],
-        doc: "Go to the previous quickfix item",
-        bang: false,
-        takes_args: false,
-        run: |editor, _| run_command(editor, &crate::commands::lsp::quickfix_prev),
-    },
-];
 
 #[expect(
     clippy::unnecessary_wraps,

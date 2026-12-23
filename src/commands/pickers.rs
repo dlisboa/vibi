@@ -75,61 +75,26 @@ command!(
 );
 
 /// Ex commands for opening fuzzy pickers.
-pub static EX_PICKER_COMMANDS: [ExCommand; 6] = [
-    ExCommand {
-        name: "find-file",
-        abbrev: "find-file",
-        aliases: &["Files", "file-picker"],
-        doc: "Open the file fuzzy picker",
-        bang: false,
-        takes_args: false,
-        run: ex_find_file,
-    },
-    ExCommand {
-        name: "buffer-picker",
-        abbrev: "buffer-picker",
-        aliases: &["Buffers"],
-        doc: "Open the buffer fuzzy picker",
-        bang: false,
-        takes_args: false,
-        run: ex_buffer_picker,
-    },
-    ExCommand {
-        name: "symbols",
-        abbrev: "symbols",
-        aliases: &["symbol-picker"],
-        doc: "Open the document symbol picker",
-        bang: false,
-        takes_args: false,
-        run: ex_symbols,
-    },
-    ExCommand {
-        name: "grep",
-        abbrev: "gr",
-        aliases: &["Grep", "global-search"],
-        doc: "Search the project for text in a live picker: :grep [text]",
-        bang: false,
-        takes_args: true,
-        run: ex_grep,
-    },
-    ExCommand {
-        name: "recent",
-        abbrev: "recent",
-        aliases: &["oldfiles"],
-        doc: "Open the recent-files picker",
-        bang: false,
-        takes_args: false,
-        run: ex_recent,
-    },
-    ExCommand {
-        name: "undo",
-        abbrev: "undo",
-        aliases: &["undotree"],
-        doc: "Open the undo tree picker: preview and go to any text state",
-        bang: false,
-        takes_args: false,
-        run: ex_undo,
-    },
+pub static EX_PICKER_COMMANDS: &[ExCommand] = &[
+    ExCommand::new("find-file", "find-file", ex_find_file)
+        .with_doc("Open the file fuzzy picker")
+        .with_aliases(&["Files", "file-picker"]),
+    ExCommand::new("buffer-picker", "buffer-picker", ex_buffer_picker)
+        .with_doc("Open the buffer fuzzy picker")
+        .with_aliases(&["Buffers"]),
+    ExCommand::new("symbols", "symbols", ex_symbols)
+        .with_doc("Open the document symbol picker")
+        .with_aliases(&["symbol-picker"]),
+    ExCommand::new("grep", "gr", ex_grep)
+        .with_doc("Search the project for text in a live picker: :grep [text]")
+        .with_aliases(&["Grep", "global-search"])
+        .with_args(),
+    ExCommand::new("recent", "recent", ex_recent)
+        .with_doc("Open the recent-files picker")
+        .with_aliases(&["oldfiles"]),
+    ExCommand::new("undo", "undo", ex_undo)
+        .with_doc("Open the undo tree picker: preview and go to any text state")
+        .with_aliases(&["undotree"]),
 ];
 
 #[expect(clippy::unnecessary_wraps, reason = "matches ExFn signature")]

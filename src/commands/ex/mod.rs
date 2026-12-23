@@ -87,6 +87,50 @@ pub struct ExCommand {
     pub run: ExFn,
 }
 
+impl ExCommand {
+    /// A command without a doc and aliases, that accepts no `!` and no
+    /// arguments. The methods below add them.
+    pub const fn new(name: &'static str, abbrev: &'static str, run: ExFn) -> Self {
+        Self {
+            name,
+            abbrev,
+            aliases: &[],
+            doc: "",
+            bang: false,
+            takes_args: false,
+            run,
+        }
+    }
+
+    /// The same command with a one-line description.
+    #[must_use]
+    pub const fn with_doc(mut self, doc: &'static str) -> Self {
+        self.doc = doc;
+        self
+    }
+
+    /// The same command with readable names.
+    #[must_use]
+    pub const fn with_aliases(mut self, aliases: &'static [&'static str]) -> Self {
+        self.aliases = aliases;
+        self
+    }
+
+    /// The same command, which accepts `!`.
+    #[must_use]
+    pub const fn with_bang(mut self) -> Self {
+        self.bang = true;
+        self
+    }
+
+    /// The same command, which accepts arguments.
+    #[must_use]
+    pub const fn with_args(mut self) -> Self {
+        self.takes_args = true;
+        self
+    }
+}
+
 /// The commands that are hidden. The code of each one stays where it is,
 /// but nothing can run it, and it is not in `EX_COMMANDS`: `find`, the
 /// completion, the command picker, `:help` and the generated reference
@@ -98,29 +142,22 @@ pub const HIDDEN: [&str; 3] = ["copen", "cnext", "cprevious"];
 /// All ex commands, hidden or not, in match order. Only the code that
 /// lists the hidden commands should use this: use `EX_COMMANDS`.
 pub static ALL_COMMANDS: LazyLock<Vec<ExCommand>> = LazyLock::new(|| {
-    let misc = [ExCommand {
-        name: "nohlsearch",
-        abbrev: "noh",
-        aliases: &["clear", "clear-search-highlight"],
-        doc: "Hide the search highlight until the next search",
-        bang: false,
-        takes_args: false,
-        run: nohlsearch,
-    }];
+    let nohlsearch = ExCommand::new("nohlsearch", "noh", nohlsearch)
+        .with_doc("Hide the search highlight until the next search")
+        .with_aliases(&["clear", "clear-search-highlight"]);
     [
-        files::COMMANDS.as_slice(),
-        lines::COMMANDS.as_slice(),
-        shell::COMMANDS.as_slice(),
-        windows::COMMANDS.as_slice(),
-        buffers::COMMANDS.as_slice(),
-        args::COMMANDS.as_slice(),
-        set::COMMANDS.as_slice(),
-        filetype::COMMANDS.as_slice(),
-        lsp::COMMANDS.as_slice(),
-        lsp::FEATURE_COMMANDS.as_slice(),
-        help::COMMANDS.as_slice(),
-        crate::commands::pickers::EX_PICKER_COMMANDS.as_slice(),
-        misc.as_slice(),
+        files::COMMANDS,
+        lines::COMMANDS,
+        shell::COMMANDS,
+        windows::COMMANDS,
+        buffers::COMMANDS,
+        args::COMMANDS,
+        set::COMMANDS,
+        filetype::COMMANDS,
+        lsp::COMMANDS,
+        help::COMMANDS,
+        crate::commands::pickers::EX_PICKER_COMMANDS,
+        &[nohlsearch],
     ]
     .concat()
 });
@@ -221,4 +258,17 @@ fn goto_line(editor: &mut Editor, line: usize) {
 fn nohlsearch(editor: &mut Editor, _args: &ExArgs) -> Result<(), String> {
     editor.hlsearch = false;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_command_has_a_doc_and_a_matching_abbreviation() {
+        for command in ALL_COMMANDS.iter() {
+            assert!(!command.doc.is_empty(), "{} has no doc", command.name);
+            assert!(command.name.starts_with(command.abbrev), "{}", command.name);
+        }
+    }
 }

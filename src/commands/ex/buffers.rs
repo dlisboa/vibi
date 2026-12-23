@@ -13,115 +13,54 @@ use crate::editor::document::DocId;
 use crate::editor::root::absolute;
 
 /// The commands of this module, in match order.
-pub static COMMANDS: [ExCommand; 12] = [
-    ExCommand {
-        name: "ls",
-        abbrev: "ls",
-        aliases: &["buffers", "buffer-list", "files"],
-        doc: "List the buffers",
-        bang: true,
-        takes_args: false,
-        run: list,
-    },
-    ExCommand {
-        name: "bnext",
-        abbrev: "bn",
-        aliases: &["buffer-next"],
-        doc: "Show the next buffer",
-        bang: true,
-        takes_args: false,
-        run: next,
-    },
-    ExCommand {
-        name: "bprevious",
-        abbrev: "bp",
-        aliases: &["bNext", "buffer-previous"],
-        doc: "Show the previous buffer",
-        bang: true,
-        takes_args: false,
-        run: previous,
-    },
-    ExCommand {
-        name: "bdelete",
-        abbrev: "bd",
-        aliases: &["buffer-close"],
-        doc: "Delete a buffer (the current one, or N); refuse with unsaved changes unless !",
-        bang: true,
-        takes_args: true,
-        run: delete,
-    },
-    ExCommand {
-        name: "bwipeout",
-        abbrev: "bw",
-        aliases: &["buffer-wipe"],
-        doc: "Wipe out a buffer: the same as :bdelete",
-        bang: true,
-        takes_args: true,
-        run: delete,
-    },
-    ExCommand {
-        name: "buffer",
-        abbrev: "b",
-        aliases: &[],
-        doc: "Show buffer N, or the buffer whose name contains the text",
-        bang: true,
-        takes_args: true,
-        run: buffer,
-    },
-    ExCommand {
-        name: "wall",
-        abbrev: "wa",
-        aliases: &["write-all"],
-        doc: "Write all modified buffers",
-        bang: true,
-        takes_args: false,
-        run: write_all,
-    },
-    ExCommand {
-        name: "wqall",
-        abbrev: "wqa",
-        aliases: &["xall", "xa", "write-quit-all"],
-        doc: "Write all modified buffers, then quit",
-        bang: true,
-        takes_args: false,
-        run: write_quit_all,
-    },
-    ExCommand {
-        name: "cd",
-        abbrev: "cd",
-        aliases: &["change-current-directory"],
-        doc: "Change the working directory",
-        bang: false,
-        takes_args: true,
-        run: cd,
-    },
-    ExCommand {
-        name: "pwd",
-        abbrev: "pw",
-        aliases: &["show-directory"],
-        doc: "Show the working directory",
-        bang: false,
-        takes_args: false,
-        run: pwd,
-    },
-    ExCommand {
-        name: "filepath",
-        abbrev: "filepath",
-        aliases: &["path"],
-        doc: "Show the absolute path of the file of the buffer",
-        bang: false,
-        takes_args: false,
-        run: filepath,
-    },
-    ExCommand {
-        name: "balt",
-        abbrev: "balt",
-        aliases: &["buffer-alternate"],
-        doc: "Show the alternate buffer (as :e# and <C-^>)",
-        bang: false,
-        takes_args: false,
-        run: alternate,
-    },
+pub static COMMANDS: &[ExCommand] = &[
+    ExCommand::new("ls", "ls", list)
+        .with_doc("List the buffers")
+        .with_aliases(&["buffers", "buffer-list", "files"])
+        .with_bang(),
+    ExCommand::new("bnext", "bn", next)
+        .with_doc("Show the next buffer")
+        .with_aliases(&["buffer-next"])
+        .with_bang(),
+    ExCommand::new("bprevious", "bp", previous)
+        .with_doc("Show the previous buffer")
+        .with_aliases(&["bNext", "buffer-previous"])
+        .with_bang(),
+    ExCommand::new("bdelete", "bd", delete)
+        .with_doc("Delete a buffer (the current one, or N); refuse with unsaved changes unless !")
+        .with_aliases(&["buffer-close"])
+        .with_bang()
+        .with_args(),
+    ExCommand::new("bwipeout", "bw", delete)
+        .with_doc("Wipe out a buffer: the same as :bdelete")
+        .with_aliases(&["buffer-wipe"])
+        .with_bang()
+        .with_args(),
+    ExCommand::new("buffer", "b", buffer)
+        .with_doc("Show buffer N, or the buffer whose name contains the text")
+        .with_bang()
+        .with_args(),
+    ExCommand::new("wall", "wa", write_all)
+        .with_doc("Write all modified buffers")
+        .with_aliases(&["write-all"])
+        .with_bang(),
+    ExCommand::new("wqall", "wqa", write_quit_all)
+        .with_doc("Write all modified buffers, then quit")
+        .with_aliases(&["xall", "xa", "write-quit-all"])
+        .with_bang(),
+    ExCommand::new("cd", "cd", cd)
+        .with_doc("Change the working directory")
+        .with_aliases(&["change-current-directory"])
+        .with_args(),
+    ExCommand::new("pwd", "pw", pwd)
+        .with_doc("Show the working directory")
+        .with_aliases(&["show-directory"]),
+    ExCommand::new("filepath", "filepath", filepath)
+        .with_doc("Show the absolute path of the file of the buffer")
+        .with_aliases(&["path"]),
+    ExCommand::new("balt", "balt", alternate)
+        .with_doc("Show the alternate buffer (as :e# and <C-^>)")
+        .with_aliases(&["buffer-alternate"]),
 ];
 
 /// `:ls`: one line per buffer: `  2 %a + "name" line 3`. `%` is the
