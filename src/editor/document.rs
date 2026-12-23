@@ -29,6 +29,7 @@ use crate::editor::editorconfig;
 use crate::editor::git::{self, DiffKind};
 use crate::editor::language;
 use crate::editor::lsp_state::{Diagnostic, DocLsp, InlayHint, LspChange};
+use crate::editor::recovery::Recovery;
 use crate::syntax::Syntax;
 
 /// A unique id for a document.
@@ -116,6 +117,8 @@ pub struct Document {
     pub git_branch: Option<String>,
     /// Cached git diff marks per 0-based line, refreshed on save.
     pub diff_marks: BTreeMap<usize, DiffKind>,
+    /// The text of this file from a crash, if there is one (`recovery`).
+    pub recovery: Option<Recovery>,
     saved_revision: usize,
 }
 
@@ -156,6 +159,7 @@ impl Document {
             syntax: None,
             language: None,
             indent: IndentConfig::default(),
+            recovery: None,
             saved_revision: 0,
         }
     }
@@ -337,6 +341,12 @@ impl Document {
         self.help.is_none() && self.history.revision() != self.saved_revision
     }
 
+    /// True if a crash now would lose text. `is_modified` is false until
+    /// the first insert session ends; this also sees its open changes.
+    pub fn has_unsaved_text(&self) -> bool {
+        self.is_modified() || (self.help.is_none() && self.history.has_open_changes())
+    }
+
     /// Mark the current text as saved.
     pub fn mark_saved(&mut self) {
         self.saved_revision = self.history.revision();
@@ -505,6 +515,9 @@ impl Document {
                 self.trim_trailing_in_place(cursors);
             }
             self.mark_saved();
+            if let Some(recovery) = self.recovery.take_if(|r| r.loaded) {
+                let _ = fs::remove_file(recovery.file);
+            }
             if let Some(lsp) = &mut self.lsp {
                 lsp.saved = true;
             }

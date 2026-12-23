@@ -19,6 +19,7 @@ task that removes it.
 | No syntax injections: code in a Markdown fence, JavaScript and CSS in HTML, and the shell text after `RUN` in a Dockerfile are not highlighted. Inline Markdown has its own layer (`docs/syntax.md`). | open |
 | `<Up>` and `<Down>` in insert mode cannot put the cursor after the last char of a longer line. | open |
 | A message stays on the last row until another message or `<Esc>` replaces it. | Phase 3 (message timeout) |
+| Crash recovery works for a panic only. `kill -9`, a power loss, a stack overflow or a fault in the C code of a grammar loses the unsaved text. | open ([ADR 0019](adr/0019-crash-recovery.md)) |
 | `dw` on an empty line deletes nothing. Vim deletes the line break. | open |
 | A text object in visual mode replaces the selection; it does not extend a selection that is already larger. | open |
 | Alt keys need "Use Option as Meta key" in the terminal settings. | — (terminal setting) |

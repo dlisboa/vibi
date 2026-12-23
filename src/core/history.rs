@@ -166,6 +166,12 @@ impl History {
         self.open.is_some()
     }
 
+    /// True if the open step has changes. They are in the text, but no
+    /// revision has them yet: `revision` changes when the step closes.
+    pub fn has_open_changes(&self) -> bool {
+        self.open.as_ref().is_some_and(|s| !s.changes.is_empty())
+    }
+
     /// Add one change to the open step. `inverse` must undo `forward`.
     ///
     /// # Panics

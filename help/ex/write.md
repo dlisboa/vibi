@@ -9,4 +9,6 @@ next to the target and renames it, so a crash never leaves half a file.
 If the file changed on disk since vibi read it, `:w` refuses; `:w!` writes
 anyway.
 
+After |:recover|, `:w` also deletes the recovered copy.
+
 See also: |:wq| |:wall| |:xit|

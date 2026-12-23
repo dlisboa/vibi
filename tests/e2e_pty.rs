@@ -175,6 +175,51 @@ fn panic_restores_terminal() {
     );
 }
 
+/// The recovery files under the home directory `home`.
+fn recovery_files(home: &Path) -> Vec<PathBuf> {
+    fs::read_dir(home.join("Library/Application Support/vibi/recovery"))
+        .into_iter()
+        .flatten()
+        .map(|entry| entry.expect("entry").path())
+        .collect()
+}
+
+#[test]
+fn panic_saves_unsaved_text_and_recover_loads_it() {
+    let path = tmp_copy("panic_recover");
+    let home = path.with_file_name("home");
+    let home_arg = home.to_str().expect("utf-8");
+    let before = fs::read_to_string(&path).expect("read");
+    let args = [path.to_str().expect("utf-8")];
+
+    let env = [("VIBI_DEBUG_PANIC", "<C-y>"), ("HOME", home_arg)];
+    let mut pty = Pty::spawn(binary(), &args, (90, 10), &env).expect("spawn");
+    pty.read_until_quiet(Duration::from_millis(600))
+        .expect("read");
+    pty.write_keys("iunsaved <C-y>").expect("keys");
+    let out = pty.read_until_quiet(QUIET).expect("read");
+    assert!(!pty.wait(Duration::from_secs(2)).expect("wait").success());
+    let out = String::from_utf8_lossy(&out);
+    let restore_at = out.rfind("\x1b[?1049l").expect("leaves the screen");
+    let report_at = out.rfind(":recover").expect("the report names :recover");
+    assert!(restore_at < report_at, "the report is on the shell screen");
+    assert!(out[restore_at..].contains("hello.txt"), "{out}");
+    assert_eq!(fs::read_to_string(&path).expect("read"), before);
+    assert_eq!(recovery_files(&home).len(), 1);
+
+    let mut pty = Pty::spawn(binary(), &args, (90, 10), &[("HOME", home_arg)]).expect("spawn");
+    pty.read_until_quiet(Duration::from_millis(600))
+        .expect("read");
+    pty.write_keys(":recover<CR>:wq<CR>").expect("keys");
+    pty.read_until_quiet(QUIET).expect("read");
+    assert!(pty.wait(Duration::from_secs(2)).expect("wait").success());
+    assert_eq!(
+        fs::read_to_string(&path).expect("read"),
+        format!("unsaved {before}")
+    );
+    assert_eq!(recovery_files(&home).len(), 0);
+}
+
 #[test]
 fn only_documented_escapes() {
     let path = tmp_copy("escapes");

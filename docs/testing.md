@@ -86,7 +86,8 @@ and replays the output with `testing::vt::Screen`.
   `Screen::unsupported`, and the test `only_documented_escapes` fails.
 
 The pty tests check what the harness cannot: raw mode, the alternate screen, the resize signal, the
-restore after a panic (`VIBI_DEBUG_PANIC=1`), and the exact bytes on the wire.
+restore after a panic (`VIBI_DEBUG_PANIC=1`), crash recovery (`VIBI_DEBUG_PANIC='<C-y>'` panics when
+that key arrives), and the exact bytes on the wire.
 
 ### `vibi --headless`
 

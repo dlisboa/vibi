@@ -5,7 +5,8 @@
 //! terminal, or the user's shell stays in raw mode on the alternate
 //! screen. With `panic = "abort"` there is no unwinding and `Drop` does
 //! not run, so `install_panic_hook` restores the terminal before the
-//! panic message is printed.
+//! panic message is printed. The hook first saves the unsaved text
+//! (`editor::recovery`).
 
 use std::io::{self, Write};
 use std::sync::OnceLock;
@@ -73,13 +74,21 @@ pub fn restore_terminal() {
     }
 }
 
-/// Install a panic hook that restores the terminal, then runs the previous
-/// hook (which prints the panic message).
-pub fn install_panic_hook() {
+/// Install a panic hook. It runs `rescue`, restores the terminal, runs the
+/// previous hook (which prints the panic message), then prints the text
+/// that `rescue` returned.
+///
+/// `rescue` saves the user's text, so it runs first: a terminal that is
+/// gone or blocked cannot stop it. It must not panic, because a panic in
+/// the hook aborts at once.
+pub fn install_panic_hook(rescue: impl Fn() -> String + Send + Sync + 'static) {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
+        let report = rescue();
         restore_terminal();
         previous(info);
+        // Not `eprint!`: it panics if stderr is closed.
+        let _ = io::stderr().write_all(report.as_bytes());
     }));
 }
 

@@ -13,6 +13,7 @@ A command matches its full name, any prefix of the name that starts with the abb
 | `:qall` | `:qa` | `:quit-all` | yes | Quit; refuse if any buffer has unsaved changes, unless ! |
 | `:edit` | `:e` | `:open` | yes | Open a file; without a file, reload the current file |
 | `:enew` | `:ene` |  |  | Edit a new empty buffer, with a file name if given |
+| `:recover` | `:rec` |  | yes | Load the unsaved text from a crash; with !, delete it |
 | `:delete` | `:d` | `:delete-lines` |  | Delete lines [into register x]: :[range]d [x] |
 | `:yank` | `:y` | `:yank-lines` |  | Yank lines [into register x]: :[range]y [x] |
 | `:move` | `:m` | `:move-lines` |  | Move lines below line N: :[range]m N (0 = to the top) |
