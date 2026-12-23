@@ -2,7 +2,7 @@
 
 use ropey::Rope;
 
-use super::{CharSearch, MotionKind, MotionResult};
+use super::{CharSearch, MotionResult, exclusive, inclusive};
 use crate::core::bracket::{closer, find_close, find_open, opener};
 use crate::core::position::{last_line, line_end_char};
 
@@ -23,25 +23,16 @@ pub fn find_char(
     let line = text.char_to_line(pos);
     let skip = usize::from(search.till && skip_adjacent);
     let till = usize::from(search.till);
-    let (target, kind) = if search.forward {
-        let candidates = (pos + 1 + skip)..line_end_char(text, line);
-        let hit = candidates
-            .filter(|&i| text.char(i) == search.ch)
-            .nth(n - 1)?;
-        (hit - till, MotionKind::Inclusive)
+    let is_match = |&i: &usize| text.char(i) == search.ch;
+    if search.forward {
+        let ahead = (pos + 1 + skip)..line_end_char(text, line);
+        let hit = ahead.filter(is_match).nth(n - 1)?;
+        Some(inclusive(hit - till))
     } else {
-        let start = text.line_to_char(line);
-        let candidates = (start..pos.saturating_sub(skip)).rev();
-        let hit = candidates
-            .filter(|&i| text.char(i) == search.ch)
-            .nth(n - 1)?;
-        (hit + till, MotionKind::Exclusive)
-    };
-    Some(MotionResult {
-        pos: target,
-        kind,
-        want_col: None,
-    })
+        let behind = text.line_to_char(line)..pos.saturating_sub(skip);
+        let hit = behind.rev().filter(is_match).nth(n - 1)?;
+        Some(exclusive(hit + till))
+    }
 }
 
 /// `;` (or `,` if `reverse`): repeat the last character search.
@@ -69,11 +60,7 @@ pub fn match_pair(text: &Rope, pos: usize, count: Option<usize>) -> Option<Motio
     let line_end = line_end_char(text, text.char_to_line(pos));
     let is_bracket = |c: char| closer(c).or(opener(c)).is_some();
     let at = (pos..line_end).find(|&i| is_bracket(text.char(i)))?;
-    Some(MotionResult {
-        pos: bracket_match(text, at)?,
-        kind: MotionKind::Inclusive,
-        want_col: None,
-    })
+    bracket_match(text, at).map(inclusive)
 }
 
 /// The position of the bracket matching the bracket directly at `pos`, or
