@@ -26,9 +26,9 @@ use ropey::Rope;
 
 use crate::core::bracket::{find_close, find_open};
 use crate::core::chars::{CharClass, char_class, is_word, run_end, run_start};
+use crate::core::op_range::OpRange;
 use crate::core::position::{
-    indent_end, last_line, line_bounds, line_end_char, line_len_no_eol, next_line_start,
-    visible_line,
+    indent_end, last_line, line_bounds, line_end_char, line_len_no_eol, visible_line,
 };
 
 /// A kind of text object.
@@ -82,17 +82,6 @@ impl SyntaxObject {
             SyntaxObject::Comment => "comment",
         }
     }
-}
-
-/// The range of a text object.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ObjectRange {
-    /// The first char.
-    pub start: usize,
-    /// The char after the last char.
-    pub end: usize,
-    /// True for whole lines (paragraphs).
-    pub linewise: bool,
 }
 
 impl TextObject {
@@ -149,7 +138,7 @@ pub fn select(
     obj: TextObject,
     inner: bool,
     count: usize,
-) -> Option<ObjectRange> {
+) -> Option<OpRange> {
     if text.len_chars() == 0 {
         return None;
     }
@@ -164,11 +153,7 @@ pub fn select(
         TextObject::Tag => tag(text, pos, inner, count)?,
         TextObject::Syntax(_) => return None,
     };
-    (start < end || inner).then_some(ObjectRange {
-        start,
-        end,
-        linewise: false,
-    })
+    (start < end || inner).then_some(OpRange::chars(start, end))
 }
 
 /// The run of chars of the same class as `pos`, inside its line.
@@ -252,7 +237,7 @@ fn sentence(text: &Rope, pos: usize, inner: bool) -> (usize, usize) {
 }
 
 /// `ip`, `ap`: whole lines.
-fn paragraph(text: &Rope, pos: usize, inner: bool, count: usize) -> ObjectRange {
+fn paragraph(text: &Rope, pos: usize, inner: bool, count: usize) -> OpRange {
     let last = last_line(text);
     let blank = |line: usize| line_len_no_eol(text, line) == 0;
     let line = visible_line(text, pos);
@@ -273,11 +258,7 @@ fn paragraph(text: &Rope, pos: usize, inner: bool, count: usize) -> ObjectRange 
             end_line += 1;
         }
     }
-    ObjectRange {
-        start: text.line_to_char(first),
-        end: next_line_start(text, end_line),
-        linewise: true,
-    }
+    OpRange::whole_lines(text, first, end_line)
 }
 
 /// A bracket pair around `pos` (the `count`-th level), or the first pair

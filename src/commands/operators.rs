@@ -2,15 +2,9 @@
 //!
 //! An operator runs in two steps:
 //!
-//! 1. Compute the range: `motion_range` turns the cursor position and a
-//!    `MotionResult` into an `OpRange`, with vi's rules for exclusive,
-//!    inclusive and linewise motions.
+//! 1. Compute the range of each cursor. The vi special cases are in this
+//!    step (`core::op_range`).
 //! 2. Act on the range: `run_operator` yanks, deletes or changes it.
-//!
-//! The vi special cases are in step 1: `cw` acts like `ce`, `dw` at the
-//! end of a line does not join lines, and an exclusive motion that ends at
-//! the start of a line stops at the end of the line before it.
-//! `docs/vi-grammar.md` §3 has examples.
 //!
 //! Phase 1 operators act on the primary cursor. Phase 2C runs them at each
 //! cursor in one changeset.
@@ -20,28 +14,15 @@ use ropey::Rope;
 use super::Operator;
 use crate::core::case::{Case, change_case};
 use crate::core::changeset::Edit;
-use crate::core::chars::{CharClass, char_class, is_blank};
 use crate::core::cursor::Cursor;
 use crate::core::indent::{IndentOp, indent_edit};
-use crate::core::motion::{Motion, MotionCtx, MotionKind, MotionResult, apply_motion};
-use crate::core::position::{
-    clamp_normal, indent_end, last_line, line_end_char, next_line_start, visible_line,
-};
+use crate::core::motion::{Motion, MotionCtx, apply_motion};
+use crate::core::op_range::{OpRange, change_word_range, motion_range};
+use crate::core::position::{clamp_normal, indent_end, last_line, line_end_char, visible_line};
 use crate::core::textobject::TextObject;
 use crate::editor::Editor;
 use crate::editor::mode::Mode;
 use crate::editor::register::{Yank, YankKind};
-
-/// The text that an operator acts on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct OpRange {
-    /// The first char.
-    pub start: usize,
-    /// The char after the last char.
-    pub end: usize,
-    /// True if the range is whole lines.
-    pub linewise: bool,
-}
 
 /// Run `op` with `motion` from each cursor. Return false if no cursor
 /// gets a range (the motion failed or covers nothing): then nothing
@@ -82,13 +63,16 @@ fn range_for(
     count: Option<usize>,
     ctx: &MotionCtx<'_>,
 ) -> Option<OpRange> {
-    let range = if op == Operator::Change && is_change_word(text, cursor.pos, motion) {
-        change_word_range(text, cursor, motion, count, ctx)
-    } else {
-        apply_motion(text, cursor, motion, count, ctx)
-            .and_then(|res| motion_range(text, cursor.pos, motion, &res))
-    }?;
-    let lines_only = matches!(
+    let range = match motion {
+        Motion::WordStart { big } if op == Operator::Change && on_word(text, cursor.pos) => {
+            change_word_range(text, cursor, big, count, ctx)?
+        }
+        _ => {
+            let result = apply_motion(text, cursor, motion, count, ctx)?;
+            motion_range(text, cursor.pos, motion, &result)?
+        }
+    };
+    let whole_lines = matches!(
         op,
         Operator::Indent
             | Operator::Dedent
@@ -96,14 +80,15 @@ fn range_for(
             | Operator::Filter
             | Operator::Format
     );
-    Some(if lines_only {
-        OpRange {
-            linewise: true,
-            ..range
-        }
-    } else {
-        range
+    Some(OpRange {
+        linewise: range.linewise || whole_lines,
+        ..range
     })
+}
+
+/// True if the char at `pos` is not white space: there, `cw` acts like `ce`.
+fn on_word(text: &Rope, pos: usize) -> bool {
+    text.get_char(pos).is_some_and(|c| !c.is_whitespace())
 }
 
 /// Run `op` on the text object `obj` at each cursor (`diw`). Return false
@@ -123,14 +108,7 @@ pub fn operate_object(
         .enumerate()
         .filter_map(|(i, c)| {
             let r = super::objects::select_object(doc, c.pos, obj, inner, count.unwrap_or(1))?;
-            (r.start < r.end || op == Operator::Change).then_some((
-                OpRange {
-                    start: r.start,
-                    end: r.end,
-                    linewise: r.linewise,
-                },
-                i == primary,
-            ))
+            (r.start < r.end || op == Operator::Change).then_some((r, i == primary))
         })
         .collect();
     if ranges.is_empty() {
@@ -155,120 +133,10 @@ pub fn operate_lines(editor: &mut Editor, op: Operator, count: Option<usize>) {
             let last = line
                 .saturating_add(count.unwrap_or(1) - 1)
                 .min(last_line(text));
-            (line_range(text, line, last), i == primary)
+            (OpRange::whole_lines(text, line, last), i == primary)
         })
         .collect();
     super::multi_ops::run_ranges(editor, op, ranges);
-}
-
-/// The range for a motion result. `None` if the range is empty.
-pub fn motion_range(
-    text: &Rope,
-    from: usize,
-    motion: Motion,
-    res: &MotionResult,
-) -> Option<OpRange> {
-    let (start, end) = (from.min(res.pos), from.max(res.pos));
-    match res.kind {
-        MotionKind::Linewise => Some(line_range(
-            text,
-            text.char_to_line(start),
-            text.char_to_line(end),
-        )),
-        MotionKind::Inclusive => Some(OpRange {
-            start,
-            end: (end + 1).min(text.len_chars()),
-            linewise: false,
-        }),
-        MotionKind::Exclusive => {
-            exclusive_range(text, start, end, matches!(motion, Motion::WordStart { .. }))
-        }
-    }
-}
-
-/// An exclusive range, with vi's rule for an end at the start of a line:
-/// the end moves to the end of the line before it. For other motions than
-/// `w`, the range also becomes linewise if the start is at or before the
-/// first non-blank char of its line (`:h exclusive-linewise`).
-///
-/// For `w`, "the start of a line" includes the indent: `dw` on the last
-/// word of a line never deletes into the next line.
-fn exclusive_range(text: &Rope, start: usize, end: usize, word_motion: bool) -> Option<OpRange> {
-    let (start_line, end_line) = (text.char_to_line(start), text.char_to_line(end));
-    let line_start = text.line_to_char(end_line);
-    let at_line_start = if word_motion {
-        only_blanks(text, line_start, end)
-    } else {
-        end == line_start
-    };
-    if end_line > start_line && at_line_start {
-        if !word_motion && only_blanks(text, text.line_to_char(start_line), start) {
-            return Some(line_range(text, start_line, end_line - 1));
-        }
-        let end = line_end_char(text, end_line - 1);
-        return (end > start).then_some(OpRange {
-            start,
-            end,
-            linewise: false,
-        });
-    }
-    (end > start).then_some(OpRange {
-        start,
-        end,
-        linewise: false,
-    })
-}
-
-/// True if all chars in `from..to` are spaces or tabs.
-fn only_blanks(text: &Rope, from: usize, to: usize) -> bool {
-    text.slice(from..to).chars().all(is_blank)
-}
-
-/// Whole lines `first..=last`, including the line ending of `last`.
-pub fn line_range(text: &Rope, first: usize, last: usize) -> OpRange {
-    OpRange {
-        start: text.line_to_char(first),
-        end: next_line_start(text, last),
-        linewise: true,
-    }
-}
-
-/// `cw` and `cW` on a non-blank char act like `ce` and `cE`.
-fn is_change_word(text: &Rope, pos: usize, motion: Motion) -> bool {
-    matches!(motion, Motion::WordStart { .. })
-        && pos < text.len_chars()
-        && !matches!(
-            char_class(text.char(pos), false),
-            CharClass::Space | CharClass::Eol
-        )
-}
-
-/// The range of `cw`: to the end of the word. On the last char of a word,
-/// `ce` would go to the next word, so the first step is the char itself.
-fn change_word_range(
-    text: &Rope,
-    cursor: &Cursor,
-    motion: Motion,
-    count: Option<usize>,
-    ctx: &MotionCtx<'_>,
-) -> Option<OpRange> {
-    let Motion::WordStart { big } = motion else {
-        return None;
-    };
-    let pos = cursor.pos;
-    let class = char_class(text.char(pos), big);
-    let at_word_end = pos + 1 >= text.len_chars() || char_class(text.char(pos + 1), big) != class;
-    let steps = count.unwrap_or(1) - usize::from(at_word_end);
-    let end = if steps == 0 {
-        pos
-    } else {
-        apply_motion(text, cursor, Motion::WordEnd { big }, Some(steps), ctx)?.pos
-    };
-    Some(OpRange {
-        start: pos,
-        end: end + 1,
-        linewise: false,
-    })
 }
 
 /// Yank, delete or change `range`.
@@ -340,8 +208,7 @@ pub fn reindent_lines(editor: &mut Editor, range: OpRange) {
 fn indent_range(editor: &mut Editor, op: Operator, range: OpRange) {
     let text = &editor.current().1.text;
     let first = text.char_to_line(range.start);
-    let last = visible_line(text, range.end.saturating_sub(1).max(range.start));
-    let lines: Vec<usize> = (first..=last).collect();
+    let lines: Vec<usize> = range.lines(text).collect();
     let edits = match indent_edits(editor, &lines, op) {
         Ok(edits) => edits,
         Err(message) => return editor.set_info(message),
@@ -375,9 +242,7 @@ pub(super) fn indent_edits(
 /// `!{motion}`: open the command line with the lines as the range, as vi
 /// does: `:.!` for one line, `:3,5!` for several.
 fn filter_prompt(editor: &mut Editor, range: OpRange) {
-    let text = &editor.current().1.text;
-    let first = text.char_to_line(range.start);
-    let last = visible_line(text, range.end.saturating_sub(1).max(range.start));
+    let (first, last) = range.lines(&editor.current().1.text).into_inner();
     let prefix = if first == last {
         ".!".to_string()
     } else {
@@ -469,9 +334,7 @@ fn format_range(editor: &mut Editor, range: OpRange) {
 /// Reflow the whole lines that `range` touches, to `width`,
 /// `Options::text_width`, or `DEFAULT_TEXT_WIDTH`.
 pub fn reflow_range(editor: &mut Editor, range: OpRange, width: Option<usize>) {
-    let text = &editor.current().1.text;
-    let first = text.char_to_line(range.start);
-    let last = visible_line(text, range.end.saturating_sub(1).max(range.start));
+    let (first, last) = range.lines(&editor.current().1.text).into_inner();
     reflow_lines(editor, first, last, width);
 }
 

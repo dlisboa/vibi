@@ -11,10 +11,10 @@
 
 use super::cmdline;
 use super::multi_ops::{apply, set_cursors};
-use super::operators::OpRange;
 use super::visual::{exit, selection_ranges};
 use crate::command;
 use crate::core::changeset::{Assoc, Edit};
+use crate::core::op_range::OpRange;
 use crate::core::position::line_end_char;
 use crate::core::surround::{Delimiters, find_delimiters, pair_for, tag_pair};
 use crate::editor::{Editor, SurroundRequest};
@@ -67,8 +67,10 @@ pub fn add(editor: &mut Editor, ranges: &[(OpRange, bool)]) {
 fn span_of(editor: &Editor, range: OpRange) -> (usize, usize) {
     let text = &editor.current().1.text;
     if range.linewise {
-        let last = text.char_to_line(range.end.saturating_sub(1).max(range.start));
         let start = super::first_non_blank_at(text, range.start);
+        // Not `OpRange::lines`: for an empty range at the end of the text,
+        // `close` goes after the last line break.
+        let last = text.char_to_line(range.end.saturating_sub(1).max(range.start));
         return (start, line_end_char(text, last).max(start));
     }
     let mut end = range.end;

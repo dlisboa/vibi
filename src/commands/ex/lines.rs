@@ -13,9 +13,10 @@
 use super::range::{LineRange, RangeCtx, address};
 use super::{ExArgs, ExCommand, substitute};
 use crate::commands::Operator;
-use crate::commands::operators::{OpRange, line_range, run_operator, yank_text};
+use crate::commands::operators::{run_operator, yank_text};
 use crate::core::changeset::Edit;
 use crate::core::cursor::Cursor;
+use crate::core::op_range::OpRange;
 use crate::core::position::{last_line, line_end_char, line_text};
 use crate::core::search::{Pattern, matches_in_line};
 use crate::editor::register::YankKind;
@@ -156,7 +157,7 @@ fn register_arg(args: &ExArgs) -> Option<char> {
 
 fn del(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
     let lines = args.lines(editor);
-    let range = line_range(&editor.current().1.text, lines.start, lines.end);
+    let range = OpRange::whole_lines(&editor.current().1.text, lines.start, lines.end);
     editor.register = register_arg(args);
     run_operator(editor, Operator::Delete, range);
     editor.register = None;
@@ -165,10 +166,8 @@ fn del(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
 
 fn yank(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
     let lines = args.lines(editor);
-    let yank = yank_text(
-        &editor.current().1.text,
-        line_range(&editor.current().1.text, lines.start, lines.end),
-    );
+    let text = &editor.current().1.text;
+    let yank = yank_text(text, OpRange::whole_lines(text, lines.start, lines.end));
     editor
         .registers
         .set(register_arg(args), yank, YankKind::Yank);
@@ -280,15 +279,8 @@ fn shift(editor: &mut Editor, args: &ExArgs, op: Operator) -> Result<(), String>
     let lines = args.lines(editor);
     let levels = 1 + args.args.chars().filter(|&c| c == '>' || c == '<').count();
     for _ in 0..levels {
-        let range = line_range(&editor.current().1.text, lines.start, lines.end);
-        run_operator(
-            editor,
-            op,
-            OpRange {
-                linewise: true,
-                ..range
-            },
-        );
+        let range = OpRange::whole_lines(&editor.current().1.text, lines.start, lines.end);
+        run_operator(editor, op, range);
     }
     Ok(())
 }

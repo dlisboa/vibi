@@ -227,12 +227,14 @@ stateDiagram-v2
 
 ## 3. Operators
 
-Code: `src/commands/operators.rs`, `src/commands/edit.rs`, `src/editor/register.rs`.
+Code: `src/core/op_range.rs`, `src/commands/operators.rs`, `src/commands/edit.rs`,
+`src/editor/register.rs`.
 
 An operator runs in two steps:
 
-1. **Range.** `motion_range` turns the cursor position and a `MotionResult` into an `OpRange {
-   start, end, linewise }`. The vi special cases are all in this step.
+1. **Range.** `op_range::motion_range` turns the cursor position and a `MotionResult` into an
+   `OpRange { start, end, linewise }`. The vi special cases are all in this step. A text object gives
+   an `OpRange` directly (`textobject::select`).
 2. **Action.** `run_operator` stores the text in the register, then yanks, deletes or changes the
    range.
 

@@ -53,9 +53,9 @@ sequenceDiagram
    `command!` in `src/commands/edit.rs`. It is the vi short form `dl`: it calls
    `src/commands/operators.rs:operate` with `Operator::Delete` and `Motion::Right`.
 4. **Compute the range.** `operate` runs `src/core/motion.rs:apply_motion` from the primary cursor.
-   `l` from position 2 gives position 3, `Exclusive`. `src/commands/operators.rs:motion_range` turns
-   it into `OpRange { start: 2, end: 3, linewise: false }`. On the last char of a line, `l` returns
-   the position of the line ending, so `x` there still deletes the char. On an empty line, `l`
+   `l` from position 2 gives position 3, `Exclusive`. `src/core/op_range.rs:motion_range` turns it
+   into `OpRange { start: 2, end: 3, linewise: false }`. On the last char of a line, `l` returns the
+   position of the line ending, so `x` there still deletes the char. On an empty line, `l`
    fails, `operate` returns false, and nothing changes.
 5. **Store the text.** `src/commands/operators.rs:run_operator` calls `yank_text` and stores
    `Yank { text: "c", linewise: false }` in `Editor::registers`.
@@ -95,7 +95,7 @@ sequenceDiagram
   participant H as History
   participant A as App
   P-->>O: Run(OperatorMotion(Change, WordStart))
-  O->>O: is_change_word → change_word_range (ce)
+  O->>O: on_word → change_word_range (ce)
   O->>C: run_operator(Change, range)
   C->>H: begin_session (stays open)
   C->>C: Document::apply(delete) — joins the open step
@@ -106,9 +106,10 @@ sequenceDiagram
 
 1. **Resolve.** `c` is `Action::Operator(Change)`, so `Pending` stores it and waits. `w` is found
    in the operator-pending map. The result is `Resolution::OperatorMotion(Change, WordStart)`.
-2. **The `cw` rule.** `operate` calls `is_change_word`: the char under the cursor is not blank, so
-   `cw` acts like `ce`. `change_word_range` computes the range to the end of the word. On the last
-   char of a word, the range is only that char, because `ce` from there would go to the next word.
+2. **The `cw` rule.** `range_for` calls `on_word`: the char under the cursor is not white space, so
+   `cw` acts like `ce`. `src/core/op_range.rs:change_word_range` computes the range to the end of the
+   word. On the last char of a word, the range is only that char, because `ce` from there would go to
+   the next word.
 3. **Open the step.** `change_range` calls `begin_session` **before** the delete. A session keeps
    the step open until `<Esc>` (see [rope.md](../rope.md) §7). The delete then joins the open step
    (`Document::apply` opens its own step only when none is open).
@@ -130,7 +131,7 @@ sequenceDiagram
 | Step | Code |
 |---|---|
 | the command | `src/commands/edit.rs` (`delete_char` and the other short forms) |
-| range | `src/commands/operators.rs:operate`, `src/commands/operators.rs:motion_range` |
+| range | `src/commands/operators.rs:operate`, `src/core/op_range.rs:motion_range` |
 | action | `src/commands/operators.rs:run_operator` |
 | the only text change | `src/editor/document.rs:apply` |
 | changesets | `src/core/changeset.rs:apply`, `src/core/changeset.rs:invert` |

@@ -15,6 +15,7 @@ pub mod history;
 pub mod indent;
 pub mod line_ending;
 pub mod motion;
+pub mod op_range;
 pub mod position;
 pub mod rect;
 pub mod reflow;

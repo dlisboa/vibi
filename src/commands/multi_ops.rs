@@ -13,11 +13,12 @@
 //!    change. The cursor of the primary range stays primary.
 
 use super::Operator;
-use super::operators::{OpRange, indent_edits, run_operator};
+use super::operators::{indent_edits, run_operator};
 use crate::core::case::{Case, change_case};
 use crate::core::changeset::{Assoc, ChangeSet, Edit};
 use crate::core::cursor::{Cursor, Cursors};
-use crate::core::position::{clamp_normal, indent_end, visible_line};
+use crate::core::op_range::OpRange;
+use crate::core::position::{clamp_normal, indent_end};
 use crate::editor::Editor;
 use crate::editor::mode::Mode;
 use crate::editor::register::{Yank, YankKind};
@@ -216,13 +217,7 @@ fn case(editor: &mut Editor, case: Case, ranges: &[(OpRange, bool)]) {
 
 fn indent(editor: &mut Editor, op: Operator, ranges: &[(OpRange, bool)]) {
     let text = &editor.current().1.text;
-    let mut lines: Vec<usize> = ranges
-        .iter()
-        .flat_map(|(r, _)| {
-            let last = visible_line(text, r.end.saturating_sub(1).max(r.start));
-            text.char_to_line(r.start)..=last
-        })
-        .collect();
+    let mut lines: Vec<usize> = ranges.iter().flat_map(|(r, _)| r.lines(text)).collect();
     lines.dedup();
     let edits = match indent_edits(editor, &lines, op) {
         Ok(edits) => edits,

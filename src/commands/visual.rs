@@ -13,11 +13,12 @@
 use super::Operator;
 use super::insert::begin_insert;
 use super::multi_ops::run_ranges;
-use super::operators::{OpRange, run_operator, yank_text};
+use super::operators::{run_operator, yank_text};
 use crate::command;
 use crate::core::case::{Case, change_case};
 use crate::core::changeset::Edit;
 use crate::core::cursor::{Cursor, Cursors};
+use crate::core::op_range::OpRange;
 use crate::core::position::{clamp_normal, line_end_char};
 use crate::core::selection::{Span, VisualKind, block_columns, selection_spans};
 use crate::core::textobject::TextObject;
