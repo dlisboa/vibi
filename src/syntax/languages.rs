@@ -18,6 +18,7 @@ pub struct LanguageConfig {
     parts: Vec<&'static str>,
     query: OnceLock<Option<Query>>,
     objects: OnceLock<Option<Query>>,
+    indents: OnceLock<Option<Query>>,
     inline: OnceLock<Option<Query>>,
 }
 
@@ -44,6 +45,17 @@ impl LanguageConfig {
     pub fn objects(&self) -> Option<&Query> {
         let init = || Query::new(&self.language, objects_source(self.ids[0])?).ok();
         self.objects.get_or_init(init).as_ref()
+    }
+
+    /// The indent query (`queries/indent/<lang>.scm`, see
+    /// `syntax::indent`), compiled on first use. `None` for a language
+    /// without one.
+    pub fn indents(&self) -> Option<&Query> {
+        let init = || {
+            let source = indent_source(self.ids[0])?.concat();
+            Query::new(&self.language, &source).ok()
+        };
+        self.indents.get_or_init(init).as_ref()
     }
 
     /// The inline grammar of a language that has two layers. Only Markdown
@@ -83,6 +95,7 @@ static LANGUAGES: LazyLock<Vec<LanguageConfig>> = LazyLock::new(|| {
         parts,
         query: OnceLock::new(),
         objects: OnceLock::new(),
+        indents: OnceLock::new(),
         inline: OnceLock::new(),
     };
     sources().into_iter().map(config).collect()
@@ -263,6 +276,28 @@ fn ruby_query() -> &'static str {
     query.strip_prefix(CATCH_ALL).unwrap_or(query)
 }
 
+/// The parts of the indent query of the grammar whose first id is `id`.
+/// JavaScript and TypeScript share a part, and so do JavaScript and TSX.
+pub fn indent_source(id: &str) -> Option<Vec<&'static str>> {
+    const JS: &str = include_str!("queries/indent/javascript.scm");
+    const JSX: &str = include_str!("queries/indent/jsx.scm");
+    const TS: &str = include_str!("queries/indent/typescript.scm");
+    Some(match id {
+        "rust" => vec![include_str!("queries/indent/rust.scm")],
+        "javascript" => vec![JS, JSX],
+        "typescript" => vec![JS, TS],
+        "typescriptreact" => vec![JS, TS, JSX],
+        "go" => vec![include_str!("queries/indent/go.scm")],
+        "c" => vec![include_str!("queries/indent/c.scm")],
+        "lua" => vec![include_str!("queries/indent/lua.scm")],
+        "ruby" => vec![include_str!("queries/indent/ruby.scm")],
+        "shellscript" => vec![include_str!("queries/indent/bash.scm")],
+        "fish" => vec![include_str!("queries/indent/fish.scm")],
+        "html" => vec![include_str!("queries/indent/html.scm")],
+        _ => return None,
+    })
+}
+
 /// The text object query of the grammar whose first id is `id`.
 fn objects_source(id: &str) -> Option<&'static str> {
     Some(match id {
@@ -273,4 +308,21 @@ fn objects_source(id: &str) -> Option<&'static str> {
         "c" => include_str!("queries/c.scm"),
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_indent_query_compiles() {
+        for config in LANGUAGES.iter() {
+            let Some(parts) = indent_source(config.ids[0]) else {
+                continue;
+            };
+            if let Err(e) = Query::new(&config.language, &parts.concat()) {
+                panic!("{}: {e}", config.ids[0]);
+            }
+        }
+    }
 }

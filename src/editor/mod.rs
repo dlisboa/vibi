@@ -8,6 +8,7 @@ pub mod document;
 pub mod editorconfig;
 mod filetype;
 pub mod git;
+pub mod indent;
 pub mod inlay;
 pub mod jumplist;
 pub mod language;

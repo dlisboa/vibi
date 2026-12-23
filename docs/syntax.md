@@ -67,7 +67,7 @@ has a path:
 - the sign column (`Editor::update_sign_columns`), for a buffer that has a file.
 - the language server: `attach` picks the server of the language, and `didOpen` sends it as the
   `languageId` (`app::lsp`).
-- the indent: `indent_rules` and the defaults of `Options::language_indent`
+- the indent: the indent query ([Indent](#indent)), `indent_rules` and the defaults of `Options::language_indent`
   (`Document::effective_tab_width`, `Document::effective_expand_tab`).
 - the comment tokens of `gcc` and `gc` (`commands::comment`), and the Markdown rules of reflow.
 
@@ -77,6 +77,34 @@ The picker preview has no document. `load_preview` calls `detect` with the same 
 vibi sets the language when a file opens (also a new file and `:e` on the current file), and when
 a save gives a buffer its first path (`:w name`, `:wq name`, `:x name`), if the buffer has no
 language yet. Edits do not change it: a `#!` line typed later does not change the language.
+
+## Indent
+
+`=`, `o`, `O` and `<CR>` get the indent from `editor::indent` (ADR
+[0017](adr/0017-tree-sitter-indent.md)). Each language has a query,
+`queries/indent/<lang>.scm`. The captures are in the header of `syntax/indent.rs`.
+
+```text
+line ──▶ Indents::hint ──▶ Keep            a string: no change
+                        ├─▶ Shift{from}     a comment, <script>: move with line `from`
+                        ├─▶ Level{anchor}   the indent of line `anchor`, plus 0 or 1 level
+                        └─▶ None            a syntax error: core::indent bracket rules
+```
+
+For one line, `hint` walks up from the first token of the line. The first node with an indent capture
+that starts on an earlier line gives the anchor. So a line depends on the line that opens its node,
+not on the line above it, and one bad line does not move the lines after it. `=` uses the new indent
+of an anchor that is in the range.
+
+The queries count one level for each line that opens a node: `foo({` adds one level, not two.
+
+For a new line there is no token yet. `Syntax::probe` inserts the line break in a copy of the text,
+with the name `x` if the line is blank, and parses the copy from the old tree. The document does not
+change. If the answer is column 0 and no multi-line statement ends there, vibi uses the bracket
+rules: the text can be an indented fragment.
+
+To add a language, write its query, add it to `languages::indent_source` and add a test to
+`tests/syntax_indent.rs`.
 
 ## Set the filetype
 
