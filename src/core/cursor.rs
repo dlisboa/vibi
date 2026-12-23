@@ -12,6 +12,8 @@
 //! each command that moves or adds cursors. Phase 2C extends it to merge
 //! overlapping selections.
 
+use std::ops::RangeInclusive;
+
 use crate::core::changeset::{Assoc, ChangeSet};
 
 /// One cursor. All fields are char indices or display columns.
@@ -129,6 +131,15 @@ impl Cursors {
     /// Always false: a `Cursors` list is never empty.
     pub fn is_empty(&self) -> bool {
         false
+    }
+
+    /// The lines that `lines_of` gives for each cursor, in order and without
+    /// duplicates.
+    pub fn lines(&self, lines_of: impl Fn(&Cursor) -> RangeInclusive<usize>) -> Vec<usize> {
+        let mut lines: Vec<usize> = self.iter().flat_map(lines_of).collect();
+        lines.sort_unstable();
+        lines.dedup();
+        lines
     }
 
     /// Add a cursor. The primary cursor does not change.
@@ -283,6 +294,12 @@ mod tests {
         let cursors = Cursors::from_positions(&[2, 7, 7], 2);
         assert_eq!(positions(&cursors), vec![2, 7]);
         assert_eq!(cursors.primary().pos, 7);
+    }
+
+    #[test]
+    fn lines_are_sorted_and_unique() {
+        let cursors = Cursors::from_positions(&[4, 5, 1], 0);
+        assert_eq!(cursors.lines(|c| c.pos..=c.pos + 1), vec![1, 2, 4, 5, 6]);
     }
 
     #[test]

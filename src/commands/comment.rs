@@ -85,33 +85,19 @@ fn by_style(doc: &Document, lines: &[usize]) -> Vec<(CommentStyle, Vec<usize>)> 
     groups
 }
 
-/// Sorted, unique 0-based lines covered by `count` lines from each cursor.
+/// The lines of `count` lines from each cursor.
 fn target_lines(text: &Rope, cursors: &Cursors, count: usize) -> Vec<usize> {
     let last = last_line(text);
-    let span = count.saturating_sub(1);
-    let mut lines: Vec<usize> = cursors
-        .iter()
-        .flat_map(|c| {
-            let start = visible_line(text, c.pos);
-            start..=start.saturating_add(span).min(last)
-        })
-        .collect();
-    lines.sort_unstable();
-    lines.dedup();
-    lines
+    cursors.lines(|cursor| {
+        let first = visible_line(text, cursor.pos);
+        first..=first.saturating_add(count.saturating_sub(1)).min(last)
+    })
 }
 
-/// Sorted, unique 0-based lines touched by each visual selection.
+/// The lines that the visual selections touch.
 fn visual_lines(text: &Rope, cursors: &Cursors) -> Vec<usize> {
-    let mut lines: Vec<usize> = cursors
-        .iter()
-        .flat_map(|c| {
-            let a = visible_line(text, c.anchor.unwrap_or(c.pos));
-            let b = visible_line(text, c.pos);
-            a.min(b)..=a.max(b)
-        })
-        .collect();
-    lines.sort_unstable();
-    lines.dedup();
-    lines
+    cursors.lines(|cursor| {
+        let (start, end) = cursor.range();
+        visible_line(text, start)..=visible_line(text, end - 1)
+    })
 }

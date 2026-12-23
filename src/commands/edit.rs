@@ -175,13 +175,10 @@ fn paste_lines(editor: &mut Editor, s: &str, after: bool) {
 pub fn join(editor: &mut Editor, count: usize, raw: bool) {
     let joins = count.max(2) - 1;
     let (view, doc) = editor.current_mut();
-    let mut lines: Vec<usize> = view
-        .cursors
-        .iter()
-        .map(|c| doc.text.char_to_line(c.pos.min(doc.text.len_chars())))
-        .collect();
-    lines.sort_unstable();
-    lines.dedup();
+    let lines = view.cursors.lines(|cursor| {
+        let line = visible_line(&doc.text, cursor.pos);
+        line..=line
+    });
     doc.history.begin_step(&view.cursors);
     // Top down: a join removes `n` line breaks, so each later line moves
     // up by `n`. Positions above the join do not change.
@@ -199,10 +196,8 @@ pub fn join(editor: &mut Editor, count: usize, raw: bool) {
         }
     }
     if !ats.is_empty() {
-        view.cursors = Cursors::single(clamp_normal(&doc.text, ats[0]));
-        for at in &ats[1..] {
-            view.cursors.push(Cursor::at(clamp_normal(&doc.text, *at)));
-        }
+        let positions: Vec<usize> = ats.iter().map(|&at| clamp_normal(&doc.text, at)).collect();
+        view.cursors = Cursors::from_positions(&positions, 0);
     }
     doc.history.end_step(&view.cursors);
 }
