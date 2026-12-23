@@ -1,17 +1,18 @@
 //! Line commenting: `gcc` in normal mode and `gc` in visual mode.
 //!
-//! Toggles comments on the target lines using the document's language
-//! (`Document::language` and `core::comment`). All edits apply as one
-//! changeset, so one `u` undoes the whole toggle.
+//! Toggles comments on the target lines with the language of each block
+//! of lines (`Document::line_language` and `core::comment`). All edits
+//! apply as one changeset, so one `u` undoes the whole toggle.
 
 use ropey::Rope;
 
 use crate::command;
-use crate::core::changeset::ChangeSet;
-use crate::core::comment::{style_for, toggle_lines_edits};
+use crate::core::changeset::{ChangeSet, Edit};
+use crate::core::comment::{CommentStyle, style_for, toggle_lines_edits};
 use crate::core::cursor::{Cursor, Cursors};
 use crate::core::position::{clamp_normal, last_line};
 use crate::editor::Editor;
+use crate::editor::document::Document;
 
 command!(toggle_comment, "Toggle line comment (gcc)", |cx| {
     let (view, doc) = cx.editor.current();
@@ -34,16 +35,19 @@ command!(
 /// mode), place a single cursor on the first non-blank char of the first
 /// line.
 fn toggle_lines(editor: &mut Editor, lines: &[usize], move_to_first: bool) {
-    let style = editor.current().1.language().and_then(style_for);
-    let Some(style) = style else {
+    let groups = by_style(editor.current().1, lines);
+    if groups.is_empty() {
         editor.failed = true;
         return editor.set_error("No comment syntax for this buffer");
-    };
+    }
     let (view, doc) = editor.current_mut();
-    let edits = toggle_lines_edits(&doc.text, lines, style);
+    let mut edits: Vec<Edit> = (groups.iter())
+        .flat_map(|(style, lines)| toggle_lines_edits(&doc.text, lines, *style))
+        .collect();
     if edits.is_empty() {
         return;
     }
+    edits.sort_by_key(|e| e.start);
     let cs = ChangeSet::from_edits(doc.text.len_chars(), edits);
     doc.history.begin_step(&view.cursors);
     doc.apply(cs, &mut view.cursors);
@@ -60,6 +64,27 @@ fn toggle_lines(editor: &mut Editor, lines: &[usize], move_to_first: bool) {
         view.cursors.normalize();
     }
     doc.history.end_step(&view.cursors);
+}
+
+/// `lines` with the comment style of each. A run of adjacent lines is one
+/// block: it takes the style of its first non-blank line, so that a tag
+/// and its body get one kind of comment. Lines without a style are left out.
+fn by_style(doc: &Document, lines: &[usize]) -> Vec<(CommentStyle, Vec<usize>)> {
+    let mut groups: Vec<(CommentStyle, Vec<usize>)> = Vec::new();
+    for run in lines.chunk_by(|a, b| a + 1 == *b) {
+        let blank = |line: &usize| doc.text.line(*line).chars().all(char::is_whitespace);
+        let Some(&first) = run.iter().find(|l| !blank(l)) else {
+            continue;
+        };
+        let Some(style) = doc.line_language(first).and_then(style_for) else {
+            continue;
+        };
+        match groups.iter_mut().find(|(s, _)| *s == style) {
+            Some((_, group)) => group.extend_from_slice(run),
+            None => groups.push((style, run.to_vec())),
+        }
+    }
+    groups
 }
 
 /// Sorted, unique 0-based lines covered by `count` lines from each cursor.

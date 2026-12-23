@@ -99,9 +99,25 @@ has a path:
 - the sign column (`Editor::update_sign_columns`), for a buffer that has a file.
 - the language server: `attach` picks the server of the language, and `didOpen` sends it as the
   `languageId` (`app::lsp`).
-- the indent: `indent_rules` and the defaults of `Options::language_indent`
-  (`Document::effective_tab_width`, `Document::effective_expand_tab`).
-- the comment tokens of `gcc` and `gc` (`commands::comment`), and the Markdown rules of reflow.
+
+Editing commands do not ask for the language of the buffer. A part of the text can be in another
+language, so they ask for the language at a position (`editor::embedded`):
+
+| Function | Answer | Users |
+|---|---|---|
+| `line_language(line)` | the language at the first non-blank char | `gcc`, `gc`, `O`, `=`, `>`, `<`, reflow |
+| `language_before(pos)` | the language of the char before the cursor | `<CR>`, `o`, `<Tab>`, a typed `}` |
+| `language_at(pos)` | the language of the char | the two above |
+
+`Editor::line_indent` and `indent_style` give the indent rules (`indent_rules`) and the indent unit
+of that language. The `.editorconfig` and the indent that vibi detects in the file win over the
+default of the language (`Options::language_indent`), for all parts of the file.
+
+`gcc` takes one comment style for each block of adjacent lines, from its first non-blank line.
+`<script>` and its body then get one kind of comment, and the page stays valid.
+
+The syntax text objects and `]f` search the object queries of all layers. `<C-9>` takes the
+smallest larger node of all layers, so it grows through the script and then into the page.
 
 The picker preview has no document. `load_preview` calls `detect` with the same rules
 (`Config::filetypes`), so the preview and the buffer agree.

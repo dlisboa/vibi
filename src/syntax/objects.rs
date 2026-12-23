@@ -12,10 +12,13 @@
 //!   the last parameter, before it: `fn f(a, b)`, `daa` on `b` gives
 //!   `fn f(a)`.
 
+use std::ops::Range;
+
 use ropey::Rope;
 use tree_sitter::{Node, QueryCursor, StreamingIterator};
 
 use super::Syntax;
+use super::layers::Layer;
 use crate::core::textobject::SyntaxObject;
 use crate::core::widen::SelectionLadder;
 
@@ -25,9 +28,16 @@ fn chars(text: &Rope, node: Node) -> (usize, usize) {
     (text.byte_to_char(r.start), text.byte_to_char(r.end))
 }
 
-/// The ranges of capture `name` in the whole tree, in chars.
+/// The ranges of capture `name` in all layers, in chars.
 fn captures(syntax: &Syntax, text: &Rope, name: &str) -> Vec<(usize, usize)> {
-    let Some(query) = syntax.layers[0].config.objects() else {
+    (syntax.layers.iter())
+        .flat_map(|layer| layer_captures(layer, text, name))
+        .collect()
+}
+
+/// The ranges of capture `name` in one layer.
+fn layer_captures(layer: &Layer, text: &Rope, name: &str) -> Vec<(usize, usize)> {
+    let Some(query) = layer.config.objects() else {
         return Vec::new();
     };
     let Some(index) = query.capture_index_for_name(name) else {
@@ -39,7 +49,7 @@ fn captures(syntax: &Syntax, text: &Rope, name: &str) -> Vec<(usize, usize)> {
             .chunks()
             .map(str::as_bytes)
     };
-    let mut matches = cursor.matches(query, syntax.layers[0].tree.root_node(), provider);
+    let mut matches = cursor.matches(query, layer.tree.root_node(), provider);
     let mut out = Vec::new();
     while let Some(m) = matches.next() {
         out.extend(
@@ -154,17 +164,25 @@ pub struct SyntaxLadder<'a>(pub &'a Syntax);
 impl SelectionLadder for SyntaxLadder<'_> {
     fn expand(&self, text: &Rope, range: (usize, usize)) -> Option<(usize, usize)> {
         let (start, end) = (text.char_to_byte(range.0), text.char_to_byte(range.1));
-        let mut node = self
-            .0
-            .tree()
-            .root_node()
-            .named_descendant_for_byte_range(start, end)?;
-        loop {
-            let r = node.byte_range();
-            if r.start <= start && end <= r.end && r.end - r.start > end - start {
-                return Some(chars(text, node));
-            }
-            node = node.parent()?;
+        // The smallest larger node of any layer that holds the range: a
+        // node of the script first, then the nodes of the page around it.
+        (self.0.layers.iter())
+            .filter(|l| l.contains(start))
+            .filter_map(|l| larger_node(l, start, end))
+            .min_by_key(Range::len)
+            .map(|r| (text.byte_to_char(r.start), text.byte_to_char(r.end)))
+    }
+}
+
+/// The smallest named node of `layer` that strictly contains the bytes.
+fn larger_node(layer: &Layer, start: usize, end: usize) -> Option<Range<usize>> {
+    let root = layer.tree.root_node();
+    let mut node = root.named_descendant_for_byte_range(start, end)?;
+    loop {
+        let r = node.byte_range();
+        if r.start <= start && end <= r.end && r.end - r.start > end - start {
+            return Some(r);
         }
+        node = node.parent()?;
     }
 }

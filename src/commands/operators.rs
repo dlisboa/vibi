@@ -21,12 +21,11 @@ use super::Operator;
 use crate::core::changeset::{ChangeSet, Edit};
 use crate::core::chars::{CharClass, char_class};
 use crate::core::cursor::Cursor;
-use crate::core::indent::{IndentOp, indent_edit, indent_unit, reindent_edits};
+use crate::core::indent::{IndentOp, indent_edit, reindent_edits};
 use crate::core::motion::{Motion, MotionCtx, MotionKind, MotionResult, apply_motion};
 use crate::core::position::{clamp_normal, last_line, line_end_char};
 use crate::core::textobject::TextObject;
 use crate::editor::Editor;
-use crate::editor::language::indent_rules;
 use crate::editor::mode::Mode;
 use crate::editor::register::{Yank, YankKind};
 
@@ -344,38 +343,41 @@ pub fn reindent_lines(editor: &mut Editor, range: OpRange) {
 /// touches, in one changeset. Empty lines stay empty. The cursor goes to
 /// the first non-blank char of the first line.
 fn indent_range(editor: &mut Editor, op: Operator, range: OpRange) {
-    let doc = editor.current().1;
-    let tab = editor.doc_indent_width(doc);
-    let unit = indent_unit(editor.doc_expand_tab(doc), tab);
-    let rules = indent_rules(doc.language());
-    let op = match op {
-        Operator::Indent => IndentOp::Indent,
-        Operator::Dedent => IndentOp::Dedent,
-        _ => IndentOp::Reindent,
-    };
-    let (view, doc) = editor.current_mut();
-    let text = &doc.text;
+    let text = &editor.current().1.text;
     let first = text.char_to_line(range.start);
     let last = text
         .char_to_line(range.end.saturating_sub(1).max(range.start))
         .min(last_line(text));
     let lines: Vec<usize> = (first..=last).collect();
-    let edits: Vec<Edit> = if op == IndentOp::Reindent {
-        reindent_edits(text, &lines, &unit, tab, rules)
-    } else {
-        lines
-            .iter()
-            .filter_map(|&line| indent_edit(text, line, op, &unit, tab, ""))
-            .collect()
-    };
+    let edits = indent_edits(editor, &lines, op);
+    let (view, doc) = editor.current_mut();
     if !edits.is_empty() {
         doc.apply(
-            ChangeSet::from_edits(text.len_chars(), edits),
+            ChangeSet::from_edits(doc.text.len_chars(), edits),
             &mut view.cursors,
         );
     }
     let pos = super::first_non_blank_at(&doc.text, doc.text.line_to_char(first));
     *view.cursors.primary_mut() = Cursor::at(pos);
+}
+
+/// The edits of `>`, `<` or `=` on `lines`. Each line indents by the rules
+/// of its own language.
+pub(super) fn indent_edits(editor: &Editor, lines: &[usize], op: Operator) -> Vec<Edit> {
+    let doc = editor.current().1;
+    let style = |line| editor.line_indent(doc, line);
+    let op = match op {
+        Operator::Indent => IndentOp::Indent,
+        Operator::Dedent => IndentOp::Dedent,
+        _ => return reindent_edits(&doc.text, lines, style),
+    };
+    lines
+        .iter()
+        .filter_map(|&line| {
+            let own = style(line);
+            indent_edit(&doc.text, line, op, &own.unit, own.tab, "")
+        })
+        .collect()
 }
 
 /// `!{motion}`: open the command line with the lines as the range, as vi
@@ -502,7 +504,7 @@ pub fn reflow_lines(editor: &mut Editor, first: usize, last: usize, width: Optio
     let cfg = crate::core::reflow::ReflowConfig {
         width: max_width,
         tab_width,
-        markdown: doc.language() == Some("markdown"),
+        markdown: doc.line_language(first) == Some("markdown"),
     };
     let start = doc.text.line_to_char(first);
     let end = line_end_char(&doc.text, last);

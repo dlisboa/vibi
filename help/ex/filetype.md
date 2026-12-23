@@ -7,6 +7,11 @@ filetype selects the syntax colors, the tree for |<C-9>| and |<C-0>|,
 the syntax text objects, the indent defaults, the comment tokens of
 |gcc| and the language server. Other buffers do not change.
 
+Parts of a file can be in another language: `<script>` in HTML, a fence
+in Markdown. vibi finds them itself. Comments, indent and the syntax text
+objects use the language at the cursor. The language server and the
+statusline use the filetype of the buffer.
+
 - `:filetype`: show the filetype, as `filetype=yaml`
 - `:filetype {id}`: set it. `<Tab>` completes the ids
 - `:filetype detect`: remove the override and detect it again

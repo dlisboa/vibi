@@ -312,7 +312,7 @@ fn reflow(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
     } else {
         let line = super::cursor_line(editor);
         let doc = editor.current().1;
-        let markdown = doc.language() == Some("markdown");
+        let markdown = doc.line_language(line) == Some("markdown");
         let Some(bounds) = crate::core::reflow::paragraph_bounds(&doc.text, line, markdown) else {
             return Ok(());
         };
