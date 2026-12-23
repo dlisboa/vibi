@@ -20,6 +20,7 @@
 
 use ropey::Rope;
 
+use super::bracket::{closer, opener, unmatched};
 use super::chars::is_word;
 use super::position::{char_to_pos, line_bounds};
 
@@ -33,26 +34,6 @@ pub enum Act {
     Pair(char),
     /// Insert nothing; move the cursor this many chars right.
     Jump(usize),
-}
-
-/// The closing char of an opening bracket.
-fn closer(open: char) -> Option<char> {
-    Some(match open {
-        '(' => ')',
-        '[' => ']',
-        '{' => '}',
-        _ => return None,
-    })
-}
-
-/// The opening char of a closing bracket.
-fn opener(close: char) -> Option<char> {
-    Some(match close {
-        ')' => '(',
-        ']' => '[',
-        '}' => '{',
-        _ => return None,
-    })
 }
 
 fn is_quote(c: char) -> bool {
@@ -90,17 +71,23 @@ impl Line {
         }
     }
 
-    /// The chars before the cursor, nearest first, with their escape flag.
-    fn before(&self) -> impl Iterator<Item = (char, bool)> + '_ {
-        (0..self.at).rev().map(|i| (self.chars[i], self.escaped[i]))
+    /// The chars before the cursor, nearest first. See `unescaped`.
+    fn before(&self) -> impl Iterator<Item = char> {
+        (0..self.at).rev().map(|i| self.unescaped(i))
     }
 
-    /// The chars from the cursor on, with their escape flag.
-    fn after(&self) -> impl Iterator<Item = (char, bool)> + '_ {
-        (self.at..self.chars.len()).map(|i| (self.chars[i], self.escaped[i]))
+    /// The chars from the cursor on. See `unescaped`.
+    fn after(&self) -> impl Iterator<Item = char> {
+        (self.at..self.chars.len()).map(|i| self.unescaped(i))
     }
 
-    /// The char before the cursor.
+    /// Char `i`, or a backslash if char `i` is escaped. So an escaped
+    /// bracket or quote never looks like one.
+    fn unescaped(&self, i: usize) -> char {
+        if self.escaped[i] { '\\' } else { self.chars[i] }
+    }
+
+    /// The char before the cursor, also if it is escaped.
     fn prev(&self) -> Option<char> {
         self.at.checked_sub(1).map(|i| self.chars[i])
     }
@@ -140,47 +127,17 @@ pub fn decide(text: &Rope, pos: usize, c: char) -> Act {
     Act::Plain
 }
 
-/// `c` closes `open`: jump if the pair is open on this line.
-fn jump_closer(line: &Line, open: char, c: char) -> Act {
-    let mut depth = 0usize;
-    let mut opened = false;
-    for (b, escaped) in line.before() {
-        if escaped {
-            continue;
-        }
-        if b == c {
-            depth += 1;
-        } else if b == open {
-            if depth == 0 {
-                opened = true;
-                break;
-            }
-            depth -= 1;
-        }
-    }
-    if !opened {
+/// `close` closes `open`: jump if the pair is open on this line.
+fn jump_closer(line: &Line, open: char, close: char) -> Act {
+    if unmatched(line.before(), open, close).is_none() {
         return Act::Plain;
     }
-    depth = 0;
-    for (i, (a, escaped)) in line.after().enumerate() {
-        if escaped {
-            continue;
-        }
-        if a == open {
-            depth += 1;
-        } else if a == c {
-            if depth == 0 {
-                return Act::Jump(i + 1);
-            }
-            depth -= 1;
-        }
-    }
-    Act::Plain
+    unmatched(line.after(), close, open).map_or(Act::Plain, |i| Act::Jump(i + 1))
 }
 
 fn quote(line: &Line, q: char) -> Act {
-    let inside = line.before().filter(|&(c, e)| c == q && !e).count() % 2 == 1;
-    if inside && let Some(i) = line.after().position(|(a, e)| a == q && !e) {
+    let inside = line.before().filter(|&c| c == q).count() % 2 == 1;
+    if inside && let Some(i) = line.after().position(|c| c == q) {
         return Act::Jump(i + 1);
     }
     let prev = line.prev();
@@ -198,13 +155,10 @@ fn quote(line: &Line, q: char) -> Act {
 /// escaped opening char, as in `\(|)`, is not a pair.
 pub fn between_pair(text: &Rope, pos: usize) -> bool {
     let line = Line::new(text, pos);
-    let Some((o, escaped)) = line.before().next() else {
+    let (Some(open), Some(close)) = (line.before().next(), line.next()) else {
         return false;
     };
-    !escaped
-        && line
-            .next()
-            .is_some_and(|c| closer(o) == Some(c) || (is_quote(o) && o == c))
+    closer(open) == Some(close) || (is_quote(open) && open == close)
 }
 
 #[cfg(test)]

@@ -424,7 +424,8 @@ a line that ends inside the block gets the text at its end.
 
 ## 6. Text objects
 
-Code: `src/core/textobject.rs`.
+Code: `src/core/textobject.rs`. The scan for the partner of a bracket is in `src/core/bracket.rs`:
+the text objects, `%`, the auto pairs and the indent rules use it.
 
 A text object is a region around the cursor. In the keymaps it is an `Action::TextObject { obj,
 inner }` under `i` (inner) and `a` (around), in the operator-pending and visual maps only. `Pending`

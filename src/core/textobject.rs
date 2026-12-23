@@ -24,6 +24,7 @@ use std::ops::Range;
 
 use ropey::Rope;
 
+use crate::core::bracket::{find_close, find_open};
 use crate::core::chars::{CharClass, char_class, is_word};
 use crate::core::position::{
     indent_end, last_line, line_bounds, line_end_char, line_len_no_eol, next_line_start,
@@ -329,54 +330,16 @@ fn enclosing_pair(
     close: char,
     count: usize,
 ) -> Option<(usize, usize)> {
-    let mut from = pos;
-    let mut found = None;
-    for _ in 0..count {
-        let o = if text.char(from) == open && found.is_none() {
-            from
-        } else {
-            find_open(text, from, open, close)?
-        };
-        let c = find_close(text, o, open, close)?;
-        found = Some((o, c));
-        from = o;
+    let mut o = if text.char(pos) == open {
+        pos
+    } else {
+        find_open(text, pos, open, close)?
+    };
+    for _ in 1..count {
+        o = find_open(text, o, open, close)?;
     }
-    found
-}
-
-/// The unmatched `open` before `pos`.
-fn find_open(text: &Rope, pos: usize, open: char, close: char) -> Option<usize> {
-    let mut depth = 0usize;
-    let mut i = pos;
-    if text.char(i) == close {
-        depth = 0;
-    }
-    while i > 0 {
-        i -= 1;
-        match text.char(i) {
-            c if c == close => depth += 1,
-            c if c == open && depth == 0 => return Some(i),
-            c if c == open => depth -= 1,
-            _ => {}
-        }
-    }
-    None
-}
-
-/// The `close` that matches the `open` at `o`.
-fn find_close(text: &Rope, o: usize, open: char, close: char) -> Option<usize> {
-    let mut depth = 0usize;
-    for (i, c) in text.chars_at(o + 1).enumerate() {
-        if c == open {
-            depth += 1;
-        } else if c == close {
-            if depth == 0 {
-                return Some(o + 1 + i);
-            }
-            depth -= 1;
-        }
-    }
-    None
+    // If a pair on the way out has no close, no pair around it has one.
+    Some((o, find_close(text, o, open, close)?))
 }
 
 /// The first `open` after `pos` on its line, and its match.
@@ -395,20 +358,10 @@ fn quote(text: &Rope, pos: usize, q: char, inner: bool) -> Option<(usize, usize)
         .clone()
         .filter(|&i| text.char(i) == q && (i == line.start || text.char(i - 1) != '\\'))
         .collect();
-    let (o, c) = quotes
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|&[o, c]| (o, c))
-        .find(|&(o, c)| o <= pos && pos <= c)
-        .or_else(|| {
-            quotes
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|&[o, c]| (o, c))
-                .find(|&(o, _)| o > pos)
-        })?;
+    // The first pair that does not end before `pos`: it holds `pos`, or it
+    // is the next one.
+    let (pairs, _) = quotes.as_chunks::<2>();
+    let &[o, c] = pairs.iter().find(|&&[_, c]| pos <= c)?;
     if inner {
         return Some((o + 1, c));
     }

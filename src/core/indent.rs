@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 
 use ropey::Rope;
 
+use crate::core::bracket::{closer, opener};
 use crate::core::changeset::Edit;
 use crate::core::chars::is_blank;
 use crate::core::comment::{
@@ -416,19 +417,15 @@ fn matching_opener_line(
     for l in (floor..line).rev() {
         let code = strip_code(&line_text(text, l), rules);
         for c in code.chars().rev() {
-            match c {
-                '}' | ')' | ']' => need.push(c),
-                '{' | '(' | '[' => {
-                    if need.last().copied() == Some(matching_close(c)) {
-                        need.pop();
-                        if need.is_empty() {
-                            return Some(l);
-                        }
-                    } else {
-                        return None;
-                    }
+            if opener(c).is_some() {
+                need.push(c);
+            } else if let Some(close) = closer(c) {
+                if need.pop() != Some(close) {
+                    return None;
                 }
-                _ => {}
+                if need.is_empty() {
+                    return Some(l);
+                }
             }
         }
     }
@@ -438,13 +435,8 @@ fn matching_opener_line(
 /// True if `before` ends with an opening bracket and `after` starts with its
 /// matching closing bracket.
 fn between_matching_brackets(before: &str, after: &str) -> bool {
-    let Some(open) = before.trim_end().chars().last() else {
-        return false;
-    };
-    let Some(close) = after.trim_start().chars().next() else {
-        return false;
-    };
-    matches!((open, close), ('{', '}') | ('(', ')') | ('[', ']'))
+    let close = before.trim_end().chars().last().and_then(closer);
+    close.is_some() && close == after.trim_start().chars().next()
 }
 
 /// True if `line` opens a new indentation level.
@@ -636,15 +628,6 @@ fn dedent_width(blanks: &str, tab: usize) -> usize {
         .take(tab.max(1))
         .take_while(|&c| c == ' ')
         .count()
-}
-
-fn matching_close(open: char) -> char {
-    match open {
-        '{' => '}',
-        '(' => ')',
-        '[' => ']',
-        _ => '\0',
-    }
 }
 
 fn indent_of(text: &Rope, line: usize, computed: &BTreeMap<usize, String>) -> String {

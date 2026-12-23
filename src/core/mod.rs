@@ -2,6 +2,7 @@
 //! the rest of vibi. See `docs/text-model.md` and `docs/rope.md`.
 
 pub mod autopair;
+pub mod bracket;
 pub mod case;
 pub mod changeset;
 pub mod chars;
