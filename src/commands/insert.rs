@@ -13,7 +13,7 @@ use super::{Context, first_non_blank_at};
 use crate::command;
 use crate::core::autopair::{self, Act};
 use crate::core::changeset::Edit;
-use crate::core::chars::{CharClass, char_class};
+use crate::core::chars::{CharClass, char_class, run_start};
 use crate::core::comment::{self, CommentAction};
 use crate::core::cursor::Cursor;
 use crate::core::indent::{self, IndentRules};
@@ -421,44 +421,49 @@ fn open_prefix(doc: &Document, line: usize, below: bool, unit: &str, rules: Inde
     })
 }
 
+/// What `<CR>` does at one cursor.
+struct Newline {
+    edit: Edit,
+    /// The number of inserted chars that stay after the cursor.
+    chars_after: usize,
+    /// The text that a count types again (`InsertSession::typed`).
+    typed: String,
+}
+
 /// `<CR>` in insert mode: continue or strip comments, expand bracket pairs
 /// (`{|}`), or indent after block openers at each cursor.
 fn do_newline(editor: &mut Editor) {
     let (view, doc) = editor.current();
-    let primary_idx = view.cursors.primary_index();
-    let planned: Vec<(Edit, usize, String)> = view
-        .cursors
-        .iter()
-        .map(|c| {
-            let pos = c.pos.min(doc.text.len_chars());
-            let style = editor.indent_style(doc, doc.language_before(pos));
-            newline_plan(doc, pos, &style.unit, style.rules)
-        })
-        .collect();
-    let typed = planned.get(primary_idx).map(|p| p.2.clone());
-    let backs: Vec<usize> = planned.iter().map(|p| p.1).collect();
-    let mut edits: Vec<Edit> = planned.into_iter().map(|p| p.0).collect();
-    edits.sort_by_key(|e| e.start);
-    edits.dedup_by(|later, earlier| later.start < earlier.end);
+    let newline = |cursor: &Cursor| {
+        let pos = cursor.pos.min(doc.text.len_chars());
+        let style = editor.indent_style(doc, doc.language_before(pos));
+        newline_at(doc, pos, &style.unit, style.rules)
+    };
+    let newlines: Vec<Newline> = view.cursors.iter().map(newline).collect();
+    let typed = newlines[view.cursors.primary_index()].typed.clone();
+    let chars_after: Vec<usize> = newlines.iter().map(|n| n.chars_after).collect();
+    let edits = without_overlaps(newlines.into_iter().map(|n| n.edit).collect());
     let (view, doc) = editor.current_mut();
     doc.apply_edits(edits, &mut view.cursors);
-    for (cursor, back) in view.cursors.iter_mut().zip(backs) {
-        cursor.pos = cursor.pos.saturating_sub(back);
+    for (cursor, chars_after) in view.cursors.iter_mut().zip(chars_after) {
+        cursor.pos = cursor.pos.saturating_sub(chars_after);
         cursor.want_col = None;
     }
-    if let (Some(session), Some(typed)) = (editor.insert.as_mut(), typed) {
+    if let Some(session) = editor.insert.as_mut() {
         session.typed.push_str(&typed);
     }
     keep_cursor_line_real(editor);
 }
 
-/// Build `(edit, cursor_back, session_text)` for `<CR>` at `pos`.
-fn newline_plan(
-    doc: &Document,
-    pos: usize,
-    unit: &str,
-    rules: IndentRules,
-) -> (Edit, usize, String) {
+/// `edits` in order, without the ones that overlap the one before.
+fn without_overlaps(mut edits: Vec<Edit>) -> Vec<Edit> {
+    edits.sort_by_key(|e| e.start);
+    edits.dedup_by(|later, earlier| later.start < earlier.end);
+    edits
+}
+
+/// The `<CR>` at `pos`.
+fn newline_at(doc: &Document, pos: usize, unit: &str, rules: IndentRules) -> Newline {
     if !doc.is_in_string(pos)
         && let Some(action) = comment::on_newline(&doc.text, pos, rules.comments)
     {
@@ -467,8 +472,12 @@ fn newline_plan(
                 start,
                 end,
                 replacement,
-            } => (Edit::replace(start..end, replacement), 0, String::new()),
-            CommentAction::Continue { prefix, tail } => newline_edit(pos, &prefix, tail.as_deref()),
+            } => Newline {
+                edit: Edit::replace(start..end, replacement),
+                chars_after: 0,
+                typed: String::new(),
+            },
+            CommentAction::Continue { prefix, tail } => insert_break(pos, &prefix, tail.as_deref()),
         };
     }
     let (mut prefix, tail) = indent::newline_indent(&doc.text, pos, unit, rules);
@@ -478,18 +487,18 @@ fn newline_plan(
     {
         prefix = tree;
     }
-    newline_edit(pos, &prefix, tail.as_deref())
+    insert_break(pos, &prefix, tail.as_deref())
 }
 
-/// Build the insert edit for `\n{prefix}` with optional `tail` after the cursor.
-fn newline_edit(pos: usize, prefix: &str, tail: Option<&str>) -> (Edit, usize, String) {
-    let head = format!("\n{prefix}");
-    let back = tail.map_or(0, |t| t.chars().count());
-    let full = match tail {
-        Some(t) => format!("{head}{t}"),
-        None => head.clone(),
-    };
-    (Edit::insert(pos, full), back, head)
+/// Insert `\n{prefix}` at `pos`, with `tail` after the cursor.
+fn insert_break(pos: usize, prefix: &str, tail: Option<&str>) -> Newline {
+    let typed = format!("\n{prefix}");
+    let tail = tail.unwrap_or_default();
+    Newline {
+        edit: Edit::insert(pos, format!("{typed}{tail}")),
+        chars_after: tail.chars().count(),
+        typed,
+    }
 }
 
 /// The start of the word before `pos` for `<C-w>`: skip blanks, then one
@@ -500,14 +509,11 @@ fn word_start_before(text: &ropey::Rope, pos: usize) -> usize {
         return pos.saturating_sub(1);
     }
     let mut p = pos;
-    while p > line_start && matches!(char_class(text.char(p - 1), false), CharClass::Space) {
+    while p > line_start && char_class(text.char(p - 1), false) == CharClass::Space {
         p -= 1;
     }
     if p > line_start {
-        let class = char_class(text.char(p - 1), false);
-        while p > line_start && char_class(text.char(p - 1), false) == class {
-            p -= 1;
-        }
+        p = run_start(text, p - 1, line_start, false);
     }
     p
 }
@@ -517,13 +523,12 @@ fn word_start_before(text: &ropey::Rope, pos: usize) -> usize {
 /// primary cursor is added to the insert session.
 fn edit_each(editor: &mut Editor, edit: impl Fn(&ropey::Rope, usize) -> Option<Edit>) {
     let (view, doc) = editor.current_mut();
-    let mut edits: Vec<Edit> = view
+    let edits: Vec<Edit> = view
         .cursors
         .iter()
         .filter_map(|c| edit(&doc.text, c.pos.min(doc.text.len_chars())))
         .collect();
-    edits.sort_by_key(|e| e.start);
-    edits.dedup_by(|later, earlier| later.start < earlier.end);
+    let edits = without_overlaps(edits);
     let typed = edit(&doc.text, view.cursors.primary().pos).and_then(|e| e.text);
     if edits.is_empty() {
         return;
