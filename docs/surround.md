@@ -63,12 +63,15 @@ Because the char is in the `Resolved` command, `.` repeats the surround with the
 
 ## Edits
 
-Each command builds one changeset for all cursors (`Document::apply_edits_and_map`), so it is one undo step.
-`ds` and `cs` look up the delimiters at each cursor, sort them and drop duplicates. If one cursor
-has no delimiters, nothing changes. The cursors go to the start of each open delimiter.
+All the commands replace delimiters (`surround::replace`). `ds` and `cs` look up the delimiters at
+each cursor, sort them and drop duplicates. If one cursor has no delimiters, nothing changes. `s`
+and `S` replace empty delimiters at the two ends of each range.
+
+The edits of all cursors are one changeset, so each command is one undo step. The cursors go to the
+start of each open delimiter.
 
 ## The tag prompt
 
-With `t`, the command stores its ranges in `Editor::surround_request` and opens the command line
-with the prefix `<`. `<CR>` calls `surround::submit_tag`; `<Esc>` drops the request. The prompt has
-no history. `.` does not repeat a tag surround (see [known-issues.md](known-issues.md)).
+With `t`, the command stores its delimiters in `Editor::surround_request` and opens the command
+line with the prefix `<`. `<CR>` calls `surround::submit_tag`; `<Esc>` drops the request. The prompt
+has no history. `.` does not repeat a tag surround (see [known-issues.md](known-issues.md)).

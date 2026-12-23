@@ -30,6 +30,7 @@ use crate::config::Config;
 use crate::core::motion::CharSearch;
 use crate::core::rect::Rect;
 use crate::core::search::Pattern;
+use crate::core::surround::Delimiters;
 use document::{DocId, Document};
 pub use jumplist::Jump;
 use layout::{Dir, Layout};
@@ -93,15 +94,6 @@ pub struct ConfirmState {
     pub index: usize,
     /// The answer for each match: true to replace it.
     pub accepted: Vec<bool>,
-}
-
-/// A surround that waits for the tag name from the prompt.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SurroundRequest {
-    /// Add the tags around each range.
-    Add(Vec<(usize, usize)>),
-    /// Replace each pair of delimiters with the tags.
-    Replace(Vec<crate::core::surround::Delimiters>),
 }
 
 /// What the language servers are busy with, for the spinner in the status
@@ -311,8 +303,9 @@ pub struct Editor {
     /// The char argument of the command that runs now, for example the
     /// delimiter of `siw)`.
     pub op_char: Option<char>,
-    /// A surround that waits for the tag prompt (`siwt`, `cs"t`).
-    pub surround_request: Option<SurroundRequest>,
+    /// The delimiters that the tag from the prompt replaces (`siwt`,
+    /// `cs"t`). To add a tag, they are empty.
+    pub surround_request: Option<Vec<Delimiters>>,
     /// The macro being recorded: the register, and the keys in notation.
     pub recording: Option<(char, String)>,
     /// Set when a motion or an operator fails. A macro stops then.
