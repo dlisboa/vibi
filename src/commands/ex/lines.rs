@@ -261,17 +261,9 @@ fn copy_lines(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
 
 fn join(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
     let LineRange { start, end } = args.lines(editor);
-    let count = (end - start + 1).max(2);
     let (view, doc) = editor.current_mut();
     *view.cursors.primary_mut() = Cursor::at(doc.text.line_to_char(start));
-    let mut cx = crate::commands::Context {
-        editor,
-        count: Some(count),
-        register: None,
-        char_arg: None,
-        char_arg2: None,
-    };
-    (crate::commands::edit::join_lines.run)(&mut cx);
+    crate::commands::edit::join(editor, end - start + 1, false);
     Ok(())
 }
 

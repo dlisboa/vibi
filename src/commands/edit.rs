@@ -75,7 +75,7 @@ command!(
     join_lines,
     "Join the line below to this line, with one space",
     |cx| {
-        join(cx.editor, cx.count_or(2).max(2) - 1, false);
+        join(cx.editor, cx.count_or(2), false);
     }
 );
 
@@ -172,9 +172,10 @@ fn paste_lines(editor: &mut Editor, s: &str, after: bool) {
     *view.cursors.primary_mut() = Cursor::at(pos);
 }
 
-/// `J` (or `gJ` if `raw`): join `joins` times, in one undo step. Fail on
-/// the last line.
-fn join(editor: &mut Editor, joins: usize, raw: bool) {
+/// `J` (or `gJ` if `raw`): join `count` lines at each cursor, 2 or more, in
+/// one undo step. Do nothing on the last line.
+pub fn join(editor: &mut Editor, count: usize, raw: bool) {
+    let joins = count.max(2) - 1;
     let (view, doc) = editor.current_mut();
     let mut lines: Vec<usize> = view
         .cursors
@@ -338,7 +339,7 @@ command!(
     join_lines_raw,
     "Join the line below to this line, with no space change (gJ)",
     |cx| {
-        join(cx.editor, cx.count_or(2).max(2) - 1, true);
+        join(cx.editor, cx.count_or(2), true);
     }
 );
 

@@ -11,6 +11,7 @@
 //! text appears on all lines at once.
 
 use super::Operator;
+use super::edit::join;
 use super::insert::begin_insert;
 use super::operators::{run_operator, yank_text};
 use crate::command;
@@ -117,24 +118,12 @@ command!(
 );
 
 command!(visual_join, "Join the selected lines", |cx| {
-    let (_, spans) = take_selection(cx.editor);
-    let text = &cx.editor.current().1.text;
-    let (first, last) = match (spans.first(), spans.last()) {
-        (Some(a), Some(b)) => (
-            text.char_to_line(a.start),
-            text.char_to_line(b.end.saturating_sub(1).max(b.start)),
-        ),
-        _ => return,
-    };
-    set_cursor(cx.editor, cx.editor.current().1.text.line_to_char(first));
-    let mut cx2 = super::Context {
-        editor: cx.editor,
-        count: Some((last - first + 1).max(2)),
-        register: None,
-        char_arg: None,
-        char_arg2: None,
-    };
-    (super::edit::join_lines.run)(&mut cx2);
+    if let Some(range) = take_lines(cx.editor) {
+        let text = &cx.editor.current().1.text;
+        let lines = range.lines(text);
+        set_cursor(cx.editor, text.line_to_char(*lines.start()));
+        join(cx.editor, lines.count(), false);
+    }
 });
 
 command!(
@@ -149,14 +138,7 @@ command!(
             return;
         };
         let (view, doc) = cx.editor.current_mut();
-        let old = yank_text(
-            &doc.text,
-            OpRange {
-                start: span.start,
-                end: span.end,
-                linewise: kind == VisualKind::Line,
-            },
-        );
+        let old = yank_text(&doc.text, span_range(span, kind));
         let end = span.start + yank.text.chars().count().max(1) - 1;
         doc.apply_edits(
             [Edit::replace(span.start..span.end, yank.text)],
@@ -218,21 +200,47 @@ pub fn exit(editor: &mut Editor) {
     editor.mode = Mode::Normal;
 }
 
-/// The selection of the primary cursor, then leave visual mode.
-fn take_selection(editor: &mut Editor) -> (VisualKind, Vec<Span>) {
-    let kind = match editor.mode {
+/// The kind of the selection. Outside the visual modes, `Char`.
+fn visual_kind(editor: &Editor) -> VisualKind {
+    match editor.mode {
         Mode::Visual(kind) => kind,
         _ => VisualKind::Char,
-    };
+    }
+}
+
+/// The selection of the primary cursor, then leave visual mode.
+fn take_selection(editor: &mut Editor) -> (VisualKind, Vec<Span>) {
+    let kind = visual_kind(editor);
     let (view, doc) = editor.current();
-    let tab = doc.effective_tab_width(&editor.config.options);
+    let tab = editor.doc_tab_width(doc);
     let spans = selection_spans(&doc.text, view.cursors.primary(), kind, tab);
     exit(editor);
     (kind, spans)
 }
 
-/// Run an operator on the selection.
-/// A char or line selection: one range for each cursor.
+/// The lines from the first to the last span of the primary selection, as
+/// one range. Then leave visual mode.
+fn take_lines(editor: &mut Editor) -> Option<OpRange> {
+    let (_, spans) = take_selection(editor);
+    let start = spans.first()?.start;
+    Some(OpRange {
+        start,
+        end: spans.last()?.end.max(start + 1),
+        linewise: true,
+    })
+}
+
+/// The range of an operator for one span of a selection.
+fn span_range(span: Span, kind: VisualKind) -> OpRange {
+    OpRange {
+        start: span.start,
+        end: span.end,
+        linewise: kind == VisualKind::Line,
+    }
+}
+
+/// Run an operator on the selection. A char or line selection gives one
+/// range for each cursor.
 fn operator(editor: &mut Editor, op: Operator) {
     if editor.mode == Mode::Visual(VisualKind::Block) {
         let (_, spans) = take_selection(editor);
@@ -245,32 +253,18 @@ fn operator(editor: &mut Editor, op: Operator) {
 
 /// The range of each cursor's selection.
 pub(super) fn selection_ranges(editor: &Editor) -> OpRanges {
-    let kind = match editor.mode {
-        Mode::Visual(kind) => kind,
-        _ => VisualKind::Char,
-    };
+    let kind = visual_kind(editor);
     let (view, doc) = editor.current();
-    let tab = doc.effective_tab_width(&editor.config.options);
+    let tab = editor.doc_tab_width(doc);
     OpRanges::of_cursors(&view.cursors, |cursor| {
         let spans = selection_spans(&doc.text, cursor, kind, tab);
-        spans.first().map(|span| OpRange {
-            start: span.start,
-            end: span.end,
-            linewise: kind == VisualKind::Line,
-        })
+        spans.first().map(|span| span_range(*span, kind))
     })
 }
 
-/// An operator that always acts on whole lines (`>`, `<`, `=`): the
-/// lines from the first to the last span.
+/// An operator that always acts on whole lines (`>`, `<`, `=`, `gq`).
 fn lines_operator(editor: &mut Editor, op: Operator) {
-    let (_, spans) = take_selection(editor);
-    if let (Some(first), Some(last)) = (spans.first(), spans.last()) {
-        let range = OpRange {
-            start: first.start,
-            end: last.end.max(first.start + 1),
-            linewise: true,
-        };
+    if let Some(range) = take_lines(editor) {
         run_operator(editor, op, OpRanges::single(range));
     }
 }
@@ -283,25 +277,28 @@ fn block_operator(editor: &mut Editor, op: Operator, spans: &[Span]) {
     if let Some(kind) = op.yank_kind() {
         store_block(editor, kind, spans);
     }
-    let (view, doc) = editor.current_mut();
-    if op == Operator::Change {
-        doc.history.begin_step(&view.cursors);
-    }
     let mut case = |case| edit_spans(editor, spans, |old| Some(change_case(old, case)));
     match op {
         Operator::Lower => case(Case::Lower),
         Operator::Upper => case(Case::Upper),
         Operator::ToggleCase => case(Case::Toggle),
-        Operator::Delete | Operator::Change => edit_spans(editor, spans, |_| None),
+        Operator::Delete => edit_spans(editor, spans, |_| None),
+        Operator::Change => return change_block(editor, spans),
         _ => {}
     }
-    if op == Operator::Change {
-        insert_at_columns(editor, &spans.iter().map(|s| s.start).collect::<Vec<_>>());
-        let (view, doc) = editor.current_mut();
-        doc.history.end_step(&view.cursors);
-    } else {
-        set_cursor(editor, top);
-    }
+    set_cursor(editor, top);
+}
+
+/// Block `c`: delete the block and start insert mode on each line, in one
+/// undo step.
+fn change_block(editor: &mut Editor, spans: &[Span]) {
+    let (view, doc) = editor.current_mut();
+    doc.history.begin_step(&view.cursors);
+    edit_spans(editor, spans, |_| None);
+    let starts: Vec<usize> = spans.iter().map(|s| s.start).collect();
+    insert_at_columns(editor, &starts);
+    let (view, doc) = editor.current_mut();
+    doc.history.end_step(&view.cursors);
 }
 
 /// Store the text of a block in the register: one line per span.
@@ -339,7 +336,7 @@ fn edit_spans(editor: &mut Editor, spans: &[Span], f: impl Fn(&str) -> Option<St
 /// the end of a line that ends inside the block.
 fn block_cursors(editor: &mut Editor, append: bool) {
     let (view, doc) = editor.current();
-    let tab = doc.effective_tab_width(&editor.config.options);
+    let tab = editor.doc_tab_width(doc);
     let cursor = *view.cursors.primary();
     let text = &doc.text;
     let anchor = cursor.anchor.unwrap_or(cursor.pos);
