@@ -580,7 +580,7 @@ window as in vim. Thus `<C-o>` in a help window can go back to the file window.
 | `~` | Toggle the case of count chars and move right. |
 | `g~` `gu` `gU` | Case operators. `g~~`, `guu`, `gUU` (and `g~g~` …) act on lines: for a two-key operator, its last key repeated also means "whole lines". |
 | `>` `<` | Indent operators, always linewise. `>>` and `<<` act on lines. One level is `tab_width` spaces (`expand_tab`) or a tab. Empty lines stay empty. |
-| `=` | Reindent operator. With a language server that can format a range, it formats the lines (`textDocument/rangeFormatting`). Else `core::indent::reindent_edits` indents each line by matching brackets, block openers and block comments. It does not change Python, YAML, Markdown or HTML (`editor::indent`). |
+| `=` | Reindent operator. With a language server that can format a range, it formats the lines (`textDocument/rangeFormatting`). Else `editor::indent::reindent` indents each line from the indent query, or by bracket rules ([syntax.md](syntax.md#indent)). |
 | `gq` | Format operator (`gq{motion}`, `gqq`, visual `gq`). With a language server that can format a range, it formats the lines. Else it reflows prose, comments, blockquotes and lists to `text_width` (or 80) via `src/core/reflow.rs:reflow_text`. |
 | `gJ` | Join without changing spaces or indent. |
 | `gcc` | Toggle line comments on `count` lines from the document language (`core::comment`). It strips doc-comment tokens (`///`, `//!`, `---`), keeps the common indent, skips blank lines, and uses one undo step. |

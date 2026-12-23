@@ -14,6 +14,7 @@
 //! Parsing runs on the main thread. A file over `MAX_BYTES` gets no
 //! syntax tree.
 
+pub mod indent;
 mod inline;
 pub mod languages;
 pub mod objects;

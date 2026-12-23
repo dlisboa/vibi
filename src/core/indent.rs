@@ -35,6 +35,26 @@ pub enum IndentOp {
     Reindent,
 }
 
+/// What a syntax tree says about the indent of one line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hint {
+    /// Do not change the line: it is in a string.
+    Keep,
+    /// Move the line as line `from` moves: it is in a comment or in raw
+    /// text that starts there.
+    Shift {
+        /// The first line of the comment or the raw text.
+        from: usize,
+    },
+    /// The indent of line `anchor`, or column 0, and `levels` more units.
+    Level {
+        /// The line that the indent counts from.
+        anchor: Option<usize>,
+        /// The levels to add.
+        levels: usize,
+    },
+}
+
 /// Indentation style detected from a document's text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DetectedIndent {
@@ -240,14 +260,16 @@ pub fn closing_dedent(text: &Rope, pos: usize, ch: char, rules: IndentRules) -> 
     })
 }
 
-/// Compute reindent edits (`=`) for `lines` (sorted, deduplicated) using
-/// bracket matching, block rules and block comment alignment.
+/// Compute reindent edits (`=`) for `lines` (sorted, deduplicated). A line
+/// with a `hint` follows it. The other lines use bracket matching, block
+/// rules and block comment alignment.
 pub fn reindent_edits(
     text: &Rope,
     lines: &[usize],
     unit: &str,
     tab: usize,
     rules: IndentRules,
+    hint: &dyn Fn(usize) -> Option<Hint>,
 ) -> Vec<Edit> {
     let mut computed: BTreeMap<usize, String> = BTreeMap::new();
     let mut edits = Vec::new();
@@ -255,13 +277,42 @@ pub fn reindent_edits(
         if is_blank(text, line) {
             continue;
         }
-        let target = target_indent_for(text, line, unit, tab, rules, &computed);
+        let target = match hint(line) {
+            Some(hint) => hinted_indent(text, line, hint, unit, &computed),
+            None => target_indent_for(text, line, unit, tab, rules, &computed),
+        };
         if let Some(edit) = indent_edit(text, line, IndentOp::Reindent, unit, tab, &target) {
             edits.push(edit);
         }
         computed.insert(line, target);
     }
     edits
+}
+
+/// The indent that `hint` gives `line`. `computed` has the new indent of
+/// the earlier lines.
+pub fn hinted_indent(
+    text: &Rope,
+    line: usize,
+    hint: Hint,
+    unit: &str,
+    computed: &BTreeMap<usize, String>,
+) -> String {
+    match hint {
+        Hint::Keep => leading_blanks(text, line),
+        Hint::Level { anchor, levels } => {
+            let base = anchor.map_or_else(String::new, |a| indent_of(text, a, computed));
+            base + &unit.repeat(levels)
+        }
+        Hint::Shift { from } => {
+            let now = leading_blanks(text, line);
+            let was = leading_blanks(text, from);
+            let is = indent_of(text, from, computed);
+            // A line that is left of line `from` has no suffix to keep.
+            now.strip_prefix(&was)
+                .map_or_else(|| is.clone(), |rest| format!("{is}{rest}"))
+        }
+    }
 }
 
 /// The edit that changes the indent of `line` for `op`, if any.
@@ -707,7 +758,7 @@ mod tests {
         let src = "fn f() {\nfoo(bar(\nbaz\n));\n/*\n* hi\n*/\nlet x = 1;\n}\n";
         let mut rope = Rope::from_str(src);
         let lines: Vec<usize> = (0..9).collect();
-        let edits = reindent_edits(&rope, &lines, "    ", 4, RUST);
+        let edits = reindent_edits(&rope, &lines, "    ", 4, RUST, &|_| None);
         let cs = crate::core::changeset::ChangeSet::from_edits(rope.len_chars(), edits);
         cs.apply(&mut rope);
         assert_eq!(
