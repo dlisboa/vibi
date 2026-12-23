@@ -8,6 +8,7 @@
 use crate::core::changeset::{ChangeSet, Edit};
 use crate::core::cursor::Cursors;
 use crate::core::position::clamp_normal;
+use crate::core::textobject::word_start;
 use crate::editor::Editor;
 use crate::editor::document::DocId;
 use crate::lsp::json::Json;
@@ -129,15 +130,4 @@ pub fn apply_completion(editor: &mut Editor, item: &Json, enc: Encoding) {
     edits.sort_by_key(|e| (e.start, e.end));
     let id = doc.id;
     apply_edits(editor, id, edits);
-}
-
-fn word_start(text: &ropey::Rope, pos: usize) -> usize {
-    let mut start = pos;
-    while start > 0 && {
-        let c = text.char(start - 1);
-        c.is_alphanumeric() || c == '_'
-    } {
-        start -= 1;
-    }
-    start
 }

@@ -8,6 +8,7 @@
 use super::cmdline;
 use crate::command;
 use crate::core::cursor::Cursor;
+use crate::core::textobject::{word_end, word_start};
 use crate::editor::Editor;
 use crate::editor::lsp_state::{GotoKind, LspRequest};
 use crate::editor::quickfix::QuickfixItem;
@@ -126,22 +127,9 @@ command!(
 fn word_under_cursor(editor: &Editor) -> String {
     let (view, doc) = editor.current();
     let text = &doc.text;
-    let pos = view.cursors.primary().pos.min(text.len_chars());
-    let is_word = |i: usize| {
-        i < text.len_chars() && {
-            let c = text.char(i);
-            c.is_alphanumeric() || c == '_'
-        }
-    };
-    let mut start = pos;
-    while start > 0 && is_word(start - 1) {
-        start -= 1;
-    }
-    let mut end = pos;
-    while is_word(end) {
-        end += 1;
-    }
-    text.slice(start..end).to_string()
+    let pos = view.cursors.primary().pos;
+    text.slice(word_start(text, pos)..word_end(text, pos))
+        .to_string()
 }
 
 /// Move `count` items through the quickfix list and go there.

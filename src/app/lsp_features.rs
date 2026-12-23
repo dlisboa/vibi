@@ -18,7 +18,9 @@ use super::lsp::encoding;
 use super::lsp_edits::{apply_text_edits, apply_workspace_edit};
 use crate::commands::lsp::jump_to_item;
 use crate::commands::operators::{OpRange, reflow_range, reindent_lines};
+use crate::core::chars::is_word;
 use crate::core::position::{Pos, char_to_pos};
+use crate::core::textobject::word_start;
 use crate::editor::document::DocId;
 use crate::editor::lsp_state::{GotoKind, LspRequest, diagnostic_at};
 use crate::editor::mode::Mode;
@@ -599,7 +601,7 @@ impl<B: Backend> App<B> {
             .any(|c| c.as_str() == Some(&typed.to_string()));
         let text = &self.editor.current().1.text;
         let word = t.pos - word_start(text, t.pos);
-        if is_trigger || (is_word_char(typed) && word == 2) {
+        if is_trigger || (is_word(typed) && word == 2) {
             self.editor.lsp_requests.push(LspRequest::Completion);
         }
     }
@@ -637,17 +639,4 @@ fn extract_doc(val: Option<&Json>) -> Option<String> {
         .and_then(Json::as_str)
         .filter(|s| !s.trim().is_empty())
         .map(str::to_string)
-}
-
-fn is_word_char(c: char) -> bool {
-    c.is_alphanumeric() || c == '_'
-}
-
-/// The start of the word that ends at `pos`.
-fn word_start(text: &Rope, pos: usize) -> usize {
-    let mut start = pos.min(text.len_chars());
-    while start > 0 && is_word_char(text.char(start - 1)) {
-        start -= 1;
-    }
-    start
 }

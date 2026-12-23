@@ -17,6 +17,7 @@ use crate::command;
 use crate::core::cursor::Cursor;
 use crate::core::motion::{Motion, MotionCtx, apply_motion};
 use crate::core::search::{Pattern, find, matches_in_line};
+use crate::core::textobject::word_at;
 use crate::editor::Editor;
 use crate::editor::mode::{Mode, VisualKind};
 
@@ -85,53 +86,18 @@ command!(
     }
 );
 
-/// The word under (or after) the cursor: its range.
-fn word_range(editor: &Editor) -> Option<(usize, usize)> {
-    let (view, doc) = editor.current();
-    let text = &doc.text;
-    let pos = view.cursors.primary().pos.min(text.len_chars());
-    let line = text.char_to_line(pos);
-    let end = crate::core::position::line_end_char(text, line);
-    let is_word = |c: char| c.is_alphanumeric() || c == '_';
-    let mut start = (pos..end).find(|&i| is_word(text.char(i)))?;
-    while start > text.line_to_char(line) && is_word(text.char(start - 1)) {
-        start -= 1;
-    }
-    let stop = (start..end)
-        .find(|&i| !is_word(text.char(i)))
-        .unwrap_or(end);
-    Some((start, stop))
-}
-
-/// A case-sensitive pattern for `text`, as a whole word if `word`.
-fn literal_pattern(text: &str, word: bool) -> Option<Pattern> {
-    let escaped: String = text.chars().fold(String::new(), |mut out, c| {
-        if "\\.+*?()|[]{}^$".contains(c) {
-            out.push('\\');
-        }
-        out.push(c);
-        out
-    });
-    let source = if word {
-        format!("\\<{escaped}\\>\\C")
-    } else {
-        format!("{escaped}\\C")
-    };
-    Pattern::new(&source).ok()
-}
-
 /// `<C-n>` in normal mode: select the word, in charwise visual mode.
 fn select_word(editor: &mut Editor) {
-    let Some((start, end)) = word_range(editor) else {
+    let (view, doc) = editor.current();
+    let Some(word) = word_at(&doc.text, view.cursors.primary().pos) else {
         return editor.set_error("E348: No string under cursor");
     };
-    let word = editor.current().1.text.slice(start..end).to_string();
-    editor.multi_pattern = literal_pattern(&word, true);
+    editor.multi_pattern = Pattern::whole_word(&doc.text.slice(word.clone()).to_string()).ok();
     let (view, _) = editor.current_mut();
     view.cursors.collapse_to_primary();
     *view.cursors.primary_mut() = Cursor {
-        pos: end - 1,
-        anchor: Some(start),
+        pos: word.end - 1,
+        anchor: Some(word.start),
         want_col: None,
     };
     editor.mode = Mode::Visual(VisualKind::Char);
@@ -147,7 +113,7 @@ fn add_next_match(editor: &mut Editor) {
             .text
             .slice(start..end.min(doc.text.len_chars()))
             .to_string();
-        editor.multi_pattern = literal_pattern(&text, false);
+        editor.multi_pattern = Pattern::literal(&text).ok();
     }
     let from = editor
         .current()
@@ -185,11 +151,11 @@ fn add_match_after(editor: &mut Editor, from: usize) {
 
 /// `<A-n>`: a selection at every match of the word under the cursor.
 fn select_all(editor: &mut Editor) {
-    let Some((start, end)) = word_range(editor) else {
+    let (view, doc) = editor.current();
+    let Some(word) = word_at(&doc.text, view.cursors.primary().pos) else {
         return editor.set_error("E348: No string under cursor");
     };
-    let word = editor.current().1.text.slice(start..end).to_string();
-    let Some(pattern) = literal_pattern(&word, true) else {
+    let Ok(pattern) = Pattern::whole_word(&doc.text.slice(word.clone()).to_string()) else {
         return;
     };
     let (view, doc) = editor.current_mut();
@@ -202,7 +168,7 @@ fn select_all(editor: &mut Editor) {
             anchor: Some(*s),
             want_col: None,
         };
-        if *s == start {
+        if *s == word.start {
             view.cursors.push_primary(cursor);
         } else {
             view.cursors.push(cursor);
@@ -210,7 +176,7 @@ fn select_all(editor: &mut Editor) {
     }
     let primary = *view.cursors.primary();
     view.cursors.collapse_to_primary();
-    for (s, e) in matches.into_iter().filter(|(s, _)| *s != start) {
+    for (s, e) in matches.into_iter().filter(|(s, _)| *s != word.start) {
         view.cursors.push(Cursor {
             pos: e - 1,
             anchor: Some(s),

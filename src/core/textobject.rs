@@ -16,10 +16,15 @@
 //!
 //! A pair or a quote that does not contain the cursor is searched forward
 //! on the line, as Vim 9 does: `ci(` on `|foo(bar)` changes `bar`.
+//!
+//! `word_at` is not an object of `select`. It gives the word that `*` and
+//! `<C-n>` search for.
+
+use std::ops::Range;
 
 use ropey::Rope;
 
-use crate::core::chars::{CharClass, char_class};
+use crate::core::chars::{CharClass, char_class, is_word};
 use crate::core::position::{
     indent_end, last_line, line_bounds, line_end_char, line_len_no_eol, next_line_start,
     visible_line,
@@ -111,6 +116,28 @@ impl TextObject {
             TextObject::Syntax(SyntaxObject::Comment) => "comment (syntax)",
         }
     }
+}
+
+/// The word (letters, digits, `_`) at `pos`, or the first word after `pos` on
+/// the line.
+pub fn word_at(text: &Rope, pos: usize) -> Option<Range<usize>> {
+    let line = text.char_to_line(pos.min(text.len_chars()));
+    let in_word = (pos..line_end_char(text, line)).find(|&i| is_word(text.char(i)))?;
+    Some(word_start(text, in_word)..word_end(text, in_word))
+}
+
+/// The start of the word that holds `pos` or ends at `pos`. If there is no
+/// such word, `pos`.
+pub fn word_start(text: &Rope, pos: usize) -> usize {
+    let pos = pos.min(text.len_chars());
+    let before = text.chars_at(pos).reversed();
+    pos - before.take_while(|&c| is_word(c)).count()
+}
+
+/// The end of the word that holds `pos`. If there is no such word, `pos`.
+pub fn word_end(text: &Rope, pos: usize) -> usize {
+    let pos = pos.min(text.len_chars());
+    pos + text.chars_at(pos).take_while(|&c| is_word(c)).count()
 }
 
 /// The range of `obj` at `pos`. `count` selects more words, sentences or
@@ -464,4 +491,30 @@ fn scan_tags(text: &Rope) -> Vec<Tag> {
         }
     }
     tags
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn word_at_takes_the_word_at_or_after_the_position() {
+        let text = Rope::from_str("a_1 (日本)\nx");
+        assert_eq!(word_at(&text, 1), Some(0..3));
+        assert_eq!(word_at(&text, 3), Some(5..7), "the next word");
+        assert_eq!(word_at(&text, 7), None, "not the word on the next line");
+        assert_eq!(word_at(&text, 9), Some(9..10));
+        assert_eq!(word_at(&text, 10), None, "the end of the text");
+        assert_eq!(word_at(&Rope::new(), 0), None);
+    }
+
+    #[test]
+    fn a_word_starts_before_a_position_at_its_end() {
+        let text = Rope::from_str("let foo = 1");
+        assert_eq!(word_start(&text, 7), 4);
+        assert_eq!(word_end(&text, 7), 7);
+        assert_eq!(word_end(&text, 5), 7);
+        assert_eq!((word_start(&text, 8), word_end(&text, 8)), (8, 8));
+        assert_eq!((word_start(&text, 99), word_end(&text, 99)), (10, 11));
+    }
 }
