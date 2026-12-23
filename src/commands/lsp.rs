@@ -69,11 +69,8 @@ command!(
             return cx.editor.set_error("No language server for this buffer");
         }
         let word = word_under_cursor(cx.editor);
-        cmdline::open(cx.editor, 'r');
-        let line = &mut cx.editor.cmdline;
-        line.label = "rename: ".to_string();
-        line.cursor = word.chars().count();
-        line.text = word;
+        cmdline::open_with(cx.editor, 'r', word);
+        cx.editor.cmdline.label = "rename: ".to_string();
     }
 );
 

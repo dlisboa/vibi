@@ -63,6 +63,14 @@ pub fn open(editor: &mut Editor, prefix: char) {
     editor.message = None;
 }
 
+/// Start command-line mode with `prefix`, and with `text` in the line. The
+/// cursor is after the text.
+pub fn open_with(editor: &mut Editor, prefix: char, text: String) {
+    open(editor, prefix);
+    editor.cmdline.cursor = text.chars().count();
+    editor.cmdline.text = text;
+}
+
 /// Edit the command line with one key.
 pub fn handle_key(editor: &mut Editor, key: KeyEvent) -> Outcome {
     match (key.code, key.mods) {

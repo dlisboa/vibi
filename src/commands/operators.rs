@@ -362,9 +362,7 @@ fn filter_prompt(editor: &mut Editor, range: OpRange) {
     } else {
         format!("{},{}!", first + 1, last + 1)
     };
-    super::cmdline::open(editor, ':');
-    editor.cmdline.cursor = prefix.chars().count();
-    editor.cmdline.text = prefix;
+    super::cmdline::open_with(editor, ':', prefix);
 }
 
 /// `gq`: with a language server, ask it to format the lines of `range`. The

@@ -437,8 +437,6 @@ command!(
     "Open the command line with the selected lines as the range ('<,'>)",
     |cx| {
         exit(cx.editor);
-        super::cmdline::open(cx.editor, ':');
-        cx.editor.cmdline.text = "'<,'>".to_string();
-        cx.editor.cmdline.cursor = 5;
+        super::cmdline::open_with(cx.editor, ':', "'<,'>".to_string());
     }
 );

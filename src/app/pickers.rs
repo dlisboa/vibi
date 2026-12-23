@@ -94,9 +94,7 @@ impl PickerItem for Entry {
         split_for(ed, how);
         match &self.action {
             EntryAction::ExCommand(name) => {
-                cmdline::open(ed, ':');
-                ed.cmdline.text.clone_from(name);
-                ed.cmdline.cursor = name.chars().count();
+                cmdline::open_with(ed, ':', name.clone());
             }
             EntryAction::JumpListPos(pos) => go_to_pos(ed, *pos),
             action => ed.with_jump(|ed| accept_jump(ed, action)),
