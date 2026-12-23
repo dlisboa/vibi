@@ -16,7 +16,7 @@ use super::multi_ops::run_ranges;
 use super::operators::{OpRange, run_operator, yank_text};
 use crate::command;
 use crate::core::case::change_case;
-use crate::core::changeset::{ChangeSet, Edit};
+use crate::core::changeset::Edit;
 use crate::core::cursor::{Cursor, Cursors};
 use crate::core::position::{clamp_normal, line_end_char};
 use crate::core::selection::{Span, VisualKind, block_columns, selection_spans};
@@ -157,11 +157,11 @@ command!(
                 linewise: kind == VisualKind::Line,
             },
         );
-        doc.apply(
-            ChangeSet::replace(doc.text.len_chars(), span.start..span.end, &yank.text),
+        let end = span.start + yank.text.chars().count().max(1) - 1;
+        doc.apply_edits(
+            [Edit::replace(span.start..span.end, yank.text)],
             &mut view.cursors,
         );
-        let end = span.start + yank.text.chars().count().max(1) - 1;
         *view.cursors.primary_mut() = Cursor::at(clamp_normal(&doc.text, end));
         cx.editor.registers.set(None, old, YankKind::Delete);
     }
@@ -346,10 +346,7 @@ fn edit_spans(editor: &mut Editor, spans: &[Span], f: impl Fn(&str) -> Option<St
             text: f(&doc.text.slice(s.start..s.end).to_string()),
         })
         .collect();
-    doc.apply(
-        ChangeSet::from_edits(doc.text.len_chars(), edits),
-        &mut view.cursors,
-    );
+    doc.apply_edits(edits, &mut view.cursors);
 }
 
 /// Put one cursor before (`I`) or after (`A`) the block on each line, and

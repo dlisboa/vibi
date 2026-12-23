@@ -18,7 +18,7 @@ use ropey::Rope;
 
 use crate::config::filetypes::Filetypes;
 use crate::config::options::Options;
-use crate::core::changeset::{Assoc, ChangeSet};
+use crate::core::changeset::{Assoc, ChangeSet, Edit};
 use crate::core::cursor::Cursors;
 use crate::core::editorconfig::{self as core_ec, Charset, EditorConfig};
 use crate::core::history::History;
@@ -190,6 +190,12 @@ impl Document {
         if own_step {
             self.history.end_step(cursors);
         }
+    }
+
+    /// Apply `edits` as one change, as `apply` does. The edits must be
+    /// sorted and must not overlap (`ChangeSet::from_edits`).
+    pub fn apply_edits(&mut self, edits: impl IntoIterator<Item = Edit>, cursors: &mut Cursors) {
+        self.apply(ChangeSet::from_edits(self.text.len_chars(), edits), cursors);
     }
 
     /// Map the marks and tracked positions through `cs`, and log it for
@@ -542,15 +548,13 @@ impl Document {
         if edits.is_empty() {
             return;
         }
-        let cs = ChangeSet::from_edits(self.text.len_chars(), edits);
         if let Some(cursors) = cursors {
-            self.apply(cs, cursors);
+            self.apply_edits(edits, cursors);
             for cursor in cursors.iter_mut() {
                 cursor.pos = clamp_normal(&self.text, cursor.pos);
             }
         } else {
-            let mut dummy = Cursors::single(0);
-            self.apply(cs, &mut dummy);
+            self.apply_edits(edits, &mut Cursors::single(0));
         }
     }
 
@@ -762,6 +766,17 @@ mod tests {
         assert!(doc.is_modified());
         doc.mark_saved();
         assert!(!doc.is_modified());
+    }
+
+    #[test]
+    fn edits_apply_as_one_step() {
+        let mut doc = Document::from_str(DocId(1), "abc\n");
+        let mut cursors = Cursors::single(2);
+        doc.apply_edits([Edit::insert(0, "x"), Edit::delete(1..2)], &mut cursors);
+        assert_eq!(doc.text, "xac\n");
+        assert_eq!(cursors.primary().pos, 2);
+        doc.undo();
+        assert_eq!(doc.text, "abc\n");
     }
 
     #[test]

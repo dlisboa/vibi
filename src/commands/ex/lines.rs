@@ -14,7 +14,7 @@ use super::range::{LineRange, RangeCtx, address};
 use super::{ExArgs, ExCommand, substitute};
 use crate::commands::Operator;
 use crate::commands::operators::{OpRange, line_range, run_operator, yank_text};
-use crate::core::changeset::ChangeSet;
+use crate::core::changeset::Edit;
 use crate::core::cursor::Cursor;
 use crate::core::position::{last_line, line_end_char, line_text};
 use crate::core::search::{Pattern, matches_in_line};
@@ -213,10 +213,8 @@ fn replace_lines(
     let text = &doc.text;
     let start = text.line_to_char(first);
     let end = line_end_char(text, last);
-    doc.apply(
-        ChangeSet::replace(text.len_chars(), start..end, &lines.join("\n")),
-        &mut view.cursors,
-    );
+    let edit = Edit::replace(start..end, lines.join("\n"));
+    doc.apply_edits([edit], &mut view.cursors);
     let line = cursor_line.min(last_line(&doc.text));
     let pos = crate::commands::first_non_blank_at(&doc.text, doc.text.line_to_char(line));
     *view.cursors.primary_mut() = Cursor::at(pos);

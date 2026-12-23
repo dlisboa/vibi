@@ -143,10 +143,7 @@ fn paste_chars(editor: &mut Editor, s: &str, after: bool) {
     let line = visible_line(text, pos);
     let step = usize::from(after && line_len_no_eol(text, line) > 0);
     let at = (pos + step).min(line_end_char(text, line));
-    doc.apply(
-        ChangeSet::insert(text.len_chars(), at, s),
-        &mut view.cursors,
-    );
+    doc.apply_edits([Edit::insert(at, s)], &mut view.cursors);
     let end = at + s.chars().count() - 1;
     *view.cursors.primary_mut() = Cursor::at(clamp_normal(&doc.text, end));
 }
@@ -168,7 +165,7 @@ fn paste_lines(editor: &mut Editor, s: &str, after: bool) {
     } else {
         s.to_string()
     };
-    doc.apply(ChangeSet::insert(len, at, &insert), &mut view.cursors);
+    doc.apply_edits([Edit::insert(at, insert)], &mut view.cursors);
     let new_line = new_line.min(last_line(&doc.text));
     let pos = first_non_blank_at(&doc.text, doc.text.line_to_char(new_line));
     *view.cursors.primary_mut() = Cursor::at(pos);
@@ -227,10 +224,7 @@ fn join_at(
         } else {
             join_edit(&doc.text, line)
         };
-        doc.apply(
-            ChangeSet::replace(doc.text.len_chars(), start..end, sep),
-            cursors,
-        );
+        doc.apply_edits([Edit::replace(start..end, sep)], cursors);
         at = Some(start);
     }
     at
@@ -308,9 +302,10 @@ fn add_to_number(editor: &mut Editor, delta: i128) {
         editor.failed = true;
         return;
     };
-    let cs = ChangeSet::replace(text.len_chars(), start + from..start + to, &new);
-    doc.apply(cs, &mut view.cursors);
-    *view.cursors.primary_mut() = Cursor::at(start + from + new.chars().count() - 1);
+    let last_digit = start + from + new.chars().count() - 1;
+    let edit = Edit::replace(start + from..start + to, new);
+    doc.apply_edits([edit], &mut view.cursors);
+    *view.cursors.primary_mut() = Cursor::at(last_digit);
 }
 
 /// The number at or after `col` in `chars`: its range and the new text.

@@ -6,13 +6,13 @@
 //! `finish_insert` runs on `<Esc>`: it repeats the typed text for a count
 //! (`3ihi<Esc>`), then `Editor::exit_insert` closes the step.
 //!
-//! Each edit is built with `ChangeSet::from_edits` from all cursors, so the
-//! same code types at several cursors (Phase 2C).
+//! `Document::apply_edits` applies the edits of all cursors as one change,
+//! so the same code types at several cursors (Phase 2C).
 
 use super::{Context, first_non_blank_at};
 use crate::command;
 use crate::core::autopair::{self, Act};
-use crate::core::changeset::{ChangeSet, Edit};
+use crate::core::changeset::Edit;
 use crate::core::chars::{CharClass, char_class};
 use crate::core::comment::{self, CommentAction};
 use crate::core::cursor::Cursor;
@@ -318,14 +318,10 @@ fn maybe_auto_wrap(editor: &mut Editor, c: char) {
         .collect();
     edits.sort_by_key(|(line, e)| (*line, e.start));
     edits.dedup_by(|later, earlier| later.0 == earlier.0 || later.1.start < earlier.1.end);
-    let edits: Vec<Edit> = edits.into_iter().map(|(_, e)| e).collect();
     if edits.is_empty() {
         return;
     }
-    doc.apply(
-        ChangeSet::from_edits(doc.text.len_chars(), edits),
-        &mut view.cursors,
-    );
+    doc.apply_edits(edits.into_iter().map(|(_, e)| e), &mut view.cursors);
     keep_cursor_line_real(editor);
 }
 
@@ -357,10 +353,7 @@ pub fn paste_text(editor: &mut Editor, s: &str) {
     }
     let (view, doc) = editor.current_mut();
     let pos = view.cursors.primary().pos.min(doc.text.len_chars());
-    doc.apply(
-        ChangeSet::insert(doc.text.len_chars(), pos, s),
-        &mut view.cursors,
-    );
+    doc.apply_edits([Edit::insert(pos, s)], &mut view.cursors);
     let end = pos + s.chars().count() - 1;
     *view.cursors.primary_mut() = Cursor::at(crate::core::position::clamp_normal(&doc.text, end));
 }
@@ -390,10 +383,7 @@ fn open_line(cx: &mut Context, below: bool) {
         let at = text.line_to_char(line);
         (at, format!("{prefix}\n"), at + prefix.chars().count())
     };
-    doc.apply(
-        ChangeSet::insert(text.len_chars(), at, &insert),
-        &mut view.cursors,
-    );
+    doc.apply_edits([Edit::insert(at, insert)], &mut view.cursors);
     *view.cursors.primary_mut() = Cursor::at(cursor);
     begin_insert(cx.editor, cx.count.unwrap_or(1), format!("\n{prefix}"));
     keep_cursor_line_real(cx.editor);
@@ -451,10 +441,7 @@ fn do_newline(editor: &mut Editor) {
     edits.sort_by_key(|e| e.start);
     edits.dedup_by(|later, earlier| later.start < earlier.end);
     let (view, doc) = editor.current_mut();
-    doc.apply(
-        ChangeSet::from_edits(doc.text.len_chars(), edits),
-        &mut view.cursors,
-    );
+    doc.apply_edits(edits, &mut view.cursors);
     for (cursor, back) in view.cursors.iter_mut().zip(backs) {
         cursor.pos = cursor.pos.saturating_sub(back);
         cursor.want_col = None;
@@ -541,10 +528,7 @@ fn edit_each(editor: &mut Editor, edit: impl Fn(&ropey::Rope, usize) -> Option<E
     if edits.is_empty() {
         return;
     }
-    doc.apply(
-        ChangeSet::from_edits(doc.text.len_chars(), edits),
-        &mut view.cursors,
-    );
+    doc.apply_edits(edits, &mut view.cursors);
     if let (Some(session), Some(typed)) = (editor.insert.as_mut(), typed) {
         session.typed.push_str(&typed);
     }
@@ -562,7 +546,7 @@ fn keep_cursor_line_real(editor: &mut Editor) {
         return;
     }
     let before: Vec<usize> = view.cursors.iter().map(|c| c.pos).collect();
-    doc.apply(ChangeSet::insert(len, len, "\n"), &mut view.cursors);
+    doc.apply_edits([Edit::insert(len, "\n")], &mut view.cursors);
     for (cursor, pos) in view.cursors.iter_mut().zip(before) {
         cursor.pos = pos;
     }

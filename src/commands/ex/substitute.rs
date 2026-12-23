@@ -21,7 +21,7 @@ use regex::Captures;
 
 use super::ExArgs;
 use super::range::LineRange;
-use crate::core::changeset::{ChangeSet, Edit};
+use crate::core::changeset::Edit;
 use crate::core::cursor::Cursor;
 use crate::core::position::line_text;
 use crate::core::search::Pattern;
@@ -272,10 +272,7 @@ pub fn apply(editor: &mut Editor, edits: Vec<Edit>, lines: usize) {
         return;
     };
     let (view, doc) = editor.current_mut();
-    doc.apply(
-        ChangeSet::from_edits(doc.text.len_chars(), edits),
-        &mut view.cursors,
-    );
+    doc.apply_edits(edits, &mut view.cursors);
     let line = doc.text.char_to_line(last.min(doc.text.len_chars()));
     let pos = crate::commands::first_non_blank_at(&doc.text, doc.text.line_to_char(line));
     *view.cursors.primary_mut() = Cursor::at(pos);

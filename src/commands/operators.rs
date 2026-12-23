@@ -18,7 +18,7 @@
 use ropey::Rope;
 
 use super::Operator;
-use crate::core::changeset::{ChangeSet, Edit};
+use crate::core::changeset::Edit;
 use crate::core::chars::{CharClass, char_class, is_blank};
 use crate::core::cursor::Cursor;
 use crate::core::indent::{IndentOp, indent_edit};
@@ -303,8 +303,8 @@ fn case_range(editor: &mut Editor, op: Operator, range: OpRange) {
     let old = doc.text.slice(range.start..range.end).to_string();
     let new = change_case(&old, op == Operator::Lower, op == Operator::Upper);
     if new != old {
-        doc.apply(
-            ChangeSet::replace(doc.text.len_chars(), range.start..range.end, &new),
+        doc.apply_edits(
+            [Edit::replace(range.start..range.end, new)],
             &mut view.cursors,
         );
     }
@@ -347,10 +347,7 @@ fn indent_range(editor: &mut Editor, op: Operator, range: OpRange) {
     };
     let (view, doc) = editor.current_mut();
     if !edits.is_empty() {
-        doc.apply(
-            ChangeSet::from_edits(doc.text.len_chars(), edits),
-            &mut view.cursors,
-        );
+        doc.apply_edits(edits, &mut view.cursors);
     }
     let pos = super::first_non_blank_at(&doc.text, doc.text.line_to_char(first));
     *view.cursors.primary_mut() = Cursor::at(pos);
@@ -425,7 +422,7 @@ fn delete_range(editor: &mut Editor, range: OpRange) {
     if range.linewise && range.end == len && start > 0 && doc.text.char(len - 1) != '\n' {
         start -= 1;
     }
-    doc.apply(ChangeSet::delete(len, start..range.end), &mut view.cursors);
+    doc.apply_edits([Edit::delete(start..range.end)], &mut view.cursors);
     let text = &doc.text;
     let pos = if range.linewise {
         super::first_non_blank_at(text, start)
@@ -452,8 +449,7 @@ fn change_range(editor: &mut Editor, range: OpRange) {
     } else {
         (range.start, range.end)
     };
-    let len = text.len_chars();
-    doc.apply(ChangeSet::delete(len, start..end), &mut view.cursors);
+    doc.apply_edits([Edit::delete(start..end)], &mut view.cursors);
     *view.cursors.primary_mut() = Cursor::at(start);
     editor.mode = Mode::Insert;
 }
@@ -497,10 +493,7 @@ pub fn reflow_lines(editor: &mut Editor, first: usize, last: usize, width: Optio
     let old = doc.text.slice(start..end).to_string();
     let new = crate::core::reflow::reflow_text(&old, cfg);
     if new != old {
-        doc.apply(
-            ChangeSet::replace(doc.text.len_chars(), start..end, &new),
-            &mut view.cursors,
-        );
+        doc.apply_edits([Edit::replace(start..end, new)], &mut view.cursors);
     }
     let pos = super::first_non_blank_at(&doc.text, doc.text.line_to_char(first));
     *view.cursors.primary_mut() = Cursor::at(pos);

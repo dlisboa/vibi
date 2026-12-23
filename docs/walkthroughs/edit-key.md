@@ -33,7 +33,7 @@ sequenceDiagram
   O->>O: motion_range → OpRange 2..3
   O->>R: run_operator(Delete, 2..3)
   R->>R: yank "c" → registers
-  R->>Doc: apply(ChangeSet::delete(4, 2..3))
+  R->>Doc: apply_edits(Edit::delete(2..3))
   Doc->>H: begin_step (none open)
   Doc->>Doc: invert, apply to rope, map cursors
   Doc->>H: record(forward, inverse), end_step
@@ -59,7 +59,8 @@ sequenceDiagram
    fails, `operate` returns false, and nothing changes.
 5. **Store the text.** `src/commands/operators.rs:run_operator` calls `yank_text` and stores
    `Yank { text: "c", linewise: false }` in `Editor::registers`.
-6. **Build the changeset.** `delete_range` builds `ChangeSet::delete(4, 2..3)`: the ops
+6. **Build the changeset.** `delete_range` gives `Edit::delete(2..3)` to
+   `src/editor/document.rs:apply_edits`. That builds the changeset for the whole text: the ops
    `Retain 2 · Delete 1 · Retain 1`.
 7. **Apply it.** `src/editor/document.rs:apply` is the only function that changes text:
    1. No history step is open, so it opens one for this change (`begin_step`).
@@ -116,7 +117,7 @@ sequenceDiagram
 5. **Type.** In insert mode, `src/app.rs:insert_key` looks up the key in the insert keymap. `f`,
    `o` and `o` are not bound there, so each one goes to `src/commands/insert.rs:insert_text`. It
    calls `edit_each`, which builds one `Edit` at each cursor and applies them as one changeset with
-   `ChangeSet::from_edits`. Each cursor maps with `Assoc::After`, so it ends after the typed char.
+   `Document::apply_edits`. Each cursor maps with `Assoc::After`, so it ends after the typed char.
    The changeset joins the open step. `edit_each` also appends the text to the `InsertSession`, for
    a count such as `3ihi<Esc>`.
 6. **`<Esc>`.** `src/app.rs:insert_key` calls `src/commands/insert.rs:finish_insert` (it repeats

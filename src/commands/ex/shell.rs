@@ -19,7 +19,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 use super::{ExArgs, ExCommand};
-use crate::core::changeset::ChangeSet;
+use crate::core::changeset::Edit;
 use crate::core::cursor::Cursor;
 use crate::core::position::{last_line, line_end_char, next_line_start};
 use crate::editor::{Editor, ExRequest, root};
@@ -220,10 +220,7 @@ fn filter(editor: &mut Editor, first: usize, last: usize, command: &str) -> Resu
         output.pop();
     }
     let (view, doc) = editor.current_mut();
-    doc.apply(
-        ChangeSet::replace(doc.text.len_chars(), start..end, &output),
-        &mut view.cursors,
-    );
+    doc.apply_edits([Edit::replace(start..end, output)], &mut view.cursors);
     *view.cursors.primary_mut() = Cursor::at(crate::commands::first_non_blank_at(&doc.text, start));
     Ok(())
 }
@@ -261,10 +258,7 @@ fn insert_below(editor: &mut Editor, line: usize, content: &str) {
     let line = line.min(last_line(text));
     let eol = line_end_char(text, line);
     let body = content.strip_suffix('\n').unwrap_or(content);
-    doc.apply(
-        ChangeSet::insert(text.len_chars(), eol, &format!("\n{body}")),
-        &mut view.cursors,
-    );
+    doc.apply_edits([Edit::insert(eol, format!("\n{body}"))], &mut view.cursors);
     let pos = doc.text.line_to_char(line + 1);
     *view.cursors.primary_mut() = Cursor::at(crate::commands::first_non_blank_at(&doc.text, pos));
 }

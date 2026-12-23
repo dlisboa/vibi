@@ -7,7 +7,7 @@
 use ropey::Rope;
 
 use crate::command;
-use crate::core::changeset::{ChangeSet, Edit};
+use crate::core::changeset::Edit;
 use crate::core::comment::{CommentStyle, style_for, toggle_lines_edits};
 use crate::core::cursor::{Cursor, Cursors};
 use crate::core::position::{clamp_normal, last_line, visible_line};
@@ -48,9 +48,8 @@ fn toggle_lines(editor: &mut Editor, lines: &[usize], move_to_first: bool) {
         return;
     }
     edits.sort_by_key(|e| e.start);
-    let cs = ChangeSet::from_edits(doc.text.len_chars(), edits);
     doc.history.begin_step(&view.cursors);
-    doc.apply(cs, &mut view.cursors);
+    doc.apply_edits(edits, &mut view.cursors);
     if move_to_first
         && view.cursors.len() == 1
         && let Some(&first) = lines.first()
