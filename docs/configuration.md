@@ -140,6 +140,26 @@ if let Some(ra) = cfg.lsp.servers.iter_mut().find(|s| s.program() == "rust-analy
 cfg.lsp.servers.clear();
 ```
 
+## Filetypes by file name
+
+`cfg.filetypes` maps a file name suffix to a language id
+(`config::filetypes::Filetypes`). Use it for a file whose extension does not tell its language
+(ADR [0014](adr/0014-filetype-override.md)).
+
+```rust
+cfg.filetypes.add(".yaml.tpl", "yaml");
+cfg.filetypes.add(".jsonl", "json");
+```
+
+- A rule is a suffix, not a glob. vibi compares it with the end of the file name. The comparison is
+  case-sensitive. A suffix that is equal to the full name matches: `.jsonl` matches a file with the
+  name `.jsonl`.
+- If more than one rule matches, the longest suffix wins. If two rules have the same suffix, the
+  last rule wins.
+- A rule wins over the built-in detection (extension, file name, `#!` line).
+- vibi ignores a rule whose id it does not know, and uses the built-in detection. A known id has a
+  grammar or is an id that the built-in detection gives (`cpp`, `javascriptreact`).
+
 ## Coming later
 
 - Key bindings (Task 1.8): `cfg.keys.normal("<C-s>", &cmd::write)`. A binding refers to a command

@@ -31,7 +31,8 @@ A multi-line block uses the linewise inner range, as `i{` does: `{\n    ab\n}` g
 first, then the whole block.
 
 `SelectionLadder` is a trait. A buffer with a syntax tree uses `syntax::objects::SyntaxLadder`
-instead: the next larger node of the tree ([syntax.md](syntax.md)).
+instead: the next larger node of the tree ([syntax.md](syntax.md)). The ladder follows the
+filetype: `:filetype yaml` gives the buffer the YAML tree and clears the stacks of its views.
 
 ### The stacks
 

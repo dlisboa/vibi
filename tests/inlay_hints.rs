@@ -252,6 +252,23 @@ fn stale_reply_is_dropped_after_document_version_changes() {
 }
 
 #[test]
+fn filetype_change_clears_the_hints_of_the_old_server() {
+    let fake = inlay_server(Json::Bool(true));
+    fake.on("textDocument/inlayHint", |_| sample_hints());
+    let (mut h, _) = start("filetype", SAMPLE, &fake);
+    h.keys(":set inlayhints<CR>");
+    h.wait_until(|h| !h.app.editor.current().1.inlay_hints.is_empty());
+    // No server is configured for fish, so no new hints come.
+    h.keys(":filetype fish<CR>");
+    assert_eq!(h.app.editor.current().1.inlay_hints.len(), 0);
+    assert!(!h.screen().contains(": i32"), "{}", h.screen());
+    // The first server gets the document again and a new request.
+    h.keys(":filetype detect<CR><Esc>");
+    h.wait_until(|h| !h.app.editor.current().1.inlay_hints.is_empty());
+    assert_eq!(fake.count("textDocument/didOpen"), 2);
+}
+
+#[test]
 fn debounce_and_deduplication_on_edit_and_scroll() {
     let mut long = String::new();
     for i in 0..60 {

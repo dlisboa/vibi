@@ -50,6 +50,7 @@ A command matches its full name, any prefix of the name that starts with the abb
 | `:balt` | `:balt` | `:buffer-alternate` |  | Show the alternate buffer (as :e# and <C-^>) |
 | `:args` | `:ar` |  |  | Open files as buffers and show the first; alone, list them |
 | `:set` | `:se` | `:option` |  | Set or show options: :set nu nonu nu! ts=2 ts? (alone: list on/off options) |
+| `:filetype` | `:filet` | `:ft` |  | Show or set the filetype of the buffer: :filetype yaml, :filetype detect |
 | `:lsp-log` | `:lsp-log` |  |  | Open the log (stderr) of the language server of this buffer |
 | `:lsp-start` | `:lsp-start` |  |  | Start the language server of this buffer, if none is running |
 | `:lsp-restart` | `:lsp-restart` |  |  | Restart the running language server of this buffer |

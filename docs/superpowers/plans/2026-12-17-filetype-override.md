@@ -1,6 +1,6 @@
 # Filetype override Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Set the filetype of an open buffer (`:filetype yaml`, `:set ft=yaml`), and map file name suffixes to filetypes in `user_config.rs`.
 
@@ -48,17 +48,17 @@ Each line has its test in the task named in brackets.
   - `editor::language::known_id(id: &str) -> Option<&'static str>`: the canonical id if it has a grammar (`languages::ids`) or `language_for` can return it (`cpp`, `javascriptreact`).
   - `editor::language::known_ids() -> Vec<&'static str>`: sorted, no duplicates.
 
-- [ ] **Step 1: Write the failing tests** in the `tests` module of `src/config/filetypes.rs` and of `src/editor/language.rs`:
+- [x] **Step 1: Write the failing tests** in the `tests` module of `src/config/filetypes.rs` and of `src/editor/language.rs`:
   - `find(".yaml.tpl")` with rules `(".tpl","json")` and `(".yaml.tpl","yaml")` returns `Some("yaml")`. `find("a.tpl")` returns `Some("json")`. `find("a.rs")` returns `None`. `find(".jsonl")` with rule `(".jsonl","json")` returns `Some("json")`.
   - `detect` with rule `(".yaml.tpl","yaml")` on `deploy.yaml.tpl` returns `Some("yaml")`. With rule `(".json","yaml")` on `a.json` it returns `Some("yaml")` (the rule wins).
   - `detect` with rule `(".foo","nonsense")` on `a.foo` returns `None`. On `a.foo` with first line `#!/bin/bash` it returns `Some("shellscript")`.
   - `detect` with no rules equals `language_for` on `main.rs`.
   - `known_id("yaml") == Some("yaml")`, `known_id("cpp") == Some("cpp")`, `known_id("nonsense") == None`.
-- [ ] **Step 2: Run** `cargo test filetypes language` — expected: FAIL (items not defined).
-- [ ] **Step 3: Implement** the interfaces above. `Filetypes` keeps a `Vec<(&'static str, &'static str)>`.
-- [ ] **Step 4: Docs.** `user_config.rs` doc example: `cfg.filetypes.add(".yaml.tpl", "yaml");`. `docs/configuration.md`: a section "Filetypes by file name" with the match rule (suffix, longest wins, rule beats built-in, unknown id skipped). `docs/syntax.md`: change the detection diagram to show the rules first.
-- [ ] **Step 5: Run** `cargo xtask check` — expected: PASS.
-- [ ] **Step 6: Commit** `feat(config): map file name suffixes to filetypes`. The body names the decision: a suffix match, not a glob, to avoid a new crate.
+- [x] **Step 2: Run** `cargo test filetypes language` — expected: FAIL (items not defined).
+- [x] **Step 3: Implement** the interfaces above. `Filetypes` keeps a `Vec<(&'static str, &'static str)>`.
+- [x] **Step 4: Docs.** `user_config.rs` doc example: `cfg.filetypes.add(".yaml.tpl", "yaml");`. `docs/configuration.md`: a section "Filetypes by file name" with the match rule (suffix, longest wins, rule beats built-in, unknown id skipped). `docs/syntax.md`: change the detection diagram to show the rules first.
+- [x] **Step 5: Run** `cargo xtask check` — expected: PASS.
+- [x] **Step 6: Commit** `feat(config): map file name suffixes to filetypes`. The body names the decision: a suffix match, not a glob, to avoid a new crate.
 
 ### Task 2: The document stores its language
 
@@ -74,11 +74,11 @@ Each line has its test in the task named in brackets.
   - `Document::open(id: DocId, path: &Path, rules: &Filetypes) -> Result<(Document, String), String>`.
   - `app::lsp::attach(lsp, path, root, language: Option<&'static str>) -> Option<u32>` (takes the language, not the text).
 
-- [ ] **Step 1: Write the failing test** `rule_sets_language_on_open` in `tests/syntax.rs`: write `deploy.yaml.tpl` with `a: 1\n` to a temp dir. `Document::open` with rule `(".yaml.tpl","yaml")` gives `language() == Some("yaml")` and `syntax.is_some()`. With empty rules it gives `None` and `syntax.is_none()`.
-- [ ] **Step 2: Run** `cargo test --test syntax rule_sets_language` — expected: FAIL (does not compile).
-- [ ] **Step 3: Implement** the interfaces. Pass `&editor.config.filetypes` from each `open` caller. Replace every other `language_for(path, ..)` call outside `editor/language.rs` with `doc.language()`. `load_preview` has no document: give it the rules and call `detect`.
-- [ ] **Step 4: Run** `cargo xtask check` — expected: PASS. The snapshot tests must not change.
-- [ ] **Step 5: Commit** `refactor(editor): store the language on the document`. The body says why: the statusline, sign column, LSP and preview must agree with the buffer.
+- [x] **Step 1: Write the failing test** `rule_sets_language_on_open` in `tests/syntax.rs`: write `deploy.yaml.tpl` with `a: 1\n` to a temp dir. `Document::open` with rule `(".yaml.tpl","yaml")` gives `language() == Some("yaml")` and `syntax.is_some()`. With empty rules it gives `None` and `syntax.is_none()`.
+- [x] **Step 2: Run** `cargo test --test syntax rule_sets_language` — expected: FAIL (does not compile).
+- [x] **Step 3: Implement** the interfaces. Pass `&editor.config.filetypes` from each `open` caller. Replace every other `language_for(path, ..)` call outside `editor/language.rs` with `doc.language()`. `load_preview` has no document: give it the rules and call `detect`.
+- [x] **Step 4: Run** `cargo xtask check` — expected: PASS. The snapshot tests must not change.
+- [x] **Step 5: Commit** `refactor(editor): store the language on the document`. The body says why: the statusline, sign column, LSP and preview must agree with the buffer.
 
 ### Task 3: `:filetype` and `:set ft`
 
@@ -97,7 +97,7 @@ Each line has its test in the task named in brackets.
   - `ex::filetype::set_word(editor: &mut Editor, word: &str) -> Option<Result<Option<String>, String>>`: `None` if `word` is not `ft`, `filetype`, `ft?`, `filetype?`, `ft=x` or `filetype=x`. `ft=` (empty) is `E474: Invalid argument`.
   - The command: name `filetype`, abbrev `filet`, alias `ft`, no bang, takes args. No args shows the text. `detect` calls `detect_filetype`. Else `set_filetype`.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `tests/ex.rs::filetype_sets_language`: `Harness::new("a: 1|")`, keys `:filetype yaml<CR>`. Assert `current().1.language() == Some("yaml")`, `syntax.is_some()`, and `message()` is `filetype=yaml`. This is also review focus 3 (no path).
   - `filetype_unknown_is_error`: `:filetype nonsense<CR>` shows a message that starts with `E474: Unknown filetype: nonsense (known: `. The language stays `None`.
   - `set_ft_forms`: `:set ft=json`, `:set filetype=yaml`, `:set ft?` (message `filetype=yaml`), `:ft json`.
@@ -105,11 +105,11 @@ Each line has its test in the task named in brackets.
   - `filetype_too_large`: a buffer of `MAX_BYTES + 1` bytes; `:filetype json` stores `Some("json")`, `syntax.is_none()`, and the message contains `too large for syntax colors`.
   - `filetype_survives_undo_and_edit`: after `:filetype json`, type `x`, then `u`: `language()` is still `Some("json")`, and the incremental highlight still works (`syntax.is_some()`).
   - `tests/widen.rs::filetype_change_resets_widen`: with `a: [1, 2]` and no filetype, press `<C-9>` once. Run `:filetype yaml`. Press `<C-9>`. The selection is the one that the YAML ladder gives from the cursor, not a step above the old stack.
-- [ ] **Step 2: Run** `cargo test --test ex --test widen filetype` — expected: FAIL.
-- [ ] **Step 3: Implement** the interfaces. `set_filetype` calls `known_id`, then `doc.set_language(Some(id))` (a `false` result appends ` (too large for syntax colors)` as `Document::open` does), then resets `view.widen` in every view of the document. `set()` in `set.rs` calls `filetype::set_word` before `apply`.
-- [ ] **Step 4: Help and docs.** `help/ex/filetype.md` (`:filetype`, `:ft`, `detect`, an example with `.yaml.tpl`). `help/options/filetype.md` with front matter tags `'filetype'` and `'ft'` (copy the layout of `help/options/tabstop.md`, but say "buffer-local, not in `:set` listing"). `docs/ex.md`, `docs/syntax.md` (new section "Set the filetype"), `docs/widen.md` (one line: the ladder follows the filetype), the walkthrough step.
-- [ ] **Step 5: Run** `cargo xtask check` — expected: PASS (`tests/help.rs` finds the page).
-- [ ] **Step 6: Commit** `feat(ex): add :filetype and :set ft`. The body names two decisions: `ft` is buffer-local so `set.rs` handles it before `OPTION_SPECS`, and a language change resets the widen stacks.
+- [x] **Step 2: Run** `cargo test --test ex --test widen filetype` — expected: FAIL.
+- [x] **Step 3: Implement** the interfaces. `set_filetype` calls `known_id`, then `doc.set_language(Some(id))` (a `false` result appends ` (too large for syntax colors)` as `Document::open` does), then resets `view.widen` in every view of the document. `set()` in `set.rs` calls `filetype::set_word` before `apply`.
+- [x] **Step 4: Help and docs.** `help/ex/filetype.md` (`:filetype`, `:ft`, `detect`, an example with `.yaml.tpl`). `help/options/filetype.md` with front matter tags `'filetype'` and `'ft'` (copy the layout of `help/options/tabstop.md`, but say "buffer-local, not in `:set` listing"). `docs/ex.md`, `docs/syntax.md` (new section "Set the filetype"), `docs/widen.md` (one line: the ladder follows the filetype), the walkthrough step.
+- [x] **Step 5: Run** `cargo xtask check` — expected: PASS (`tests/help.rs` finds the page).
+- [x] **Step 6: Commit** `feat(ex): add :filetype and :set ft`. The body names two decisions: `ft` is buffer-local so `set.rs` handles it before `OPTION_SPECS`, and a language change resets the widen stacks.
 
 ### Task 4: Re-attach the language server
 
@@ -121,9 +121,9 @@ Each line has its test in the task named in brackets.
 - Consumes: `ExRequest::Lsp(LspAction::Reattach)` pushed by Task 3.
 - Produces: `LspAction::Reattach`: for the current buffer, send `didClose` if the buffer is in `LspState::open`, remove it from `open` and `no_server`, set `doc.lsp = None`. The next `sync_lsp` runs `attach_doc` with `doc.language()`, which sends `didOpen` with the new `languageId`.
 
-- [ ] **Step 1: Write the failing test** `filetype_change_reopens_document` in `tests/lsp.rs`, with the fake server of the existing tests: open `a.json`, wait for `didOpen` with `languageId` `json`, run `:filetype yaml`. Assert the notification log has `didClose` for the URI, then `didOpen` with `languageId` `yaml`. A second test: a buffer with no server stays without one and does not panic.
-- [ ] **Step 2: Run** `cargo test --test lsp filetype_change` — expected: FAIL.
-- [ ] **Step 3: Implement** the arm in `run_lsp_action` (all in `app/lsp.rs`, reuse the `didClose` code of the closed-document loop through a small helper `close_doc(lsp, id)`).
-- [ ] **Step 4: Docs** `docs/lsp.md`: a line in the lifecycle table: a change of filetype closes and opens the document again.
-- [ ] **Step 5: Run** `cargo xtask check` — expected: PASS.
-- [ ] **Step 6: Commit** `feat(lsp): reopen the document when the filetype changes`. The body says why: `languageId` is fixed at `didOpen`, so the server needs a new open to treat the text as the new language.
+- [x] **Step 1: Write the failing test** `filetype_change_reopens_document` in `tests/lsp.rs`, with the fake server of the existing tests: open `a.json`, wait for `didOpen` with `languageId` `json`, run `:filetype yaml`. Assert the notification log has `didClose` for the URI, then `didOpen` with `languageId` `yaml`. A second test: a buffer with no server stays without one and does not panic.
+- [x] **Step 2: Run** `cargo test --test lsp filetype_change` — expected: FAIL.
+- [x] **Step 3: Implement** the arm in `run_lsp_action` (all in `app/lsp.rs`, reuse the `didClose` code of the closed-document loop through a small helper `close_doc(lsp, id)`).
+- [x] **Step 4: Docs** `docs/lsp.md`: a line in the lifecycle table: a change of filetype closes and opens the document again.
+- [x] **Step 5: Run** `cargo xtask check` — expected: PASS.
+- [x] **Step 6: Commit** `feat(lsp): reopen the document when the filetype changes`. The body says why: `languageId` is fixed at `didOpen`, so the server needs a new open to treat the text as the new language.

@@ -6,6 +6,7 @@
 mod arglist;
 pub mod document;
 pub mod editorconfig;
+mod filetype;
 pub mod git;
 pub mod inlay;
 pub mod jumplist;
@@ -184,7 +185,8 @@ pub enum ExRequest {
 /// modifiable (`Document::modifiable`).
 pub const NOT_MODIFIABLE: &str = "Buffer is not modifiable";
 
-/// What `:lsp-log`, `:lsp-start`, `:lsp-restart` and `:lsp-stop` ask for.
+/// What `:lsp-log`, `:lsp-start`, `:lsp-restart`, `:lsp-stop` and
+/// `:filetype` ask for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LspAction {
     /// Open the server's log file.
@@ -195,6 +197,9 @@ pub enum LspAction {
     Restart,
     /// Stop the server. It does not start again until `:lsp-start`.
     Stop,
+    /// The language of the buffer changed (`:filetype`): close the buffer
+    /// on its server, then open it on the server of the new language.
+    Reattach,
 }
 
 /// All editor state.
@@ -491,7 +496,12 @@ impl Editor {
             return Ok(doc.id);
         }
         let id = self.next_doc_id();
-        let (doc, _) = open_with_root(id, path, self.config.options.editorconfig)?;
+        let (doc, _) = open_with_root(
+            id,
+            path,
+            &self.config.filetypes,
+            self.config.options.editorconfig,
+        )?;
         self.docs.insert(id, doc);
         Ok(id)
     }
@@ -536,7 +546,12 @@ impl Editor {
             return Ok(format!("\"{}\"", doc_name(self, id)));
         }
         let id = self.next_doc_id();
-        let (doc, message) = open_with_root(id, path, self.config.options.editorconfig)?;
+        let (doc, message) = open_with_root(
+            id,
+            path,
+            &self.config.filetypes,
+            self.config.options.editorconfig,
+        )?;
         self.docs.insert(id, doc);
         self.show_doc(id);
         self.show_start_screen = false;
@@ -574,7 +589,9 @@ impl Editor {
     }
 
     /// Read the file of document `id` again, in place. Every view of it
-    /// gets clamped cursors.
+    /// gets clamped cursors. The language is detected again; if it
+    /// changed, `language_changed` runs. That acts on the current buffer,
+    /// and `:e` reloads only the current buffer.
     ///
     /// # Errors
     ///
@@ -585,9 +602,14 @@ impl Editor {
             .get(&id)
             .and_then(|d| d.path.clone())
             .ok_or("E32: No file name")?;
-        let (mut doc, message) =
-            Document::open_with_editorconfig(id, &path, self.config.options.editorconfig)?;
+        let (mut doc, message) = Document::open_with_editorconfig(
+            id,
+            &path,
+            &self.config.filetypes,
+            self.config.options.editorconfig,
+        )?;
         let old = self.docs.get_mut(&id);
+        let changed = old.as_ref().map(|d| d.language()) != Some(doc.language());
         doc.root = old.as_ref().and_then(|d| d.root.clone());
         // A buffer that is not modifiable for a reason other than the
         // file permissions (the server log) stays so.
@@ -601,6 +623,9 @@ impl Editor {
         for view in self.views.values_mut().filter(|v| v.doc == id) {
             view.cursors =
                 crate::core::cursor::Cursors::single(view.cursors.primary().pos.min(len));
+        }
+        if changed {
+            self.language_changed();
         }
         Ok(message)
     }
@@ -819,15 +844,13 @@ impl Editor {
         }
     }
 
-    /// Set `Document::sign_column` for each document: true if a language
-    /// server is configured for the language of its file.
+    /// Set `Document::sign_column` for each document: true if it has a
+    /// file and a language server is configured for `Document::language`.
+    /// A buffer with no file never gets a server.
     fn update_sign_columns(&mut self) {
         let lsp = &self.config.lsp;
         for doc in self.docs.values_mut() {
-            doc.sign_column = doc.path.as_deref().is_some_and(|path| {
-                let first = doc.text.line(0).to_string();
-                language::language_for(path, &first).is_some_and(|l| lsp.handles(l))
-            });
+            doc.sign_column = doc.path.is_some() && doc.language().is_some_and(|l| lsp.handles(l));
         }
     }
 
@@ -886,13 +909,15 @@ impl Editor {
 
 /// `Document::open` with `Document::root` set: the walk starts at the
 /// file, and the working directory is the fallback. The open does not
-/// change the working directory.
+/// change the working directory. `rules` are the filetype rules of the
+/// config.
 fn open_with_root(
     id: DocId,
     path: &std::path::Path,
+    rules: &crate::config::filetypes::Filetypes,
     use_editorconfig: bool,
 ) -> Result<(Document, String), String> {
-    let (mut doc, message) = Document::open_with_editorconfig(id, path, use_editorconfig)?;
+    let (mut doc, message) = Document::open_with_editorconfig(id, path, rules, use_editorconfig)?;
     doc.root = Some(root::project_root(Some(path), &root::working_dir()));
     Ok((doc, message))
 }

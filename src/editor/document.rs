@@ -16,6 +16,7 @@ use std::time::SystemTime;
 
 use ropey::Rope;
 
+use crate::config::filetypes::Filetypes;
 use crate::config::options::Options;
 use crate::core::changeset::{Assoc, ChangeSet};
 use crate::core::cursor::Cursors;
@@ -26,7 +27,7 @@ use crate::core::line_ending::{self, LineEnding};
 use crate::core::position::clamp_normal;
 use crate::editor::editorconfig;
 use crate::editor::git::{self, DiffKind};
-use crate::editor::language::language_for;
+use crate::editor::language;
 use crate::editor::lsp_state::{Diagnostic, DocLsp, InlayHint, LspChange};
 use crate::syntax::Syntax;
 
@@ -93,8 +94,8 @@ pub struct Document {
     pub sign_column: bool,
     /// The syntax tree, for a language with a grammar (`crate::syntax`).
     pub syntax: Option<Syntax>,
-    /// The explicit LSP language id from `set_language`, if any.
-    language: Option<String>,
+    /// The language id (`language()`). Only `set_language` changes it.
+    language: Option<&'static str>,
     /// Buffer-local indentation overrides detected from the file.
     pub indent: IndentConfig,
     /// For a help document (`:help`): its title. A help document is never
@@ -215,27 +216,24 @@ impl Document {
         }
     }
 
-    /// Parse the text with the grammar of `language` (an LSP language id).
-    /// Return false if the language has a grammar but the text is too
-    /// large for it.
-    pub fn set_language(&mut self, language: Option<&str>) -> bool {
-        self.language = language.map(str::to_string);
+    /// The language id of the document (an LSP language id), or `None`.
+    /// The statusline, the sign column, the LSP, the syntax tree, the indent
+    /// rules and the comment commands all use this id. It does not read the
+    /// path: `:filetype` can override the language of one buffer.
+    pub fn language(&self) -> Option<&'static str> {
+        self.language
+    }
+
+    /// Store `language` (an LSP language id) and parse the text with its
+    /// grammar. Return false if the language has a grammar but the text
+    /// is too large for it.
+    pub fn set_language(&mut self, language: Option<&'static str>) -> bool {
+        self.language = language;
         self.syntax = language.and_then(|l| Syntax::parse(&self.text, l));
         let has_grammar = language
             .and_then(crate::syntax::languages::for_id)
             .is_some();
         self.syntax.is_some() || !has_grammar
-    }
-
-    /// The LSP language id of the document, from `set_language` or from
-    /// the path and first line.
-    pub fn language(&self) -> Option<&str> {
-        if let Some(lang) = self.language.as_deref() {
-            return Some(lang);
-        }
-        let path = self.path.as_deref().unwrap_or(Path::new(""));
-        let first = self.text.line(0).to_string();
-        language_for(path, &first)
     }
 
     /// Effective tab width for this document: `.editorconfig`,
@@ -367,14 +365,16 @@ impl Document {
     }
 
     /// Read the file at `path`. Return the document and the message for the
-    /// user. A missing file gives an empty document with that path.
+    /// user. A missing file gives an empty document with that path. The
+    /// language comes from `language::detect`: a rule of `rules` first,
+    /// then the built-in detection.
     ///
     /// # Errors
     ///
     /// Returns a message if the path is a directory, cannot be read, or is
     /// not valid UTF-8.
-    pub fn open(id: DocId, path: &Path) -> Result<(Document, String), String> {
-        Self::open_with_editorconfig(id, path, true)
+    pub fn open(id: DocId, path: &Path, rules: &Filetypes) -> Result<(Document, String), String> {
+        Self::open_with_editorconfig(id, path, rules, true)
     }
 
     /// As [`Document::open`], controlling whether `.editorconfig` is loaded.
@@ -386,6 +386,7 @@ impl Document {
     pub fn open_with_editorconfig(
         id: DocId,
         path: &Path,
+        rules: &Filetypes,
         use_editorconfig: bool,
     ) -> Result<(Document, String), String> {
         let shown = path.display();
@@ -400,7 +401,7 @@ impl Document {
         let bytes = match fs::read(path) {
             Ok(bytes) => bytes,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(open_new_doc(id, path, ec));
+                return Ok(open_new_doc(id, path, rules, ec));
             }
             Err(e) => return Err(format!("\"{shown}\" {e}")),
         };
@@ -409,7 +410,7 @@ impl Document {
         }
         let text =
             String::from_utf8(bytes).map_err(|_| format!("\"{shown}\" is not valid UTF-8"))?;
-        Ok(finish_open_doc(id, path, &text, ec))
+        Ok(finish_open_doc(id, path, rules, &text, ec))
     }
 
     /// Write the text to `path`, or to the document's own path. `force`
@@ -605,10 +606,10 @@ fn detected_indent_config(text: &Rope) -> IndentConfig {
 }
 
 /// Build a new (not yet on disk) document with resolved `.editorconfig`.
-fn open_new_doc(id: DocId, path: &Path, ec: EditorConfig) -> (Document, String) {
+fn open_new_doc(id: DocId, path: &Path, rules: &Filetypes, ec: EditorConfig) -> (Document, String) {
     let mut doc = Document::scratch(id);
     doc.path = Some(path.to_path_buf());
-    doc.set_language(language_for(path, ""));
+    doc.set_language(language::detect(rules, path, ""));
     let charset_note = charset_warning(&ec);
     doc.editorconfig = ec;
     let message = format!("\"{}\" [New]{charset_note}", doc.display_name());
@@ -616,7 +617,13 @@ fn open_new_doc(id: DocId, path: &Path, ec: EditorConfig) -> (Document, String) 
 }
 
 /// Populate a loaded document from UTF-8 file text and `.editorconfig`.
-fn finish_open_doc(id: DocId, path: &Path, raw: &str, ec: EditorConfig) -> (Document, String) {
+fn finish_open_doc(
+    id: DocId,
+    path: &Path,
+    rules: &Filetypes,
+    raw: &str,
+    ec: EditorConfig,
+) -> (Document, String) {
     let stripped = if ec.charset.is_some_and(Charset::is_utf8) {
         raw.strip_prefix('\u{feff}').unwrap_or(raw)
     } else {
@@ -644,7 +651,11 @@ fn finish_open_doc(id: DocId, path: &Path, raw: &str, ec: EditorConfig) -> (Docu
     doc.editorconfig = ec;
     doc.refresh_git_branch();
     crate::startup::mark("file: git branch read");
-    let language = language_for(path, doc.text.line(0).to_string().trim_end_matches('\n'));
+    let language = language::detect(
+        rules,
+        path,
+        doc.text.line(0).to_string().trim_end_matches('\n'),
+    );
     let note = if doc.set_language(language) {
         ""
     } else {

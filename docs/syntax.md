@@ -4,7 +4,10 @@ Code: `src/syntax/mod.rs` (`Syntax`), `src/syntax/languages.rs` (the grammars), 
 (`syntax_styles`, `draw_syntax`). Decision: ADR [0009](adr/0009-tree-sitter.md).
 
 ```text
-Document::open ──▶ language_for(path, first line) ──▶ Syntax::parse(text, language id)
+Document::open ──▶ detect(rules, path, first line) ──▶ Document::set_language(id)
+                   1. user rule (Config::filetypes),      stores the id, then
+                      if known_id accepts its id          Syntax::parse(text, language id)
+                   2. language_for: extension, file name, #! line
 Document::apply(cs) ──▶ Syntax::update(cs, old text): InputEdits, then an incremental parse
 undo, redo, reload ──▶ Syntax::reparse(text) from nothing
 editor_view::render ──▶ Syntax::highlights(text, visible lines) ──▶ Theme::get(scope) ──▶ cells
@@ -50,8 +53,48 @@ paints them with `markup.link` and an underline, after the syntax spans. `<C-]>`
 
 Rust, TOML, Markdown, JSON, Python, JavaScript, TypeScript and TSX, Go, Bash, C, Lua, HTML, CSS,
 YAML, Ruby (ADR [0011](adr/0011-ruby-grammar.md)), Fish and Dockerfile
-(ADR [0012](adr/0012-fish-and-dockerfile-grammars.md)). A file gets its language from its extension,
-its name (`Gemfile`, `Dockerfile.dev`) or its `#!` line (`editor::language`).
+(ADR [0012](adr/0012-fish-and-dockerfile-grammars.md)). A file gets its language from a user rule
+(`cfg.filetypes`, see [configuration.md](configuration.md)), then from its extension, its name
+(`Gemfile`, `Dockerfile.dev`) or its `#!` line (`editor::language::detect`).
+
+`Document::language()` is the one answer to "what is the language of this buffer". Only
+`Document::set_language` changes it, and that function also parses the text again. These parts
+get the language from `doc.language()`, not from the path. Some of them also check that the buffer
+has a path:
+
+- the `FileType` segment of the statusline (`ui::statusline::file_type`). A help page shows no
+  file type, although its language is `markdown`.
+- the sign column (`Editor::update_sign_columns`), for a buffer that has a file.
+- the language server: `attach` picks the server of the language, and `didOpen` sends it as the
+  `languageId` (`app::lsp`).
+- the indent: `indent_rules` and the defaults of `Options::language_indent`
+  (`Document::effective_tab_width`, `Document::effective_expand_tab`).
+- the comment tokens of `gcc` and `gc` (`commands::comment`), and the Markdown rules of reflow.
+
+The picker preview has no document. `load_preview` calls `detect` with the same rules
+(`Config::filetypes`), so the preview and the buffer agree.
+
+vibi sets the language when a file opens (also a new file and `:e` on the current file), and when
+a save gives a buffer its first path (`:w name`, `:wq name`, `:x name`), if the buffer has no
+language yet. Edits do not change it: a `#!` line typed later does not change the language.
+
+## Set the filetype
+
+`:filetype yaml`, `:set ft=yaml` and `:set filetype=yaml` override the language of the current
+buffer only. Another buffer with the same extension keeps its language. `:filetype detect` removes
+the override. See [ex.md](ex.md#filetype) and ADR
+[0014](adr/0014-filetype-override.md).
+
+```text
+:filetype yaml ──▶ known_id("yaml") ──▶ Editor::set_filetype
+                    unknown: E474         Document::set_language(Some("yaml")): store, parse
+                                          clear View::widen of each view of the buffer
+                                          a path and a new language: ExRequest::Lsp(Reattach)
+```
+
+The new tree drives the colors, widen and narrow, and the syntax text objects at once. An edit
+after the override uses the incremental parse of the new grammar. Undo and redo parse the text
+again with it.
 
 ## Incremental updates
 

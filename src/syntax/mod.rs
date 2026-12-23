@@ -2,7 +2,7 @@
 //! syntax text objects).
 //!
 //! ```text
-//! Document::open ──▶ Syntax::parse(text, language id)
+//! Document::set_language(language id) ──▶ Syntax::parse(text, language id)
 //! Document::apply(cs) ──▶ Syntax::update(cs, old, new): InputEdits, then an incremental reparse
 //! editor_view ──▶ Syntax::highlights(text, visible lines) ──▶ Theme::get(scope)
 //! ```

@@ -31,9 +31,10 @@ use super::popup::{Anchor, draw_box, pad_x, place};
 use super::style::{Modifiers, Style};
 use super::surface::Surface;
 use super::theme::Theme;
+use crate::config::filetypes::Filetypes;
 use crate::core::rect::Rect;
 use crate::editor::Editor;
-use crate::editor::language::language_for;
+use crate::editor::language::detect;
 use crate::editor::lsp_state::Severity;
 use crate::input::key::{KeyCode, KeyEvent, Mods};
 use crate::job::Job;
@@ -356,7 +357,7 @@ impl<T: PickerItem> Picker<T> {
         }
     }
 
-    fn draw_preview(&self, surface: &mut Surface, area: Rect, theme: &Theme) {
+    fn draw_preview(&self, surface: &mut Surface, area: Rect, theme: &Theme, rules: &Filetypes) {
         let Some(&(idx, _, _)) = self.matches.rows().get(self.selected) else {
             return;
         };
@@ -372,7 +373,7 @@ impl<T: PickerItem> Picker<T> {
                 }
             }
             PreviewTarget::File { path, line } => {
-                self.draw_file_preview(surface, padded, &path, line, theme);
+                self.draw_file_preview(surface, padded, &path, line, theme, rules);
             }
         }
     }
@@ -384,11 +385,12 @@ impl<T: PickerItem> Picker<T> {
         path: &Path,
         target_line: usize,
         theme: &Theme,
+        rules: &Filetypes,
     ) {
         let mut cache = self.cache.borrow_mut();
         let needs_load = cache.as_ref().is_none_or(|c| c.path != path);
         if needs_load {
-            *cache = load_preview(path);
+            *cache = load_preview(path, rules);
         }
         let Some(cached) = cache.as_ref() else {
             return;
@@ -464,7 +466,7 @@ impl<T: PickerItem> Component for Picker<T> {
             }
             let prev_area = Rect::new(div_x + 1, body.y, body.right() - div_x - 1, body.h);
             self.draw_list(surface, list_area, theme);
-            self.draw_preview(surface, prev_area, theme);
+            self.draw_preview(surface, prev_area, theme, &editor.config.filetypes);
         } else {
             self.draw_list(surface, body, theme);
         }
@@ -639,10 +641,13 @@ pub(super) fn draw_scrollbar(
     }
 }
 
-fn load_preview(path: &Path) -> Option<CachedFile> {
+/// Read the file at `path` for the preview. The preview has no document,
+/// so it finds the language with `detect` and the filetype `rules`, as
+/// `Document::open` does.
+fn load_preview(path: &Path, rules: &Filetypes) -> Option<CachedFile> {
     let content = fs::read_to_string(path).ok()?;
     let text = Rope::from_str(&content);
-    let lang = language_for(path, content.lines().next().unwrap_or(""));
+    let lang = detect(rules, path, content.lines().next().unwrap_or(""));
     let syntax = lang.and_then(|l| Syntax::parse(&text, l));
     Some(CachedFile {
         path: path.to_path_buf(),

@@ -112,6 +112,12 @@ modified.
 A buffer with no path (a new buffer) takes the path of `:w path`. A `:w other.txt` on a buffer that
 has a path writes a copy and does not change the buffer's path or its modified state.
 
+When a save gives a buffer its first path, `files::detect_language` detects the language from the
+new path, if the buffer has no language yet. A language that the buffer has, also one that
+`:filetype` set, stays: `:filetype json`, then `:w x.txt` keeps `json`. A new language runs
+`Editor::language_changed`: the widen stacks are cleared, and the buffer can now get a language
+server (see [lsp.md](../lsp.md) §5).
+
 ### 9. The message
 
 `save` returns `"notes.txt" 1L, 3B written`: the line count and the byte count of the text on disk.
@@ -138,7 +144,8 @@ Each failure is a message. The buffer does not change, and it stays modified.
 | `:x` | `:exit`, `:write-quit-if-modified` | Write only if modified, then quit. |
 | `:q` | `:quit` | Quit. Refuse with `E37` if modified, unless `:q!`. |
 | `:qa` | `:quit-all` | Quit. Refuse if any buffer is modified, unless `:qa!`. |
-| `:e [file]` | `:open` | Open a file, or reload the current file. Refuse with `E37` if modified, unless `:e!`. |
+| `:e [file]` | `:open` | Open a file, or reload the current file. Refuse with `E37` if modified, unless `:e!`. A reload detects the language again and removes a `:filetype` override. |
+| `:filetype [id]` | `:ft` | Show or set the language of the buffer. A save keeps it. |
 
 ## Where the code is
 

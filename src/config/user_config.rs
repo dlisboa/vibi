@@ -15,6 +15,7 @@ use super::Config;
 /// cfg.options.tab_width = 2;
 /// cfg.options.scrolloff = 8;
 /// cfg.options.cursorline = false;
+/// cfg.filetypes.add(".yaml.tpl", "yaml");
 /// ```
 pub fn user_config(cfg: &mut Config) {
     let _ = cfg;

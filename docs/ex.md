@@ -196,6 +196,45 @@ The same list, with the defaults, is in [reference/ex-commands.md](reference/ex-
 
 Several words can follow one `:set`. An unknown name gives `E518`; a bad number gives `E521`.
 
+`ft` and `filetype` are not in `OPTION_SPECS`. The table holds the global `Options`, and the
+filetype belongs to the buffer. `set` gives each word to `filetype::set_word` first:
+
+| Form | Action |
+|---|---|
+| `:set ft`, `:set ft?` | show `filetype=yaml` (`filetype=` for none) |
+| `:set ft=yaml`, `:set filetype=yaml` | the same as `:filetype yaml` |
+| `:set ft=` | `E474: Invalid argument: ft=` |
+
+The `:set` listing does not show the filetype.
+
+## `:filetype`
+
+Code: `src/commands/ex/filetype.rs` (the command), `src/editor/filetype.rs` (`Editor::set_filetype`,
+`Editor::detect_filetype`, `Editor::filetype_text`). Decision: ADR
+[0014](adr/0014-filetype-override.md). Abbreviation `:filet`, alias `:ft`.
+
+| Form | Action |
+|---|---|
+| `:filetype` | show `filetype=yaml` |
+| `:filetype yaml` | set the language of the buffer to `yaml` |
+| `:filetype detect` | remove the override: detect the language again with the rules of `Config::filetypes` |
+
+- `language::known_id` checks the id. An unknown id gives
+  `E474: Unknown filetype: x (known: c, cpp, css, …)`. `<Tab>` completes `detect` and the known ids.
+- `Document::set_language` stores the id and parses the text again. If the text is over
+  `syntax::MAX_BYTES`, the message ends with `(too large for syntax colors)`, as the open message
+  does. The id is stored all the same: the statusline and the LSP use it.
+- A change of language runs `Editor::language_changed`. It clears `View::widen` in each view of
+  the buffer, and on a buffer with a path it pushes `ExRequest::Lsp(LspAction::Reattach)`. `:e`
+  with a new detected language and a save that gives the buffer its first path run it too.
+- The override is per buffer: it is a field of one `Document`. Other buffers, open or opened
+  later, keep their detected language.
+- The indent defaults of the new language (`language_indent`) apply at once, unless the buffer has
+  a detected indent, a `:set` value or an `.editorconfig` value.
+- The override is not saved. It stays through edits, undo and `:w`. `:e` loads the file again and
+  detects the language again, so it removes the override. `:filetype detect` on a buffer with no
+  path gives no language.
+
 ## History and completion
 
 Code: `src/commands/cmdline.rs`.

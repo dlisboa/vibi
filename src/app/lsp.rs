@@ -11,6 +11,7 @@
 //! | `DocLsp::changes` not empty | one `didChange`, version + 1 |
 //! | `DocLsp::saved` | `didSave` |
 //! | the document is gone | `didClose` |
+//! | the language changed (`:filetype`, `:e`, the first save) | `didClose` (if open), then `didOpen` with the new `languageId` |
 //!
 //! The changes wait in the document until the server is ready, so every
 //! position uses the encoding that the server chose.
@@ -24,7 +25,6 @@ use super::lsp_features::{CompletionSession, PendingRequest};
 use super::lsp_inlay::InlayHintTracker;
 use crate::config::lsp::LspConfig;
 use crate::editor::document::{DocId, Document};
-use crate::editor::language::language_for;
 use crate::editor::lsp_state::{DocLsp, LspChange};
 use crate::editor::{Editor, LspAction};
 use crate::event::Event;
@@ -177,13 +177,16 @@ impl<B: Backend> App<B> {
         }
     }
 
+    /// `publishDiagnostics` from server `id`. Only the server that has the
+    /// document open can set its diagnostics: after a reattach, a late
+    /// message of the old server must not replace those of the new one.
     fn on_diagnostics(&mut self, id: ServerId, params: &Json) {
         let Some(lsp) = self.lsp.as_ref() else { return };
         let uri = params.get("uri").and_then(Json::as_str).unwrap_or("");
         let Some(doc_id) = lsp
             .open
             .iter()
-            .find(|(_, (_, u))| u == uri)
+            .find(|(_, (server, u))| u == uri && *server == id)
             .map(|(d, _)| *d)
         else {
             return;
@@ -195,13 +198,10 @@ impl<B: Backend> App<B> {
     }
 
     /// `:lsp-log`, `:lsp-start`, `:lsp-restart`, `:lsp-stop` for the
-    /// current buffer.
+    /// current buffer, and the reattach after a change of its language.
     pub(super) fn run_lsp_action(&mut self, action: LspAction) {
         let doc = self.editor.current().1;
-        let language = doc
-            .path
-            .as_deref()
-            .and_then(|p| language_for(p, &first_line(&doc.text)));
+        let language = doc.path.as_ref().and(doc.language());
         let server = doc.lsp.as_ref().map(|l| ServerId(l.server));
         match (action, server) {
             (LspAction::Log, _) => self.open_log(language),
@@ -224,6 +224,7 @@ impl<B: Backend> App<B> {
             }
             (LspAction::Stop, Some(id)) => self.stop_server(id, false),
             (LspAction::Restart, Some(id)) => self.stop_server(id, true),
+            (LspAction::Reattach, _) => self.reattach(),
         }
     }
 
@@ -288,6 +289,22 @@ impl<B: Backend> App<B> {
             .set_info(format!("{verb} the {language} language server"));
     }
 
+    /// Detach the current buffer after a change of its language. The
+    /// server got the `languageId` at `didOpen`, so close the document on
+    /// it. The next sync attaches the document to the server of the new
+    /// language, if one exists, and sends `didOpen`. The old server
+    /// continues for its other documents. Its diagnostics and inlay hints
+    /// are for the old language, so clear them.
+    fn reattach(&mut self) {
+        let Some(lsp) = self.lsp.as_mut() else { return };
+        let doc = self.editor.current_mut().1;
+        close_doc(lsp, doc.id);
+        lsp.no_server.remove(&doc.id);
+        doc.lsp = None;
+        doc.diagnostics.clear();
+        doc.inlay_hints.clear();
+    }
+
     /// Bring every server up to date with the documents. See the module doc.
     pub(super) fn sync_lsp(&mut self) {
         let Some(lsp) = self.lsp.as_mut() else {
@@ -309,16 +326,22 @@ impl<B: Backend> App<B> {
             .copied()
             .collect();
         for doc in closed {
-            lsp.inlay.clear_doc(doc);
-            if let Some((server, uri)) = lsp.open.remove(&doc) {
-                lsp.registry.notify(
-                    server,
-                    "textDocument/didClose",
-                    obj! { "textDocument" => doc_id(&uri) },
-                );
-            }
+            close_doc(lsp, doc);
         }
         self.sync_inlay_hints();
+    }
+}
+
+/// `didClose` for document `id`, if a server has it open. Drop its inlay
+/// hint requests, so a late reply does not match.
+fn close_doc(lsp: &mut LspState, id: DocId) {
+    lsp.inlay.clear_doc(id);
+    if let Some((server, uri)) = lsp.open.remove(&id) {
+        lsp.registry.notify(
+            server,
+            "textDocument/didClose",
+            obj! { "textDocument" => doc_id(&uri) },
+        );
     }
 }
 
@@ -355,14 +378,14 @@ fn sync_doc(lsp: &mut LspState, editor: &mut Editor, id: DocId) {
     };
     let uri = path_to_uri(&path);
     if doc.lsp.as_ref().is_some_and(|s| s.version == 0) {
-        open_doc(lsp, doc, server, &path, &uri);
+        open_doc(lsp, doc, server, &uri);
     }
     send_changes(lsp, doc, server, &uri, enc);
 }
 
 /// `didOpen` for `doc`, with version 1. Changes before it are in its text.
-fn open_doc(lsp: &mut LspState, doc: &mut Document, server: ServerId, path: &Path, uri: &str) {
-    let language = language_for(path, &first_line(&doc.text)).unwrap_or("plaintext");
+fn open_doc(lsp: &mut LspState, doc: &mut Document, server: ServerId, uri: &str) {
+    let language = doc.language().unwrap_or("plaintext");
     let Some(state) = doc.lsp.as_mut() else {
         return;
     };
@@ -416,7 +439,7 @@ fn attach_doc(lsp: &mut LspState, editor: &mut Editor, id: DocId) {
         return;
     }
     let root = doc.path.is_some().then(|| editor.root_of(doc));
-    let attached = root.and_then(|root| attach(lsp, doc.path.as_deref(), &root, &doc.text));
+    let attached = root.and_then(|root| attach(lsp, doc.path.as_deref(), &root, doc.language()));
     match (attached, editor.docs.get_mut(&id)) {
         (Some(server), Some(doc)) => {
             doc.lsp = Some(DocLsp {
@@ -428,20 +451,19 @@ fn attach_doc(lsp: &mut LspState, editor: &mut Editor, id: DocId) {
     }
 }
 
-/// Start or find the server for a document at `path` with the project
-/// root `root`. Return its id.
-fn attach(lsp: &mut LspState, path: Option<&Path>, root: &Path, text: &ropey::Rope) -> Option<u32> {
+/// Start or find the server of `language` for a document at `path` with
+/// the project root `root`. Return its id.
+fn attach(
+    lsp: &mut LspState,
+    path: Option<&Path>,
+    root: &Path,
+    language: Option<&'static str>,
+) -> Option<u32> {
     let path = std::path::absolute(path?).ok()?;
-    let language = language_for(&path, &first_line(text))?;
+    let language = language?;
     lsp.registry
         .ensure_for(language, &path, root)
         .map(|id| id.0)
-}
-
-fn first_line(text: &ropey::Rope) -> String {
-    text.lines()
-        .next()
-        .map_or_else(String::new, |l| l.to_string())
 }
 
 /// The `contentChanges` of a `didChange`: the edits of each changeset in

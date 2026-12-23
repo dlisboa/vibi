@@ -63,8 +63,9 @@ use `testing::fake_lsp::FakeLsp`, a server in a thread of the test process that 
 Code: `src/lsp/registry.rs`, `src/config/lsp.rs`.
 
 `Registry::ensure_for(language, path, project_root)` returns the server for a file. The app
-gives the project root of the document (`Document::root`, see
-[widen.md](widen.md#the-project-root)).
+gives the language of the document (`Document::language`, see
+[syntax.md](syntax.md#languages)) and its project root (`Document::root`, see
+[widen.md](widen.md#the-project-root)). `didOpen` sends the same language as the `languageId`.
 
 1. Take the `ServerSpec`s of the language, in order (`cfg.lsp.servers`).
 2. Find the root with `server_root`:
@@ -147,9 +148,24 @@ After each event, `App::sync_lsp` compares each document with its server:
 | changes recorded | one `didChange`, version + 1 |
 | saved | `didSave` |
 | the document is gone | `didClose` |
+| the language changed (`:filetype`, `:e`, the first save) | `didClose` (if open), then `didOpen` with the new `languageId` |
 
 The changes wait in the document until the server is ready, so every position uses the encoding
 that the server chose.
+
+A server gets the `languageId` only in `didOpen`. Three paths change the language of a buffer:
+`:filetype` and `:set ft`, `:e` when the detected language is not the one before (for example, it
+removes an override), and a save that gives a buffer with no path its first path. Each calls
+`Editor::language_changed`, which pushes `LspAction::Reattach` if the buffer has a path. Then
+`App::reattach` detaches the current buffer: `didClose` if a server has it open, remove it from
+`LspState::open` and `LspState::no_server`, set `Document::lsp` to `None` and clear its
+diagnostics and inlay hints. The next sync attaches it to the server of the new language and sends `didOpen`. One
+server can have both languages (`javascript` and `typescript`); then it gets `didClose` and
+`didOpen` for the same URI. The old server continues for its other documents. If no server has the
+new language, the buffer has no server.
+
+A change of language counts as a new request for a server. So after `:lsp-stop`, a change of
+language starts a server again if the new language has one.
 
 ### Incremental changes
 
@@ -174,7 +190,9 @@ middle of a surrogate pair rounds down, and a position past the end of a line is
 
 ## 6. Diagnostics
 
-`textDocument/publishDiagnostics` replaces `Document::diagnostics`. Each `Diagnostic` has a char
+`textDocument/publishDiagnostics` replaces `Document::diagnostics`. Only the server that has the
+document open (`LspState::open`) can replace them. After a reattach to another server, a late
+message of the old server (often an empty list after `didClose`) is ignored. Each `Diagnostic` has a char
 range, and `Document::apply` maps it through each edit, so the signs stay on their text until the
 server sends new ones. The plan put the diagnostics in a map in `Editor`; they are in `Document`
 because the document maps them in the same place as its marks.

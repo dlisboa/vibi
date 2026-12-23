@@ -18,6 +18,7 @@ good (|config|).
 |'colorcolumn'|     `cc`   a vertical guide column
 |'autopairs'|       `ap`   insert closing brackets and quotes
 |'mouse'|           `mouse` click, drag and wheel
+|'filetype'|        `ft`   the language of the buffer (buffer-local)
 |'editorconfig'|    `ec`   load and apply .editorconfig files
 |'inlayhints'|      `ih`   show LSP inlay hints inline
 

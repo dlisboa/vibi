@@ -88,3 +88,12 @@ fn tab_completes_options_and_buffers() {
     h.keys(":set scr<Tab>");
     assert_eq!(line(&h), "set scrolloff");
 }
+
+#[test]
+fn tab_completes_filetypes() {
+    let mut h = Harness::new("|a\n");
+    h.keys(":filetype yam<Tab>");
+    assert_eq!(line(&h), "filetype yaml");
+    h.keys("<Esc>:ft det<Tab>");
+    assert_eq!(line(&h), "ft detect");
+}

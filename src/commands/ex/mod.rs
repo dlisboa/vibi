@@ -22,6 +22,7 @@
 pub mod args;
 pub mod buffers;
 pub mod files;
+pub mod filetype;
 pub mod help;
 pub mod lines;
 pub mod lsp;
@@ -114,6 +115,7 @@ pub static ALL_COMMANDS: LazyLock<Vec<ExCommand>> = LazyLock::new(|| {
         buffers::COMMANDS.as_slice(),
         args::COMMANDS.as_slice(),
         set::COMMANDS.as_slice(),
+        filetype::COMMANDS.as_slice(),
         lsp::COMMANDS.as_slice(),
         lsp::FEATURE_COMMANDS.as_slice(),
         help::COMMANDS.as_slice(),

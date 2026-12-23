@@ -11,6 +11,7 @@ fn p3_statusline_normal_snapshot() {
     {
         let doc = h.app.editor.current_mut().1;
         doc.path = Some("src/main.rs".into());
+        doc.set_language(Some("rust"));
         doc.git_branch = Some("main".to_string());
         doc.diagnostics.push(Diagnostic {
             range: (0, 2),

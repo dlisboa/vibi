@@ -260,3 +260,173 @@ fn lsp_stop_and_restart() {
     h.keys(":lsp-restart<CR>");
     h.wait_until(|_| fake2.count("initialize") == 2 && fake2.count("textDocument/didOpen") == 2);
 }
+
+/// A new project with `src/{file}` that holds `text`, open in a harness
+/// with an LSP client. Return the harness and the URI of the file.
+fn open_file(name: &str, file: &str, text: &str, fake: &FakeLsp) -> (Harness, String) {
+    let dir = project(name);
+    let path = dir.join("src").join(file);
+    fs::write(&path, text).expect("write the file");
+    let mut h = Harness::with_lsp(fake.spawner());
+    h.keys(&format!(":e {}<CR>", path.display()));
+    (h, format!("file://{}", path.display()))
+}
+
+/// The `uri` and `languageId` of the `textDocument` of `msg`.
+fn doc_of(msg: &Json) -> (Option<&str>, Option<&str>) {
+    let field = |name| msg.path(&["params", "textDocument", name])?.as_str();
+    (field("uri"), field("languageId"))
+}
+
+#[test]
+fn filetype_change_reopens_document() {
+    let fake = FakeLsp::new();
+    let text = "let a = 1;\nlet x = 1;\n";
+    let (mut h, uri) = open_file("lsp_ft_reopen", "a.js", text, &fake);
+    h.wait_until(|_| fake.count("textDocument/didOpen") == 1);
+    fake.send(&diagnostic(&uri));
+    h.wait_until(|h| !h.app.editor.current().1.diagnostics.is_empty());
+    h.keys(":filetype typescript<CR>");
+    let old = &h.app.editor.current().1.diagnostics;
+    assert_eq!(old.len(), 0, "a change of language clears the diagnostics");
+    // The event that attaches the document does not open it.
+    h.keys("<Esc>");
+    h.wait_until(|_| fake.count("textDocument/didOpen") == 2);
+    let methods = fake.methods();
+    let docs: Vec<&str> = methods
+        .iter()
+        .map(String::as_str)
+        .filter(|m| m.starts_with("textDocument/"))
+        .collect();
+    assert_eq!(
+        docs,
+        [
+            "textDocument/didOpen",
+            "textDocument/didClose",
+            "textDocument/didOpen"
+        ]
+    );
+    let close = &fake.messages("textDocument/didClose")[0];
+    assert_eq!(doc_of(close).0, Some(uri.as_str()));
+    let open = &fake.messages("textDocument/didOpen")[1];
+    assert_eq!(doc_of(open), (Some(uri.as_str()), Some("typescript")));
+    assert_eq!(fake.count("initialize"), 1, "one server for both languages");
+}
+
+#[test]
+fn filetype_change_to_language_without_server_closes_document() {
+    let fake = FakeLsp::new();
+    let (mut h, uri) = open_file("lsp_ft_close", "a.json", "{}\n", &fake);
+    h.wait_until(|_| fake.count("textDocument/didOpen") == 1);
+    h.keys(":filetype yaml<CR><Esc>");
+    h.wait_until(|_| fake.count("textDocument/didClose") == 1);
+    let close = &fake.messages("textDocument/didClose")[0];
+    assert_eq!(doc_of(close).0, Some(uri.as_str()));
+    assert!(h.app.editor.current().1.lsp.is_none());
+    h.keys("x");
+    assert_eq!(fake.count("textDocument/didOpen"), 1);
+    assert_eq!(fake.count("textDocument/didChange"), 0);
+    assert_eq!(fake.count("exit"), 0, "the server stays for other buffers");
+}
+
+#[test]
+fn filetype_change_on_buffer_without_server() {
+    let fake = FakeLsp::new();
+    let (mut h, uri) = open_file("lsp_ft_none", "notes.txt", "{}\n", &fake);
+    h.keys(":filetype yaml<CR><Esc>x");
+    assert_eq!(fake.methods().len(), 0);
+    assert!(h.app.editor.current().1.lsp.is_none());
+    h.keys("u:filetype json<CR><Esc>");
+    h.wait_until(|_| fake.count("textDocument/didOpen") == 1);
+    let open = &fake.messages("textDocument/didOpen")[0];
+    assert_eq!(doc_of(open), (Some(uri.as_str()), Some("json")));
+}
+
+#[test]
+fn reload_that_removes_the_override_closes_document() {
+    let fake = FakeLsp::new();
+    let (mut h, uri) = open_file("lsp_ft_reload", "notes.txt", "{}\n", &fake);
+    h.keys(":filetype json<CR><Esc>");
+    h.wait_until(|_| fake.count("textDocument/didOpen") == 1);
+    h.keys(":e<CR><Esc>");
+    h.wait_until(|_| fake.count("textDocument/didClose") == 1);
+    let close = &fake.messages("textDocument/didClose")[0];
+    assert_eq!(doc_of(close).0, Some(uri.as_str()));
+    let doc = h.app.editor.current().1;
+    assert_eq!(doc.language(), None);
+    assert!(doc.lsp.is_none());
+    h.keys("x");
+    assert_eq!(fake.count("textDocument/didChange"), 0);
+}
+
+#[test]
+fn reload_reopens_document_with_detected_language() {
+    let fake = FakeLsp::new();
+    let (mut h, _) = open_file("lsp_ft_reload_js", "a.js", "let a;\n", &fake);
+    h.wait_until(|_| fake.count("textDocument/didOpen") == 1);
+    h.keys(":filetype typescript<CR><Esc>");
+    h.wait_until(|_| fake.count("textDocument/didOpen") == 2);
+    h.keys(":e<CR><Esc>");
+    h.wait_until(|_| fake.count("textDocument/didOpen") == 3);
+    let open = &fake.messages("textDocument/didOpen")[2];
+    assert_eq!(doc_of(open).1, Some("javascript"));
+    assert_eq!(fake.count("textDocument/didClose"), 2);
+}
+
+#[test]
+fn first_save_attaches_the_server_of_the_new_language() {
+    let fake = FakeLsp::new();
+    let dir = project("lsp_first_save");
+    let path = dir.join("src/x.json");
+    let mut h = Harness::with_lsp(fake.spawner());
+    h.keys("i{}<Esc>");
+    h.keys(&format!(":w {}<CR><Esc>", path.display()));
+    h.wait_until(|_| fake.count("textDocument/didOpen") == 1);
+    let open = &fake.messages("textDocument/didOpen")[0];
+    let uri = format!("file://{}", path.display());
+    assert_eq!(doc_of(open), (Some(uri.as_str()), Some("json")));
+}
+
+/// A spawner that connects the JSON server to `json` and every other
+/// server to `other`, so that each fake is one server.
+fn two_servers(json: &FakeLsp, other: &FakeLsp) -> Spawner {
+    let (json, other) = (json.spawner(), other.spawner());
+    Arc::new(move |spec, root: &Path| {
+        if spec.program() == "vscode-json-language-server" {
+            json(spec, root)
+        } else {
+            other(spec, root)
+        }
+    })
+}
+
+#[test]
+fn old_server_diagnostics_do_not_replace_new_ones() {
+    let (json, toml) = (FakeLsp::new(), FakeLsp::new());
+    let dir = project("lsp_ft_diag");
+    let path = dir.join("src/a.json");
+    fs::write(&path, "{}\n\"aaaaaaaaaa\"\n").expect("write a.json");
+    let uri = format!("file://{}", path.display());
+    let mut h = Harness::with_lsp(two_servers(&json, &toml));
+    h.keys(&format!(":e {}<CR>", path.display()));
+    h.wait_until(|_| json.count("textDocument/didOpen") == 1);
+    h.keys(":filetype toml<CR><Esc>");
+    h.wait_until(|_| toml.count("textDocument/didOpen") == 1);
+    toml.send(&diagnostic(&uri));
+    h.wait_until(|h| !h.app.editor.current().1.diagnostics.is_empty());
+    let empty: Vec<Json> = Vec::new();
+    json.send(&obj! {
+        "jsonrpc" => "2.0",
+        "method" => "textDocument/publishDiagnostics",
+        "params" => obj! { "uri" => uri.as_str(), "diagnostics" => empty },
+    });
+    // The server handles its messages in order: after this message, the
+    // client has handled the diagnostics too.
+    json.send(&obj! {
+        "jsonrpc" => "2.0",
+        "method" => "window/showMessage",
+        "params" => obj! { "type" => 3, "message" => "json done" },
+    });
+    h.wait_until(|h| h.message().as_deref() == Some("json done"));
+    assert_eq!(h.app.editor.current().1.diagnostics.len(), 1);
+}

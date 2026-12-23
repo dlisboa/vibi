@@ -4,15 +4,17 @@ use std::path::PathBuf;
 
 use vibi::testing::harness::Harness;
 
-/// A harness with `markup` and `path` set as the document path.
+/// A harness with `markup` and `path` set as the document path. The
+/// language is detected, as `Document::open` does.
 fn with_path(markup: &str, path: &str) -> Harness {
     let mut h = Harness::new(markup);
     h.app.editor.current_mut().1.path = Some(PathBuf::from(path));
+    h.app.editor.detect_filetype();
     h
 }
 
 /// A harness with `markup` and an explicit language id.
-fn with_lang(markup: &str, lang: &str) -> Harness {
+fn with_lang(markup: &str, lang: &'static str) -> Harness {
     let mut h = Harness::new(markup);
     h.app.editor.current_mut().1.set_language(Some(lang));
     h
@@ -172,7 +174,7 @@ fn gcc_handles_unsupported_language_and_shebang_and_set_language() {
         Some("No comment syntax for this buffer")
     );
 
-    let mut shebang = Harness::new("#!/usr/bin/env python3\n|print(1)\n");
+    let mut shebang = with_path("#!/usr/bin/env python3\n|print(1)\n", "run");
     shebang.keys("gcc");
     assert_eq!(shebang.text(), "#!/usr/bin/env python3\n# print(1)\n");
 

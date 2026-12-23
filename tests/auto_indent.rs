@@ -21,7 +21,7 @@ fn open_file(tag: &str, file: &str, content: &str) -> (Harness, PathBuf) {
 }
 
 /// Harness with `markup` and `language` set on its document.
-fn with_lang(markup: &str, language: &str) -> Harness {
+fn with_lang(markup: &str, language: &'static str) -> Harness {
     let mut h = Harness::new(markup);
     h.app.editor.current_mut().1.set_language(Some(language));
     h

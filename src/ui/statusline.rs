@@ -17,7 +17,6 @@ use crate::core::position::last_line;
 use crate::core::search::matches_in_line;
 use crate::editor::Editor;
 use crate::editor::document::Document;
-use crate::editor::language::language_for;
 use crate::editor::lsp_state::Severity;
 use crate::editor::mode::Mode;
 use crate::editor::view::View;
@@ -208,10 +207,14 @@ fn search_count(editor: &Editor, view: &View, doc: &Document) -> Option<String> 
     (total > 0).then(|| format!("[{current}/{total}]"))
 }
 
+/// The language of `doc`. A help page shows none: its language is
+/// always `markdown`.
 fn file_type(doc: &Document) -> Option<&'static str> {
-    let path = doc.path.as_deref()?;
-    let first = doc.text.line(0).to_string();
-    language_for(path, &first)
+    if doc.help.is_some() {
+        None
+    } else {
+        doc.language()
+    }
 }
 
 fn position_text(doc: &Document, view: &View) -> String {

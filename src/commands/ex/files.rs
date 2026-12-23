@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use super::{ExArgs, ExCommand};
 use crate::editor::Editor;
+use crate::editor::language::detect;
 
 /// The message for a quit with unsaved changes.
 const E37: &str = "E37: No write since last change (add ! to override)";
@@ -77,12 +78,35 @@ pub static COMMANDS: [ExCommand; 7] = [
 
 fn write(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
     let path = (!args.args.is_empty()).then(|| expand_path(&args.args));
+    let had_path = editor.current().1.path.is_some();
     let use_ec = editor.config.options.editorconfig;
     let (view, doc) = editor.current_mut();
     let message =
         doc.save_with_options(path.as_deref(), args.bang, use_ec, Some(&mut view.cursors))?;
+    if !had_path {
+        detect_language(editor);
+    }
     editor.set_info(message);
     Ok(())
+}
+
+/// Give the current buffer a language after a save gave it its first
+/// path. A language that the buffer has already stays. A new language
+/// runs `Editor::language_changed`, so a server can attach.
+fn detect_language(editor: &mut Editor) {
+    let doc = editor.current().1;
+    if doc.language().is_some() {
+        return;
+    }
+    let Some(path) = doc.path.as_deref() else {
+        return;
+    };
+    let first = doc.text.line(0).to_string();
+    let language = detect(&editor.config.filetypes, path, &first);
+    editor.current_mut().1.set_language(language);
+    if language.is_some() {
+        editor.language_changed();
+    }
 }
 
 fn write_quit(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {

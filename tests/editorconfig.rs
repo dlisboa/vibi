@@ -3,6 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use vibi::config::filetypes::Filetypes;
 use vibi::core::editorconfig::Charset;
 use vibi::core::line_ending::LineEnding;
 use vibi::editor::document::{DocId, Document};
@@ -54,7 +55,7 @@ fn document_open_and_save_apply_trim_eol_final_newline_and_bom() {
 
     let crlf_path = dir.join("a.crlf");
     fs::write(&crlf_path, "one   \ntwo\t\t").expect("write");
-    let (mut doc, _) = Document::open(DocId(1), &crlf_path).expect("open");
+    let (mut doc, _) = Document::open(DocId(1), &crlf_path, &Filetypes::default()).expect("open");
     assert_eq!(doc.editorconfig.max_line_length, Some(80));
     doc.save(None, false).expect("save");
     assert_eq!(
@@ -66,7 +67,8 @@ fn document_open_and_save_apply_trim_eol_final_newline_and_bom() {
 
     let nofinal_path = dir.join("b.nofinal");
     fs::write(&nofinal_path, "alpha\nbeta\n").expect("write");
-    let (mut doc, _) = Document::open(DocId(2), &nofinal_path).expect("open");
+    let (mut doc, _) =
+        Document::open(DocId(2), &nofinal_path, &Filetypes::default()).expect("open");
     doc.save(None, false).expect("save");
     assert_eq!(
         fs::read_to_string(&nofinal_path).expect("read"),
@@ -75,7 +77,7 @@ fn document_open_and_save_apply_trim_eol_final_newline_and_bom() {
 
     let cr_path = dir.join("c.cr");
     fs::write(&cr_path, "first\rsecond\r").expect("write");
-    let (mut doc, _) = Document::open(DocId(3), &cr_path).expect("open");
+    let (mut doc, _) = Document::open(DocId(3), &cr_path, &Filetypes::default()).expect("open");
     assert_eq!(doc.line_ending, LineEnding::Cr);
     assert_eq!(doc.text.to_string(), "first\nsecond\n");
     doc.save(None, false).expect("save");
@@ -86,7 +88,7 @@ fn document_open_and_save_apply_trim_eol_final_newline_and_bom() {
 
     let bom_path = dir.join("d.bom");
     fs::write(&bom_path, "\u{feff}hi\n").expect("write");
-    let (mut doc, _) = Document::open(DocId(4), &bom_path).expect("open");
+    let (mut doc, _) = Document::open(DocId(4), &bom_path, &Filetypes::default()).expect("open");
     assert_eq!(doc.editorconfig.charset, Some(Charset::Utf8Bom));
     assert_eq!(doc.text.to_string(), "hi\n");
     doc.save(None, false).expect("save");
@@ -94,7 +96,7 @@ fn document_open_and_save_apply_trim_eol_final_newline_and_bom() {
 
     let lat_path = dir.join("e.lat");
     fs::write(&lat_path, "ascii\n").expect("write");
-    let (doc, msg) = Document::open(DocId(5), &lat_path).expect("open");
+    let (doc, msg) = Document::open(DocId(5), &lat_path, &Filetypes::default()).expect("open");
     assert_eq!(doc.editorconfig.charset, Some(Charset::Latin1));
     assert!(msg.contains("charset=latin1"), "{msg}");
 }

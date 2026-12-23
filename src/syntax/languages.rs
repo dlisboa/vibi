@@ -93,6 +93,11 @@ pub fn for_id(id: &str) -> Option<&'static LanguageConfig> {
     LANGUAGES.iter().find(|l| l.ids.contains(&id))
 }
 
+/// The LSP language ids of all built-in grammars.
+pub fn ids() -> impl Iterator<Item = &'static str> {
+    LANGUAGES.iter().flat_map(|l| l.ids.iter().copied())
+}
+
 #[allow(
     clippy::vec_init_then_push,
     unused_mut,

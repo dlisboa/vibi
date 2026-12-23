@@ -23,8 +23,10 @@
 //! above the line (`ui::completion_grid`).
 
 use crate::command;
+use crate::commands::ex::filetype::DETECT;
 use crate::commands::ex::{EX_COMMANDS, files::expand_path, find, set::OPTION_SPECS};
 use crate::editor::Editor;
+use crate::editor::language::known_ids;
 use crate::editor::message::{CmdLine, Completion, CompletionItem};
 use crate::editor::mode::Mode;
 use crate::input::key::{KeyCode, KeyEvent, Mods};
@@ -259,6 +261,7 @@ fn argument_title(command: Option<&str>) -> &'static str {
         Some("buffer" | "bdelete") => "buffers",
         Some("help") => "help tags",
         Some("set") => "options",
+        Some("filetype") => "filetypes",
         _ => "matches",
     }
 }
@@ -336,8 +339,18 @@ fn argument_candidates(editor: &Editor, command: Option<&str>, word: &str) -> Ve
                 doc: Some(o.doc.to_string()),
             })
             .collect(),
+        Some("filetype") => plain_items(filetype_candidates(word)),
         _ => Vec::new(),
     }
+}
+
+/// `detect` and the known language ids that start with `word`.
+fn filetype_candidates(word: &str) -> Vec<String> {
+    std::iter::once(DETECT)
+        .chain(known_ids())
+        .filter(|id| id.starts_with(word))
+        .map(str::to_string)
+        .collect()
 }
 
 /// Files and directories that start with `word`. Directories end with `/`.
