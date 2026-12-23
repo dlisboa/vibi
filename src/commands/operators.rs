@@ -370,10 +370,7 @@ pub(super) fn indent_edits(
         Operator::Dedent => IndentOp::Dedent,
         _ => return crate::editor::indent::reindent(editor, lines),
     };
-    let shift = |&line: &usize| {
-        let own = editor.line_indent(doc, line);
-        indent_edit(&doc.text, line, op, &own.unit, own.tab, "")
-    };
+    let shift = |&line: &usize| indent_edit(&doc.text, line, op, &editor.line_indent(doc, line));
     Ok(lines.iter().filter_map(shift).collect())
 }
 

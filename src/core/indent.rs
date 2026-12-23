@@ -15,7 +15,9 @@ use crate::core::chars::is_blank;
 use crate::core::comment::{
     self, CommentSyntax, block_base_indent, block_comment_opener, has_closing_star_slash,
 };
-use crate::core::position::{indent_text, line_bounds, line_len_no_eol, line_text, split_indent};
+use crate::core::position::{
+    indent_end, indent_text, line_bounds, line_len_no_eol, line_text, split_indent,
+};
 
 /// Maximum lines inspected when detecting a file's indentation style.
 const MAX_DETECT_LINES: usize = 1000;
@@ -26,15 +28,13 @@ const MAX_MATCH_SCAN: usize = 500;
 /// Candidate space-indent widths for auto-detection.
 const DETECT_WIDTHS: [usize; 4] = [2, 4, 8, 3];
 
-/// The three indent changes.
+/// The indent changes that do not depend on other lines.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IndentOp {
     /// `>`
     Indent,
     /// `<`
     Dedent,
-    /// `=`
-    Reindent,
 }
 
 /// What a syntax tree says about the indent of one line.
@@ -65,6 +65,12 @@ pub enum DetectedIndent {
     /// Indented with `width` spaces per level (`expand_tab = true`).
     Spaces(usize),
 }
+
+/// The first words that open a block in Ruby.
+const RUBY_OPENERS: [&str; 15] = [
+    "def", "class", "module", "if", "unless", "while", "until", "for", "case", "begin", "else",
+    "elsif", "when", "rescue", "ensure",
+];
 
 /// Keyword-delimited block style for languages without braces.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -269,10 +275,7 @@ pub fn reindent_edits(
             Some(hint) => hinted_indent(text, line, hint, &own.unit, &computed),
             None => target_indent_for(text, line, &own, &style, &computed),
         };
-        let reindent = IndentOp::Reindent;
-        if let Some(edit) = indent_edit(text, line, reindent, &own.unit, own.tab, &target) {
-            edits.push(edit);
-        }
+        edits.extend(reindent_edit(text, line, &target));
         computed.insert(line, target);
     }
     edits
@@ -304,41 +307,38 @@ pub fn hinted_indent(
     }
 }
 
-/// The edit that changes the indent of `line` for `op`, if any.
-/// `target` is the indent for `=`.
-pub fn indent_edit(
-    text: &Rope,
-    line: usize,
-    op: IndentOp,
-    unit: &str,
-    tab: usize,
-    target: &str,
-) -> Option<Edit> {
+/// The edit that adds one level to the indent of `line`, or removes one.
+/// `None` for an empty line, or if there is no indent to remove.
+pub fn indent_edit(text: &Rope, line: usize, op: IndentOp, own: &LineIndent) -> Option<Edit> {
     if line_len_no_eol(text, line) == 0 {
         return None;
     }
     let start = text.line_to_char(line);
-    let current = indent_text(text, line);
     match op {
         IndentOp::Indent => Some(Edit {
             start,
             end: start,
-            text: Some(unit.to_string()),
+            text: Some(own.unit.clone()),
         }),
         IndentOp::Dedent => {
-            let remove = dedent_width(&current, tab);
+            let remove = dedent_width(&indent_text(text, line), own.tab);
             (remove > 0).then_some(Edit {
                 start,
                 end: start + remove,
                 text: None,
             })
         }
-        IndentOp::Reindent => (current != target).then(|| Edit {
-            start,
-            end: start + current.chars().count(),
-            text: Some(target.to_string()),
-        }),
     }
+}
+
+/// The edit that gives `line` the indent `target` (`=`), if it has another
+/// indent now.
+fn reindent_edit(text: &Rope, line: usize, target: &str) -> Option<Edit> {
+    (indent_text(text, line) != target).then(|| Edit {
+        start: text.line_to_char(line),
+        end: indent_end(text, line),
+        text: Some(target.to_string()),
+    })
 }
 
 /// Compute the target indent for `line` during `=` reindent.
@@ -479,49 +479,25 @@ fn net_brackets(code: &str) -> isize {
 fn keyword_opens(trimmed: &str, kind: KeywordBlocks) -> bool {
     let first = first_word(trimmed);
     let last = last_word(trimmed);
+    if last == "end" {
+        // The block closes on the same line.
+        return false;
+    }
     match kind {
         KeywordBlocks::None => false,
         KeywordBlocks::Ruby => {
-            if last == "end" {
-                return false;
-            }
-            last == "do"
-                || trimmed.contains(" do |")
-                || matches!(
-                    first,
-                    "def"
-                        | "class"
-                        | "module"
-                        | "if"
-                        | "unless"
-                        | "while"
-                        | "until"
-                        | "for"
-                        | "case"
-                        | "begin"
-                        | "else"
-                        | "elsif"
-                        | "when"
-                        | "rescue"
-                        | "ensure"
-                )
+            last == "do" || trimmed.contains(" do |") || RUBY_OPENERS.contains(&first)
         }
         KeywordBlocks::Lua => {
-            if last == "end" {
-                return false;
-            }
             matches!(last, "then" | "do" | "else" | "repeat")
                 || first == "function"
                 || trimmed.starts_with("local function")
         }
         KeywordBlocks::Shell => matches!(last, "then" | "do" | "else"),
-        KeywordBlocks::Fish => {
-            last != "end"
-                && matches!(
-                    first,
-                    "function" | "if" | "else" | "for" | "while" | "switch" | "begin" | "case"
-                )
-        }
+        KeywordBlocks::Fish => matches!(
+            first,
+            "function" | "if" | "else" | "for" | "while" | "switch" | "begin" | "case"
+        ),
     }
 }
 
@@ -614,8 +590,7 @@ fn skip_char_literal(chars: &[(usize, char)], i: usize) -> Option<usize> {
 
 /// Remove one indent level from the end of `indent`.
 fn dedent_once(indent: &str, tab: usize) -> String {
-    let remove = dedent_width(indent, tab);
-    indent.chars().skip(remove).collect()
+    indent[dedent_width(indent, tab)..].to_string()
 }
 
 /// How many leading chars `<` removes: one tab, or up to `tab` spaces.
