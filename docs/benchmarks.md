@@ -55,7 +55,7 @@ The file list and grep run on a worker thread, so their time does not count agai
 | start-up to first frame (a Rust file, highlighted) | 22.9 ms | 22.2 ms | < 40 ms |
 | peak RSS, 10 MB file | 35.3 MB | 35.2 MB | < 40 MB |
 
-The SQLite grammar adds 0.9 MB (ADR 0018).
+The SQLite grammar adds 0.9 MB (ADR 0019).
 
 One typed char in the middle of a large file, parse only (release build):
 

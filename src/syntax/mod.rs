@@ -19,6 +19,7 @@
 //! syntax tree.
 
 mod highlight;
+pub mod indent;
 mod injections;
 pub mod languages;
 mod layers;

@@ -454,11 +454,18 @@ fn open_prefix(doc: &Document, line: usize, below: bool, unit: &str, rules: Inde
             return prefix;
         }
     }
-    if below {
-        indent::open_below_indent(&doc.text, line, unit, rules)
+    let tree = if below {
+        crate::editor::indent::after_break(doc, check_pos, unit)
     } else {
-        indent::open_above_indent(&doc.text, line, unit, rules)
-    }
+        crate::editor::indent::above(doc, line, unit)
+    };
+    tree.unwrap_or_else(|| {
+        if below {
+            indent::open_below_indent(&doc.text, line, unit, rules)
+        } else {
+            indent::open_above_indent(&doc.text, line, unit, rules)
+        }
+    })
 }
 
 /// `<CR>` in insert mode: continue or strip comments, expand bracket pairs
@@ -522,7 +529,13 @@ fn newline_plan(
             CommentAction::Continue { prefix, tail } => newline_edit(pos, &prefix, tail.as_deref()),
         };
     }
-    let (prefix, tail) = indent::newline_indent(&doc.text, pos, unit, rules);
+    let (mut prefix, tail) = indent::newline_indent(&doc.text, pos, unit, rules);
+    // Between brackets (`{|}`) the rules give both lines.
+    if tail.is_none()
+        && let Some(tree) = crate::editor::indent::after_break(doc, pos, unit)
+    {
+        prefix = tree;
+    }
     newline_edit(pos, &prefix, tail.as_deref())
 }
 

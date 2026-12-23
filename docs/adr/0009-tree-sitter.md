@@ -25,5 +25,5 @@ lists `tree-sitter` and the grammar crates as Phase 3 dependencies. Regex-based 
 - Start-up with a Rust file is 19.6 ms (parser, query, first frame). Compiling all queries at
   start-up took about 50 ms, so each query compiles on first use.
 - The build needs a C compiler (Xcode command-line tools, present on any macOS that builds Rust).
-- No injections at first. ADR [0017](0017-injections.md) adds them.
+- No injections at first. ADR [0018](0018-injections.md) adds them.
 - Ruby came later: ADR [0011](0011-ruby-grammar.md).

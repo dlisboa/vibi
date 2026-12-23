@@ -1,4 +1,4 @@
-# ADR 0017: Embedded languages with tree-sitter injections
+# ADR 0018: Embedded languages with tree-sitter injections
 
 ## Context
 
@@ -27,4 +27,6 @@ new host would be new code, and it does not nest.
 - A new host language needs only an injections query.
 - Each edit runs the injections query on the whole tree of the hosts.
 - The Markdown inline layer is now one tree for each paragraph, not one tree for all of them.
+- The indent queries (ADR [0017](0017-tree-sitter-indent.md)) run on the deepest layer of each
+  line. In HTML this changes `=` in `<script>`: its lines indent as JavaScript.
 - No new crates.

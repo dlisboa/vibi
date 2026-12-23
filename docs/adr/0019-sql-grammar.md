@@ -1,9 +1,9 @@
-# ADR 0018: the SQL grammar is tree-sitter-sqlite3
+# ADR 0019: the SQL grammar is tree-sitter-sqlite3
 
 ## Context
 
 Go code holds SQL in strings, for example the code that sqlc generates. To color it, the
-injections (ADR [0017](0017-injections.md)) need a SQL grammar. SQL grammars are large, and the
+injections (ADR [0018](0018-injections.md)) need a SQL grammar. SQL grammars are large, and the
 binary limit is 15 MB.
 
 ## Decision

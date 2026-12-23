@@ -43,6 +43,13 @@ pub(super) struct Layer {
 }
 
 impl Layer {
+    /// True if a part of the layer's region is in `bytes`.
+    pub fn overlaps(&self, bytes: &std::ops::Range<usize>) -> bool {
+        self.depth == 0
+            || (self.tree.included_ranges().iter())
+                .any(|r| r.start_byte < bytes.end && bytes.start < r.end_byte)
+    }
+
     /// True if byte `byte` is in the region of the layer.
     pub fn contains(&self, byte: usize) -> bool {
         self.depth == 0

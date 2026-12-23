@@ -28,7 +28,7 @@ Document::apply also updates the child layers (below).
 A document can hold more than one language. `Syntax` keeps a list of **layers**. Layer 0 is the
 tree of the document's language. Each other layer is the tree of one embedded region, with its own
 grammar. Code: `src/syntax/layers.rs`, `injections.rs`, `highlight.rs`. Decision: ADR
-[0017](adr/0017-injections.md).
+[0018](adr/0018-injections.md).
 
 ```text
 layer 0  html         the whole file
@@ -60,7 +60,7 @@ matches in the file.
 **SQL in Go.** `queries/go.injections.scm` is vibi's own query. A raw or plain string is SQL if it
 starts with `-- ` (sqlc writes `-- name: GetAuthor :one` first) or with a statement keyword in
 capitals: `SELECT`, `INSERT INTO`, `UPDATE … SET`, `DELETE FROM`, `WITH … AS`, `CREATE`, `ALTER
-TABLE`, `DROP TABLE`. The grammar is SQLite's (ADR [0018](adr/0018-sql-grammar.md)): in Postgres
+TABLE`, `DROP TABLE`. The grammar is SQLite's (ADR [0019](adr/0019-sql-grammar.md)): in Postgres
 SQL, a few constructs (`::`, `ILIKE`, `FOR UPDATE SKIP LOCKED`, `sqlc.arg`) are a local parse error
 and have no color.
 
@@ -93,7 +93,7 @@ paints them with `markup.link` and an underline, after the syntax spans. `<C-]>`
 ## Languages
 
 Rust, TOML, Markdown, JSON, Python, JavaScript, TypeScript and TSX, Go, Bash, C, Lua, HTML, CSS,
-YAML, SQL (ADR [0018](adr/0018-sql-grammar.md)), Ruby (ADR [0011](adr/0011-ruby-grammar.md)), Fish and Dockerfile
+YAML, SQL (ADR [0019](adr/0019-sql-grammar.md)), Ruby (ADR [0011](adr/0011-ruby-grammar.md)), Fish and Dockerfile
 (ADR [0012](adr/0012-fish-and-dockerfile-grammars.md)). A file gets its language from a user rule
 (`cfg.filetypes`, see [configuration.md](configuration.md)), then from its extension, its name
 (`Gemfile`, `Dockerfile.dev`) or its `#!` line (`editor::language::detect`).
@@ -118,8 +118,8 @@ language, so they ask for the language at a position (`editor::embedded`):
 | `language_before(pos)` | the language of the char before the cursor | `<CR>`, `o`, `<Tab>`, a typed `}` |
 | `language_at(pos)` | the language of the char | the two above |
 
-`Editor::line_indent` and `indent_style` give the indent rules (`indent_rules`) and the indent unit
-of that language. The `.editorconfig` and the indent that vibi detects in the file win over the
+`Editor::line_indent` and `indent_style` give the bracket rules (`indent_rules`) and the indent unit
+of that language. The indent query comes from the layer (see [Indent](#indent)). The `.editorconfig` and the indent that vibi detects in the file win over the
 default of the language (`Options::language_indent`), for all parts of the file.
 
 `gcc` takes one comment style for each block of adjacent lines, from its first non-blank line.
@@ -134,6 +134,48 @@ The picker preview has no document. `load_preview` calls `detect` with the same 
 vibi sets the language when a file opens (also a new file and `:e` on the current file), and when
 a save gives a buffer its first path (`:w name`, `:wq name`, `:x name`), if the buffer has no
 language yet. Edits do not change it: a `#!` line typed later does not change the language.
+
+## Indent
+
+`=`, `o`, `O` and `<CR>` get the indent from `editor::indent` (ADR
+[0017](adr/0017-tree-sitter-indent.md)). Each language has a query,
+`queries/indent/<lang>.scm`. The captures are in the header of `syntax/indent.rs`.
+
+```text
+line ──▶ Indents::hint ──▶ Keep            a string: no change
+                        ├─▶ Shift{from}     a comment, <script>: move with line `from`
+                        ├─▶ Level{anchor}   the indent of line `anchor`, plus 0 or 1 level
+                        └─▶ None            a syntax error: core::indent bracket rules
+```
+
+For one line, `hint` walks up from the first token of the line. The first node with an indent capture
+that starts on an earlier line gives the anchor. So a line depends on the line that opens its node,
+not on the line above it, and one bad line does not move the lines after it. `=` uses the new indent
+of an anchor that is in the range.
+
+The queries count one level for each line that opens a node: `foo({` adds one level, not two.
+
+**Layers.** Each layer runs the query of its own language (ADR [0018](adr/0018-injections.md)).
+The deepest layer that holds the first token of a line answers, with these rules:
+
+- A string of a host wins: a line of SQL in a Go string does not change.
+- The first line of a region keeps its offset from the line before it (`Shift` from the
+  `<script>` tag or the fence).
+- A line at the top level of a region counts from the first line of the region, not from column 0.
+- If a region gives no answer (no query or a syntax error), the nearest host that can answer does.
+  CSS in `<style>` moves with the tag, because the HTML query has `@shift` on it. With no answer
+  from a host, the bracket rules answer.
+
+`=` also decides which lines it can change for each line, from the language of that line
+(`editor::indent::refusal`). In a Markdown file, the prose stays and the Rust in a fence changes.
+
+For a new line there is no token yet. `Syntax::probe` inserts the line break in a copy of the text,
+with the name `x` if the line is blank, and parses the copy from the old tree. It parses only the
+layer at the cursor. The document does not change. If the answer is column 0 and no multi-line
+statement ends there, vibi uses the bracket rules: the text can be an indented fragment.
+
+To add a language, write its query, add it to `languages::indent_source` and add a test to
+`tests/syntax_indent.rs`.
 
 ## Set the filetype
 

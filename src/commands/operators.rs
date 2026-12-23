@@ -21,7 +21,7 @@ use super::Operator;
 use crate::core::changeset::{ChangeSet, Edit};
 use crate::core::chars::{CharClass, char_class};
 use crate::core::cursor::Cursor;
-use crate::core::indent::{IndentOp, indent_edit, reindent_edits};
+use crate::core::indent::{IndentOp, indent_edit};
 use crate::core::motion::{Motion, MotionCtx, MotionKind, MotionResult, apply_motion};
 use crate::core::position::{clamp_normal, last_line, line_end_char};
 use crate::core::textobject::TextObject;
@@ -333,8 +333,8 @@ fn reindent_range(editor: &mut Editor, range: OpRange) {
     editor.lsp_requests.push(request);
 }
 
-/// `=` without a language server: set the indent of the lines of `range` to
-/// the indent of the line above the range.
+/// `=` without a language server: indent the lines of `range` with the
+/// rules of the language (`editor::indent`).
 pub fn reindent_lines(editor: &mut Editor, range: OpRange) {
     indent_range(editor, Operator::Reindent, range);
 }
@@ -349,7 +349,10 @@ fn indent_range(editor: &mut Editor, op: Operator, range: OpRange) {
         .char_to_line(range.end.saturating_sub(1).max(range.start))
         .min(last_line(text));
     let lines: Vec<usize> = (first..=last).collect();
-    let edits = indent_edits(editor, &lines, op);
+    let edits = match indent_edits(editor, &lines, op) {
+        Ok(edits) => edits,
+        Err(message) => return editor.set_info(message),
+    };
     let (view, doc) = editor.current_mut();
     if !edits.is_empty() {
         doc.apply(
@@ -361,23 +364,25 @@ fn indent_range(editor: &mut Editor, op: Operator, range: OpRange) {
     *view.cursors.primary_mut() = Cursor::at(pos);
 }
 
-/// The edits of `>`, `<` or `=` on `lines`. Each line indents by the rules
-/// of its own language.
-pub(super) fn indent_edits(editor: &Editor, lines: &[usize], op: Operator) -> Vec<Edit> {
+/// The edits of `>`, `<` or `=` on `lines`, or the message that says why
+/// `=` cannot indent them. Each line indents by the rules of its own
+/// language.
+pub(super) fn indent_edits(
+    editor: &Editor,
+    lines: &[usize],
+    op: Operator,
+) -> Result<Vec<Edit>, String> {
     let doc = editor.current().1;
-    let style = |line| editor.line_indent(doc, line);
     let op = match op {
         Operator::Indent => IndentOp::Indent,
         Operator::Dedent => IndentOp::Dedent,
-        _ => return reindent_edits(&doc.text, lines, style),
+        _ => return crate::editor::indent::reindent(editor, lines),
     };
-    lines
-        .iter()
-        .filter_map(|&line| {
-            let own = style(line);
-            indent_edit(&doc.text, line, op, &own.unit, own.tab, "")
-        })
-        .collect()
+    let shift = |&line: &usize| {
+        let own = editor.line_indent(doc, line);
+        indent_edit(&doc.text, line, op, &own.unit, own.tab, "")
+    };
+    Ok(lines.iter().filter_map(shift).collect())
 }
 
 /// `!{motion}`: open the command line with the lines as the range, as vi

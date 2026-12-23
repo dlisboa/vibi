@@ -18,7 +18,7 @@ task that removes it.
 | `<C-o>` does not go back after `<C-]>` in the help. | open |
 | Injections do not cover HTML `style="…"` and `onclick="…"` attributes, or `<script lang="ts">` (it parses as JavaScript). A text over 512 KB has no embedded colors (`docs/syntax.md`). | open |
 | A keystroke in a large file with thousands of embedded regions is slow: up to 30 ms at 500 KB (`docs/benchmarks.md`). The injections queries read whole trees. | open |
-| SQL uses the SQLite grammar. Postgres `::`, `ILIKE`, `FOR UPDATE SKIP LOCKED` and `sqlc.arg(…)` are local parse errors with no color (ADR 0018). | open |
+| SQL uses the SQLite grammar. Postgres `::`, `ILIKE`, `FOR UPDATE SKIP LOCKED` and `sqlc.arg(…)` are local parse errors with no color (ADR 0019). | open |
 | `<Up>` and `<Down>` in insert mode cannot put the cursor after the last char of a longer line. | open |
 | A message stays on the last row until another message or `<Esc>` replaces it. | Phase 3 (message timeout) |
 | `dw` on an empty line deletes nothing. Vim deletes the line break. | open |

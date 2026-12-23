@@ -248,7 +248,10 @@ fn indent(editor: &mut Editor, op: Operator, ranges: &[(OpRange, bool)]) {
         })
         .collect();
     lines.dedup();
-    let edits = indent_edits(editor, &lines, op);
+    let edits = match indent_edits(editor, &lines, op) {
+        Ok(edits) => edits,
+        Err(message) => return editor.set_info(message),
+    };
     let starts: Vec<(usize, bool)> = ranges.iter().map(|(r, p)| (r.start, *p)).collect();
     let cs = apply(editor, edits);
     let text = &editor.current().1.text;

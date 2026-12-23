@@ -22,21 +22,31 @@ impl Document {
     /// The language of `line`: that of its first non-blank char, or of its
     /// start when the line is blank.
     pub fn line_language(&self, line: usize) -> Option<&'static str> {
+        self.language_at(self.line_probe(line))
+    }
+
+    /// The char that gives the language of `line`.
+    pub(crate) fn line_probe(&self, line: usize) -> usize {
         let start = self.text.line_to_char(line);
         let blanks = (self.text.line(line).chars())
             .take_while(|&c| c == ' ' || c == '\t')
             .count();
         let first = start + blanks;
         let blank = first >= line_end_char(&self.text, line);
-        self.language_at(if blank { start } else { first })
+        if blank { start } else { first }
     }
 
     /// The language that a cursor at `pos` types in: that of the char
     /// before it on the same line.
     pub fn language_before(&self, pos: usize) -> Option<&'static str> {
+        self.language_at(self.typed_probe(pos))
+    }
+
+    /// The char that gives the language a cursor at `pos` types in.
+    pub(crate) fn typed_probe(&self, pos: usize) -> usize {
         let pos = pos.min(self.text.len_chars());
         let start = self.text.line_to_char(self.text.char_to_line(pos));
-        self.language_at(if pos > start { pos - 1 } else { pos })
+        if pos > start { pos - 1 } else { pos }
     }
 }
 

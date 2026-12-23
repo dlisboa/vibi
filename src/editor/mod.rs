@@ -9,6 +9,7 @@ pub mod editorconfig;
 mod embedded;
 mod filetype;
 pub mod git;
+pub mod indent;
 pub mod inlay;
 pub mod jumplist;
 pub mod language;

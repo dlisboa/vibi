@@ -140,3 +140,80 @@ fn widen_grows_through_the_nodes_of_the_script() {
     h.keys("<C-9>");
     assert_eq!(selection(&h), "a * 2");
 }
+
+/// `=` in a script reads the JavaScript indent query: the rules alone
+/// cannot indent a statement that goes on over two lines.
+#[test]
+fn reindent_reads_the_indent_query_of_the_region() {
+    let src =
+        "<div>\n\t<script>\n\tfunction f() {\nconst y =\ncompute(a);\n}\n\t</script>\n</div>\n";
+    let mut h = with_lang(&format!("|{src}"), "html");
+    h.keys("=G");
+    assert_eq!(
+        h.text(),
+        "<div>\n\t<script>\n\tfunction f() {\n\t\tconst y =\n\t\t\tcompute(a);\n\t}\n\t</script>\n</div>\n"
+    );
+}
+
+/// CSS has no indent query, so it keeps its indent relative to the tag.
+#[test]
+fn reindent_keeps_the_relative_indent_of_a_region_without_a_query() {
+    let src = "<div>\n<style>\n.a {\n      color: navy;\n}\n</style>\n</div>\n";
+    let mut h = with_lang(&format!("|{src}"), "html");
+    h.keys("=G");
+    assert_eq!(
+        h.text(),
+        "<div>\n\t<style>\n\t.a {\n\t      color: navy;\n\t}\n\t</style>\n</div>\n"
+    );
+}
+
+#[test]
+fn reindent_leaves_a_sql_string_in_go_unchanged() {
+    let src = "package p\n\nfunc f() {\nx := `-- name: X :one\n   SELECT (\n1)\n`\n}\n";
+    let mut h = with_lang(&format!("|{src}"), "go");
+    h.keys("=G");
+    assert_eq!(
+        h.text(),
+        "package p\n\nfunc f() {\n\tx := `-- name: X :one\n   SELECT (\n1)\n`\n}\n"
+    );
+}
+
+/// In Markdown the indent is a part of the text, but not in the code of a
+/// fence with another language.
+#[test]
+fn reindent_in_markdown_changes_only_the_code_of_fences() {
+    let src = "- a\n    b\n\n```rust\nfn f() {\ng();\n}\n```\n  c\n";
+    let mut h = with_lang(&format!("|{src}"), "markdown");
+    h.keys("=G");
+    assert_eq!(
+        h.text(),
+        "- a\n    b\n\n```rust\nfn f() {\n\tg();\n}\n```\n  c\n"
+    );
+}
+
+#[test]
+fn reindent_on_markdown_prose_says_why_nothing_changes() {
+    let mut h = with_lang("|a\n    b\n", "markdown");
+    h.keys("=G");
+    assert_eq!(h.text(), "a\n    b\n");
+    let want = "`=` cannot indent markdown without a language server";
+    assert_eq!(h.message(), Some(want.to_string()));
+}
+
+#[test]
+fn open_below_reads_the_indent_query_of_the_region() {
+    let mut h = with_lang(
+        "<script>\nfunction f() {\n\tconst y =|\n}\n</script>\n",
+        "html",
+    );
+    h.keys("ocompute();<Esc>");
+    assert_eq!(
+        h.text().lines().nth(3),
+        Some("\t\tcompute();"),
+        "{}",
+        h.text()
+    );
+    let mut h = with_lang("```rust\nfn f() {\n\tlet y =|\n}\n```\n", "markdown");
+    h.keys("A<CR>g();<Esc>");
+    assert_eq!(h.text().lines().nth(3), Some("\t\tg();"), "{}", h.text());
+}
