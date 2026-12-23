@@ -8,7 +8,7 @@
 use super::Context;
 use crate::command;
 use crate::core::motion::{Motion, MotionCtx, apply_motion};
-use crate::core::position::last_line;
+use crate::core::position::{last_line, visible_line};
 use crate::editor::Editor;
 use crate::editor::view::ViewId;
 
@@ -120,9 +120,7 @@ fn scrolloff(editor: &Editor) -> usize {
 
 fn cursor_line(editor: &Editor) -> usize {
     let (view, doc) = editor.current();
-    doc.text
-        .char_to_line(view.cursors.primary().pos.min(doc.text.len_chars()))
-        .min(last_line(&doc.text))
+    visible_line(&doc.text, view.cursors.primary().pos)
 }
 
 /// Move `top_line` by `n` lines, inside the file.

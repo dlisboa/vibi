@@ -17,7 +17,7 @@ use super::operators::{OpRange, indent_edits, run_operator};
 use crate::core::case::change_case;
 use crate::core::changeset::{Assoc, ChangeSet, Edit};
 use crate::core::cursor::{Cursor, Cursors};
-use crate::core::position::{clamp_normal, last_line};
+use crate::core::position::{clamp_normal, indent_end, visible_line};
 use crate::editor::Editor;
 use crate::editor::mode::Mode;
 use crate::editor::register::{Yank, YankKind};
@@ -191,18 +191,14 @@ fn change_edit(text: &ropey::Rope, r: OpRange) -> Edit {
             text: None,
         };
     }
-    let indent = text
-        .slice(r.start..r.end)
-        .chars()
-        .take_while(|&c| c == ' ' || c == '\t')
-        .count();
+    let content_start = indent_end(text, text.char_to_line(r.start));
     let content_end = if r.end > r.start && text.char(r.end - 1) == '\n' {
         r.end - 1
     } else {
         r.end
     };
     Edit {
-        start: (r.start + indent).min(content_end),
+        start: content_start.min(content_end),
         end: content_end,
         text: None,
     }
@@ -241,10 +237,8 @@ fn indent(editor: &mut Editor, op: Operator, ranges: &[(OpRange, bool)]) {
     let mut lines: Vec<usize> = ranges
         .iter()
         .flat_map(|(r, _)| {
-            text.char_to_line(r.start)
-                ..=text
-                    .char_to_line(r.end.saturating_sub(1).max(r.start))
-                    .min(last_line(text))
+            let last = visible_line(text, r.end.saturating_sub(1).max(r.start));
+            text.char_to_line(r.start)..=last
         })
         .collect();
     lines.dedup();

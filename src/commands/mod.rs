@@ -43,7 +43,7 @@ pub mod windows;
 use ropey::Rope;
 
 use crate::core::motion::MotionCtx;
-use crate::core::position::last_line;
+use crate::core::position::{first_non_blank, visible_line};
 use crate::editor::Editor;
 use crate::input::pending::{Resolution, Resolved};
 
@@ -353,17 +353,7 @@ fn run_resolved(editor: &mut Editor, resolved: Resolved) {
 /// The first non-blank char of the line that holds `pos`. A position past
 /// the last visible line uses the last visible line.
 pub fn first_non_blank_at(text: &Rope, pos: usize) -> usize {
-    let line = text
-        .char_to_line(pos.min(text.len_chars()))
-        .min(last_line(text));
-    crate::core::motion::apply_motion(
-        text,
-        &crate::core::cursor::Cursor::at(text.line_to_char(line)),
-        crate::core::motion::Motion::FirstNonBlank,
-        None,
-        &crate::core::motion::MotionCtx::default(),
-    )
-    .map_or(text.line_to_char(line), |r| r.pos)
+    first_non_blank(text, visible_line(text, pos))
 }
 
 /// Copies of the editor state that motions need. A `MotionCtx` borrows

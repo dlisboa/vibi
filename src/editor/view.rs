@@ -11,7 +11,7 @@ use super::inlay::{hints_on_line, visual_col_at};
 use super::lsp_state::InlayHint;
 use crate::config::options::{GutterKind, Options};
 use crate::core::cursor::Cursors;
-use crate::core::position::last_line;
+use crate::core::position::{last_line, visible_line};
 use crate::core::rect::Rect;
 
 /// A unique id for a view.
@@ -138,7 +138,7 @@ impl View {
     ) {
         let area = self.text_area();
         let pos = self.cursors.primary().pos.min(text.len_chars());
-        let line = text.char_to_line(pos).min(last_line(text));
+        let line = visible_line(text, pos);
         self.scroll_vertical(line, usize::from(area.h), scrolloff, last_line(text));
         if soft_wrap {
             self.left_col = 0;

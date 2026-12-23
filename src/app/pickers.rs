@@ -17,7 +17,7 @@ use crate::commands::cmdline;
 use crate::commands::edit::set_history_cursors;
 use crate::commands::ex::EX_COMMANDS;
 use crate::core::cursor::Cursors;
-use crate::core::position::clamp_normal;
+use crate::core::position::{Pos, char_to_pos, clamp_normal};
 use crate::editor::document::DocId;
 use crate::editor::layout::Dir;
 use crate::editor::lsp_state::Severity;
@@ -355,8 +355,7 @@ fn diagnostic_entries(editor: &Editor) -> Vec<Entry> {
         let name = doc.display_name();
         for d in &doc.diagnostics {
             let pos = d.range.0.min(doc.text.len_chars());
-            let line = doc.text.char_to_line(pos);
-            let col = pos - doc.text.line_to_char(line);
+            let Pos { line, col } = char_to_pos(&doc.text, pos);
             let sev = match d.severity {
                 Severity::Error => "E",
                 Severity::Warning => "W",

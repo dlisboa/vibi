@@ -20,7 +20,10 @@
 use ropey::Rope;
 
 use crate::core::chars::{CharClass, char_class};
-use crate::core::position::{last_line, line_end_char, line_len_no_eol};
+use crate::core::position::{
+    indent_end, last_line, line_bounds, line_end_char, line_len_no_eol, next_line_start,
+    visible_line,
+};
 
 /// A kind of text object.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -147,18 +150,17 @@ fn class_at(text: &Rope, pos: usize, big: bool) -> CharClass {
 
 /// The run of chars of the same class as `pos`, inside its line.
 fn run(text: &Rope, pos: usize, big: bool) -> (usize, usize) {
-    let line = text.char_to_line(pos);
-    let (line_start, line_end) = (text.line_to_char(line), line_end_char(text, line));
-    if pos >= line_end {
+    let line = line_bounds(text, text.char_to_line(pos));
+    if pos >= line.end {
         return (pos, pos);
     }
     let class = class_at(text, pos, big);
     let mut start = pos;
-    while start > line_start && class_at(text, start - 1, big) == class {
+    while start > line.start && class_at(text, start - 1, big) == class {
         start -= 1;
     }
     let mut end = pos + 1;
-    while end < line_end && class_at(text, end, big) == class {
+    while end < line.end && class_at(text, end, big) == class {
         end += 1;
     }
     (start, end)
@@ -238,7 +240,7 @@ fn sentence(text: &Rope, pos: usize, inner: bool) -> (usize, usize) {
 fn paragraph(text: &Rope, pos: usize, inner: bool, count: usize) -> ObjectRange {
     let last = last_line(text);
     let blank = |line: usize| line_len_no_eol(text, line) == 0;
-    let line = text.char_to_line(pos).min(last);
+    let line = visible_line(text, pos);
     let mut first = line;
     while first > 0 && blank(first - 1) == blank(line) {
         first -= 1;
@@ -256,15 +258,9 @@ fn paragraph(text: &Rope, pos: usize, inner: bool, count: usize) -> ObjectRange 
             end_line += 1;
         }
     }
-    let start = text.line_to_char(first);
-    let end = if end_line + 1 < text.len_lines() {
-        text.line_to_char(end_line + 1)
-    } else {
-        text.len_chars()
-    };
     ObjectRange {
-        start,
-        end,
+        start: text.line_to_char(first),
+        end: next_line_start(text, end_line),
         linewise: true,
     }
 }
@@ -291,10 +287,7 @@ fn pair(
     }
     let close_line = text.char_to_line(c);
     let close_line_start = text.line_to_char(close_line);
-    let only_blanks = text
-        .slice(close_line_start..c)
-        .chars()
-        .all(|ch| ch == ' ' || ch == '\t');
+    let only_blanks = indent_end(text, close_line) >= c;
     if close_line > text.char_to_line(o) && only_blanks && close_line_start >= start {
         end = close_line_start;
     }
@@ -370,10 +363,10 @@ fn pair_ahead(text: &Rope, pos: usize, open: char, close: char) -> Option<(usize
 /// (`\"`) skipped. Inner: between the quotes. Around: with the quotes and
 /// the trailing white space (or the leading white space if none follows).
 fn quote(text: &Rope, pos: usize, q: char, inner: bool) -> Option<(usize, usize)> {
-    let line = text.char_to_line(pos);
-    let (line_start, line_end) = (text.line_to_char(line), line_end_char(text, line));
-    let quotes: Vec<usize> = (line_start..line_end)
-        .filter(|&i| text.char(i) == q && (i == line_start || text.char(i - 1) != '\\'))
+    let line = line_bounds(text, text.char_to_line(pos));
+    let quotes: Vec<usize> = line
+        .clone()
+        .filter(|&i| text.char(i) == q && (i == line.start || text.char(i - 1) != '\\'))
         .collect();
     let (o, c) = quotes
         .as_chunks::<2>()
@@ -394,12 +387,12 @@ fn quote(text: &Rope, pos: usize, q: char, inner: bool) -> Option<(usize, usize)
     }
     let mut end = c + 1;
     let mut start = o;
-    if end < line_end && is_space_at(text, end) {
-        while end < line_end && is_space_at(text, end) {
+    if end < line.end && is_space_at(text, end) {
+        while end < line.end && is_space_at(text, end) {
             end += 1;
         }
     } else {
-        while start > line_start && is_space_at(text, start - 1) {
+        while start > line.start && is_space_at(text, start - 1) {
             start -= 1;
         }
     }

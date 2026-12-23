@@ -21,7 +21,7 @@ use std::process::{Command, Stdio};
 use super::{ExArgs, ExCommand};
 use crate::core::changeset::ChangeSet;
 use crate::core::cursor::Cursor;
-use crate::core::position::{last_line, line_end_char};
+use crate::core::position::{last_line, line_end_char, next_line_start};
 use crate::editor::{Editor, ExRequest, root};
 
 /// The commands of this module, in match order.
@@ -200,11 +200,7 @@ fn bang(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
 fn filter(editor: &mut Editor, first: usize, last: usize, command: &str) -> Result<(), String> {
     let text = &editor.current().1.text;
     let start = text.line_to_char(first);
-    let end = if last + 1 < text.len_lines() {
-        text.line_to_char(last + 1)
-    } else {
-        text.len_chars()
-    };
+    let end = next_line_start(text, last);
     let mut input = text.slice(start..end).to_string();
     let had_newline = input.ends_with('\n');
     if !had_newline {

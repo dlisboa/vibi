@@ -10,7 +10,7 @@ use crate::command;
 use crate::core::changeset::{ChangeSet, Edit};
 use crate::core::comment::{CommentStyle, style_for, toggle_lines_edits};
 use crate::core::cursor::{Cursor, Cursors};
-use crate::core::position::{clamp_normal, last_line};
+use crate::core::position::{clamp_normal, last_line, visible_line};
 use crate::editor::Editor;
 use crate::editor::document::Document;
 
@@ -94,7 +94,7 @@ fn target_lines(text: &Rope, cursors: &Cursors, count: usize) -> Vec<usize> {
     let mut lines: Vec<usize> = cursors
         .iter()
         .flat_map(|c| {
-            let start = text.char_to_line(c.pos.min(text.len_chars())).min(last);
+            let start = visible_line(text, c.pos);
             start..=start.saturating_add(span).min(last)
         })
         .collect();
@@ -105,15 +105,11 @@ fn target_lines(text: &Rope, cursors: &Cursors, count: usize) -> Vec<usize> {
 
 /// Sorted, unique 0-based lines touched by each visual selection.
 fn visual_lines(text: &Rope, cursors: &Cursors) -> Vec<usize> {
-    let last = last_line(text);
-    let len = text.len_chars();
     let mut lines: Vec<usize> = cursors
         .iter()
         .flat_map(|c| {
-            let a = text
-                .char_to_line(c.anchor.unwrap_or(c.pos).min(len))
-                .min(last);
-            let b = text.char_to_line(c.pos.min(len)).min(last);
+            let a = visible_line(text, c.anchor.unwrap_or(c.pos));
+            let b = visible_line(text, c.pos);
             a.min(b)..=a.max(b)
         })
         .collect();

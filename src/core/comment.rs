@@ -9,10 +9,15 @@
 //! continue line and `/* ... */` block comments using the buffer's
 //! `CommentSyntax`. The caller skips continuation inside string literals.
 
+use std::ops::Range;
+
 use ropey::Rope;
 
 use crate::core::changeset::Edit;
-use crate::core::position::{line_end_char, line_len_no_eol};
+use crate::core::chars::is_blank;
+use crate::core::position::{
+    indent_end, indent_text, line_bounds, line_end_char, line_text, split_indent,
+};
 
 /// Maximum lines to scan upward when searching for an unclosed `/*`.
 const MAX_BLOCK_SCAN: usize = 500;
@@ -108,7 +113,7 @@ pub fn toggle_lines_edits(text: &Rope, lines: &[usize], style: CommentStyle) -> 
     let non_blank: Vec<usize> = lines
         .iter()
         .copied()
-        .filter(|&line| !is_blank(text, line))
+        .filter(|&line| indent_end(text, line) < line_end_char(text, line))
         .collect();
     if non_blank.is_empty() {
         return Vec::new();
@@ -136,9 +141,8 @@ pub fn on_newline(text: &Rope, pos: usize, syntax: CommentSyntax) -> Option<Comm
         return None;
     }
     let line = text.char_to_line(pos.min(text.len_chars()));
-    let start = text.line_to_char(line);
-    let end = line_end_char(text, line);
-    let line_str = text.slice(start..end).to_string();
+    let Range { start, end } = line_bounds(text, line);
+    let line_str = line_text(text, line);
     let col = pos.saturating_sub(start);
     let (indent, rest) = split_indent(&line_str);
     let byte_col = char_to_byte_offset(&line_str, col);
@@ -164,7 +168,7 @@ pub fn on_newline(text: &Rope, pos: usize, syntax: CommentSyntax) -> Option<Comm
 
 /// Compute the inserted prefix (indent + comment leader) for `o` below `line`.
 pub fn on_open_below(text: &Rope, line: usize, syntax: CommentSyntax) -> Option<String> {
-    let line_str = line_content(text, line);
+    let line_str = line_text(text, line);
     let (indent, rest) = split_indent(&line_str);
     if let Some(marker) = matching_line_marker(rest, syntax.line) {
         let gap = marker_gap(&rest[marker.len()..]);
@@ -191,7 +195,7 @@ pub fn on_open_below(text: &Rope, line: usize, syntax: CommentSyntax) -> Option<
 
 /// Compute the inserted prefix (indent + comment leader) for `O` above `line`.
 pub fn on_open_above(text: &Rope, line: usize, syntax: CommentSyntax) -> Option<String> {
-    let line_str = line_content(text, line);
+    let line_str = line_text(text, line);
     let (indent, rest) = split_indent(&line_str);
     if let Some(marker) = matching_line_marker(rest, syntax.line) {
         let gap = marker_gap(&rest[marker.len()..]);
@@ -216,8 +220,7 @@ pub fn in_block_comment(text: &Rope, line: usize) -> bool {
 pub fn block_comment_opener(text: &Rope, line: usize) -> Option<usize> {
     let floor = line.saturating_sub(MAX_BLOCK_SCAN);
     for l in (floor..line).rev() {
-        let s = line_content(text, l);
-        match scan_block_events(&s) {
+        match scan_block_events(&line_text(text, l)) {
             Some(true) => return Some(l),
             Some(false) => return None,
             None => {}
@@ -235,22 +238,6 @@ pub fn has_closing_star_slash(s: &str) -> bool {
 /// Remove the single alignment space that ` *` and ` */` add under `/*`.
 pub fn block_base_indent(indent: &str) -> String {
     indent.strip_suffix(' ').unwrap_or(indent).to_string()
-}
-
-/// The text of `line` without its trailing line break.
-fn line_content(text: &Rope, line: usize) -> String {
-    let start = text.line_to_char(line);
-    let end = line_end_char(text, line);
-    text.slice(start..end).to_string()
-}
-
-/// True if `line` has only spaces, tabs, or no chars.
-fn is_blank(text: &Rope, line: usize) -> bool {
-    let start = text.line_to_char(line);
-    let end = line_end_char(text, line);
-    text.slice(start..end)
-        .chars()
-        .all(|c| c == ' ' || c == '\t')
 }
 
 /// The opening token that starts `trimmed`, preferring longer doc-comment
@@ -277,8 +264,8 @@ fn is_continued_run(token: &str, rest: &str) -> bool {
 
 /// True if `line` already carries the tokens of `style`.
 fn is_commented(text: &Rope, line: usize, style: CommentStyle) -> bool {
-    let content = line_content(text, line);
-    let trimmed = content.trim_matches([' ', '\t']);
+    let content = line_text(text, line);
+    let trimmed = content.trim_matches(is_blank);
     let Some(open) = matched_open(trimmed, style) else {
         return false;
     };
@@ -294,25 +281,13 @@ fn is_commented(text: &Rope, line: usize, style: CommentStyle) -> bool {
 /// The char count of the longest common leading `' '`/`'\t'` prefix across
 /// `lines`.
 fn common_indent(text: &Rope, lines: &[usize]) -> usize {
-    let mut prefix: Option<Vec<char>> = None;
-    for &line in lines {
-        let blanks: Vec<char> = text
-            .line(line)
-            .chars()
-            .take(line_len_no_eol(text, line))
-            .take_while(|&c| c == ' ' || c == '\t')
-            .collect();
-        prefix = Some(match prefix {
-            None => blanks,
-            Some(prev) => prev
-                .into_iter()
-                .zip(blanks)
-                .take_while(|(a, b)| a == b)
-                .map(|(a, _)| a)
-                .collect(),
-        });
-    }
-    prefix.map_or(0, |p| p.len())
+    let indents: Vec<String> = lines.iter().map(|&line| indent_text(text, line)).collect();
+    // A prefix that all the indents share is a prefix of the first indent.
+    let shared_with_first = |indent: &String| {
+        let pairs = indents[0].chars().zip(indent.chars());
+        pairs.take_while(|(a, b)| a == b).count()
+    };
+    indents.iter().map(shared_with_first).min().unwrap_or(0)
 }
 
 /// Append edits that comment `line` at char offset `indent`.
@@ -341,16 +316,11 @@ fn comment_line(
 
 /// Append edits that remove the comment tokens from `line`.
 fn uncomment_line(text: &Rope, line: usize, style: CommentStyle, edits: &mut Vec<Edit>) {
-    let start = text.line_to_char(line);
     let end = line_end_char(text, line);
-    let content = line_content(text, line);
-    let lead = content
-        .chars()
-        .take_while(|&c| c == ' ' || c == '\t')
-        .count();
-    let trimmed = content.trim_matches([' ', '\t']);
+    let content = line_text(text, line);
+    let trimmed = content.trim_matches(is_blank);
     let open = matched_open(trimmed, style).unwrap_or(style.open);
-    let open_start = start + lead;
+    let open_start = indent_end(text, line);
     let mut open_end = open_start + open.chars().count();
     if let Some(close) = style.close {
         uncomment_wrapped(text, &content, end, open_start, open_end, close, edits);
@@ -372,11 +342,7 @@ fn uncomment_wrapped(
     close: &str,
     edits: &mut Vec<Edit>,
 ) {
-    let trail = content
-        .chars()
-        .rev()
-        .take_while(|&c| c == ' ' || c == '\t')
-        .count();
+    let trail = content.chars().rev().take_while(|&c| is_blank(c)).count();
     let trail_end = end - trail;
     let mut close_start = trail_end - close.chars().count();
     if open_end < close_start && text.char(open_end) == ' ' {
@@ -529,12 +495,6 @@ fn skip_quoted(bytes: &[u8], mut i: usize) -> usize {
         }
     }
     bytes.len()
-}
-
-/// Split `s` into its leading blanks (`' '` and `'\t'`) and the rest.
-fn split_indent(s: &str) -> (&str, &str) {
-    let split = s.find(|c| c != ' ' && c != '\t').unwrap_or(s.len());
-    s.split_at(split)
 }
 
 /// Byte offset of char index `col` within `s`.

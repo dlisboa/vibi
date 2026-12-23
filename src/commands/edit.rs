@@ -9,7 +9,10 @@ use crate::command;
 use crate::core::changeset::{Assoc, ChangeSet, Edit};
 use crate::core::cursor::{Cursor, Cursors};
 use crate::core::motion::Motion;
-use crate::core::position::{clamp_normal, last_line, line_end_char, line_len_no_eol};
+use crate::core::position::{
+    char_to_pos, clamp_normal, indent_end, last_line, line_end_char, line_len_no_eol, line_text,
+    next_line_start, visible_line,
+};
 use crate::editor::Editor;
 use crate::editor::document::Document;
 use crate::editor::mode::Mode;
@@ -141,7 +144,7 @@ fn paste_chars(editor: &mut Editor, s: &str, after: bool) {
     let (view, doc) = editor.current_mut();
     let text = &doc.text;
     let pos = view.cursors.primary().pos.min(text.len_chars());
-    let line = text.char_to_line(pos).min(last_line(text));
+    let line = visible_line(text, pos);
     let step = usize::from(after && line_len_no_eol(text, line) > 0);
     let at = (pos + step).min(line_end_char(text, line));
     doc.apply(
@@ -158,13 +161,11 @@ fn paste_lines(editor: &mut Editor, s: &str, after: bool) {
     let (view, doc) = editor.current_mut();
     let text = &doc.text;
     let len = text.len_chars();
-    let line = text
-        .char_to_line(view.cursors.primary().pos.min(len))
-        .min(last_line(text));
-    let (at, new_line) = match (after, line + 1 < text.len_lines()) {
-        (true, true) => (text.line_to_char(line + 1), line + 1),
-        (true, false) => (len, line + 1),
-        (false, _) => (text.line_to_char(line), line),
+    let line = visible_line(text, view.cursors.primary().pos);
+    let (at, new_line) = if after {
+        (next_line_start(text, line), line + 1)
+    } else {
+        (text.line_to_char(line), line)
     };
     let insert = if at == len && len > 0 && text.char(len - 1) != '\n' {
         format!("\n{}", s.strip_suffix('\n').unwrap_or(s))
@@ -244,21 +245,16 @@ fn join_at(
 /// line is empty or starts with `)`, or if this line ends with a space.
 fn join_edit(text: &ropey::Rope, line: usize) -> (usize, usize, &'static str) {
     let eol = line_end_char(text, line);
-    let next = eol + 1;
-    let indent = text
-        .line(line + 1)
-        .chars()
-        .take_while(|&c| c == ' ' || c == '\t')
-        .count();
-    let rest_empty = line_len_no_eol(text, line + 1) == indent;
-    let next_char = text.get_char(next + indent);
+    let rest = indent_end(text, line + 1);
+    let rest_empty = rest == line_end_char(text, line + 1);
+    let next_char = text.get_char(rest);
     let ends_with_space = eol > text.line_to_char(line) && text.char(eol - 1) == ' ';
     let sep = if rest_empty || next_char == Some(')') || ends_with_space {
         ""
     } else {
         " "
     };
-    (eol, next + indent, sep)
+    (eol, rest, sep)
 }
 
 /// `g-` and `g+`: go `count` revisions back or `forward`.
@@ -309,15 +305,10 @@ fn history_steps(editor: &mut Editor, count: usize, backward: bool) {
 fn add_to_number(editor: &mut Editor, delta: i128) {
     let (view, doc) = editor.current_mut();
     let text = &doc.text;
-    let pos = view.cursors.primary().pos.min(text.len_chars());
-    let line = text.char_to_line(pos);
-    let start = text.line_to_char(line);
-    let chars: Vec<char> = text
-        .line(line)
-        .chars()
-        .take(line_len_no_eol(text, line))
-        .collect();
-    let Some((from, to, new)) = number_edit(&chars, pos - start, delta) else {
+    let cursor = char_to_pos(text, view.cursors.primary().pos);
+    let start = text.line_to_char(cursor.line);
+    let chars: Vec<char> = line_text(text, cursor.line).chars().collect();
+    let Some((from, to, new)) = number_edit(&chars, cursor.col, delta) else {
         editor.failed = true;
         return;
     };
@@ -496,14 +487,14 @@ fn paste_edit(
     linewise: bool,
     after: bool,
 ) -> (Edit, usize) {
-    let line = text.char_to_line(pos).min(last_line(text));
+    let line = visible_line(text, pos);
     let (at, offset) = if linewise {
-        let next = if line + 1 < text.len_lines() {
-            text.line_to_char(line + 1)
+        let at = if after {
+            next_line_start(text, line)
         } else {
-            text.len_chars()
+            text.line_to_char(line)
         };
-        (if after { next } else { text.line_to_char(line) }, 0)
+        (at, 0)
     } else {
         let step = usize::from(after && line_len_no_eol(text, line) > 0);
         (

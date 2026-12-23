@@ -42,6 +42,7 @@ use super::layers::Layer;
 use super::{Syntax, input_edits, parse_rope};
 use crate::core::changeset::ChangeSet;
 use crate::core::indent::Hint;
+use crate::core::position::indent_end;
 
 /// The captures that one node has.
 #[derive(Debug, Clone, Copy, Default)]
@@ -174,12 +175,7 @@ impl Indents {
 
 /// The byte of the first char of `line` that is not a blank.
 fn first_token(text: &Rope, line: usize) -> Option<usize> {
-    let blanks = text
-        .line(line)
-        .chars()
-        .take_while(|&c| c == ' ' || c == '\t')
-        .count();
-    let start = text.line_to_char(line) + blanks;
+    let start = indent_end(text, line);
     let found = text.get_char(start).is_some_and(|c| !c.is_whitespace());
     found.then(|| text.char_to_byte(start))
 }

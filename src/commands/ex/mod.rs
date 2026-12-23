@@ -37,6 +37,7 @@ use std::sync::LazyLock;
 
 use crate::commands::first_non_blank_at;
 use crate::core::cursor::Cursor;
+use crate::core::position::visible_line;
 use crate::editor::Editor;
 use parser::parse_command;
 use range::{LineRange, RangeCtx};
@@ -208,9 +209,7 @@ pub(super) fn evaluate_range(editor: &Editor, text: &str) -> Result<Option<LineR
 
 pub(super) fn cursor_line(editor: &Editor) -> usize {
     let (view, doc) = editor.current();
-    doc.text
-        .char_to_line(view.cursors.primary().pos.min(doc.text.len_chars()))
-        .min(crate::core::position::last_line(&doc.text))
+    visible_line(&doc.text, view.cursors.primary().pos)
 }
 
 /// `:N`: go to line `line` (counted from 0), on its first non-blank char.

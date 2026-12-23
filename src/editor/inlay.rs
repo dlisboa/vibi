@@ -10,7 +10,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use super::lsp_state::{InlayHint, InlayHintKind};
 use crate::core::grapheme::grapheme_width;
-use crate::core::position::line_len_no_eol;
+use crate::core::position::{line_bounds, line_len_no_eol, line_text};
 use crate::core::width::{char_col_at_display, display_col};
 
 /// One contiguous run on a line: real buffer text or a virtual inlay hint.
@@ -58,10 +58,9 @@ pub fn hints_on_line<'a>(text: &Rope, line: usize, hints: &'a [InlayHint]) -> &'
     if hints.is_empty() || line >= text.len_lines() {
         return &[];
     }
-    let start = text.line_to_char(line);
-    let end = start + line_len_no_eol(text, line);
-    let from = hints.partition_point(|h| h.pos < start);
-    let to = hints.partition_point(|h| h.pos <= end);
+    let bounds = line_bounds(text, line);
+    let from = hints.partition_point(|h| h.pos < bounds.start);
+    let to = hints.partition_point(|h| h.pos <= bounds.end);
     &hints[from..to]
 }
 
@@ -73,10 +72,8 @@ pub fn line_layout(
     tab_width: usize,
 ) -> Vec<LinePiece> {
     let line_start = text.line_to_char(line);
-    let len = line_len_no_eol(text, line);
-    let content = text.slice(line_start..line_start + len).to_string();
     let mut b = LayoutBuilder::new(line_hints, line_start, tab_width);
-    for g in content.graphemes(true) {
+    for g in line_text(text, line).graphemes(true) {
         if b.has_hint_at(b.char_idx) {
             b.flush_text();
             b.push_hints_up_to(b.char_idx);
@@ -86,7 +83,7 @@ pub fn line_layout(
         b.char_idx += g.chars().count();
     }
     b.flush_text();
-    b.push_hints_up_to(len);
+    b.push_hints_up_to(line_len_no_eol(text, line));
     b.out
 }
 

@@ -233,14 +233,13 @@ fn go(editor: &mut Editor, side: Side) {
 fn cursor_cell(editor: &Editor) -> Option<(u16, u16)> {
     let (view, doc) = editor.current();
     let text = &doc.text;
-    let pos = view.cursors.primary().pos.min(text.len_chars());
-    let line = text.char_to_line(pos);
-    let row = u16::try_from(line.checked_sub(view.top_line)?).ok()?;
+    let at = crate::core::position::char_to_pos(text, view.cursors.primary().pos);
+    let row = u16::try_from(at.line.checked_sub(view.top_line)?).ok()?;
     let gutter = crate::editor::view::View::gutter_width_for(doc, &editor.config.options);
     let col = crate::core::width::display_col(
         text,
-        line,
-        pos - text.line_to_char(line),
+        at.line,
+        at.col,
         doc.effective_tab_width(&editor.config.options),
     );
     let x = u16::try_from(col.saturating_sub(view.left_col)).ok()?;

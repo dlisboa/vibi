@@ -19,6 +19,7 @@ use tree_sitter::{Node, QueryCursor, StreamingIterator};
 
 use super::Syntax;
 use super::layers::Layer;
+use crate::core::chars::is_blank;
 use crate::core::textobject::SyntaxObject;
 use crate::core::widen::SelectionLadder;
 
@@ -108,7 +109,7 @@ fn without_braces(text: &Rope, (s, e): (usize, usize)) -> (usize, usize) {
 /// A parameter with the `,` and blanks after it, or else the `,` and
 /// blanks before it.
 fn with_comma(text: &Rope, (s, e): (usize, usize)) -> (usize, usize) {
-    let blank = |i: usize| text.get_char(i).is_some_and(|c| c == ' ' || c == '\t');
+    let blank = |i: usize| text.get_char(i).is_some_and(is_blank);
     if text.get_char(e) == Some(',') {
         let mut end = e + 1;
         while blank(end) {

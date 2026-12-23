@@ -22,6 +22,7 @@
 use super::ex::{EX_COMMANDS, set::OPTION_SPECS};
 use crate::command;
 use crate::core::cursor::Cursor;
+use crate::core::position::{Pos, char_to_pos};
 use crate::editor::Editor;
 use crate::editor::document::DocId;
 use crate::editor::layout::Dir;
@@ -293,11 +294,8 @@ fn show(editor: &mut Editor, file: &HelpFile, text: &str) {
 fn tag_under_cursor(editor: &Editor) -> Option<String> {
     let (view, doc) = editor.current();
     doc.help.as_ref()?;
-    let line_idx = doc
-        .text
-        .char_to_line(view.cursors.primary().pos.min(doc.text.len_chars()));
-    let line: Vec<char> = doc.text.line(line_idx).chars().collect();
-    let col = view.cursors.primary().pos - doc.text.line_to_char(line_idx);
+    let Pos { line, col } = char_to_pos(&doc.text, view.cursors.primary().pos);
+    let line: Vec<char> = doc.text.line(line).chars().collect();
     let row: String = line.iter().collect();
     let is_table_row = row.trim().starts_with('|') && row.trim().ends_with('|');
     let bars: Vec<usize> = line

@@ -12,6 +12,8 @@
 use regex::Regex;
 use ropey::Rope;
 
+use super::position::line_text;
+
 /// A compiled search pattern.
 #[derive(Debug, Clone)]
 pub struct Pattern {
@@ -129,12 +131,11 @@ pub fn matches_in_line(text: &Rope, line: usize, pattern: &Pattern) -> Vec<(usiz
         return Vec::new();
     }
     let line_start = text.line_to_char(line);
-    let content = text.line(line).to_string();
-    let content = content.strip_suffix('\n').unwrap_or(&content);
+    let content = line_text(text, line);
     let char_index = |byte: usize| line_start + content[..byte].chars().count();
     pattern
         .regex
-        .find_iter(content)
+        .find_iter(&content)
         .map(|m| (char_index(m.start()), char_index(m.end())))
         .collect()
 }

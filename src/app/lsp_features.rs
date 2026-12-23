@@ -18,6 +18,7 @@ use super::lsp::encoding;
 use super::lsp_edits::{apply_text_edits, apply_workspace_edit};
 use crate::commands::lsp::jump_to_item;
 use crate::commands::operators::{OpRange, reflow_range, reindent_lines};
+use crate::core::position::{Pos, char_to_pos};
 use crate::editor::document::DocId;
 use crate::editor::lsp_state::{GotoKind, LspRequest, diagnostic_at};
 use crate::editor::mode::Mode;
@@ -389,9 +390,8 @@ impl<B: Backend> App<B> {
             None => Rope::from_str(&std::fs::read_to_string(&path).ok()?),
         };
         let pos = position_from_json(&text, range.get("start")?, enc)?;
-        let line = text.char_to_line(pos);
+        let Pos { line, col } = char_to_pos(&text, pos);
         let content = text.line(line).to_string();
-        let col = pos - text.line_to_char(line);
         Some(QuickfixItem {
             path,
             line,

@@ -4,7 +4,7 @@
 //! The statusline and the language server use `Document::language`.
 
 use crate::core::indent::{LineIndent, indent_unit};
-use crate::core::position::line_end_char;
+use crate::core::position::{indent_end, line_end_char};
 
 use super::Editor;
 use super::document::Document;
@@ -27,13 +27,12 @@ impl Document {
 
     /// The char that gives the language of `line`.
     pub(crate) fn line_probe(&self, line: usize) -> usize {
-        let start = self.text.line_to_char(line);
-        let blanks = (self.text.line(line).chars())
-            .take_while(|&c| c == ' ' || c == '\t')
-            .count();
-        let first = start + blanks;
-        let blank = first >= line_end_char(&self.text, line);
-        if blank { start } else { first }
+        let first = indent_end(&self.text, line);
+        if first < line_end_char(&self.text, line) {
+            first
+        } else {
+            self.text.line_to_char(line)
+        }
     }
 
     /// The language that a cursor at `pos` types in: that of the char

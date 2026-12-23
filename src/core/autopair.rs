@@ -20,7 +20,8 @@
 
 use ropey::Rope;
 
-use super::position::line_len_no_eol;
+use super::chars::is_word;
+use super::position::{char_to_pos, line_bounds};
 
 /// What a typed char does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,10 +59,6 @@ fn is_quote(c: char) -> bool {
     matches!(c, '"' | '\'' | '`')
 }
 
-fn is_word(c: char) -> bool {
-    c.is_alphanumeric() || c == '_'
-}
-
 /// The line of the cursor: its chars, where the cursor is, and which chars
 /// a backslash escapes. An escaped char is text, not a bracket or a quote.
 struct Line {
@@ -72,11 +69,8 @@ struct Line {
 
 impl Line {
     fn new(text: &Rope, pos: usize) -> Self {
-        let pos = pos.min(text.len_chars());
-        let line = text.char_to_line(pos);
-        let start = text.line_to_char(line);
-        let end = start + line_len_no_eol(text, line);
-        let chars: Vec<char> = text.slice(start..end).chars().collect();
+        let cursor = char_to_pos(text, pos);
+        let chars: Vec<char> = text.slice(line_bounds(text, cursor.line)).chars().collect();
         let mut run = 0;
         let escaped = (0..=chars.len())
             .map(|i| {
@@ -90,7 +84,7 @@ impl Line {
             })
             .collect();
         Self {
-            at: (pos - start).min(chars.len()),
+            at: cursor.col,
             chars,
             escaped,
         }

@@ -24,7 +24,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use super::changeset::Edit;
 use super::grapheme::grapheme_width;
-use super::position::{last_line, line_end_char};
+use super::position::{last_line, line_text, split_indent};
 
 /// Default wrap width for explicit `:reflow` and `gq` when `Options::text_width`
 /// is `None`.
@@ -105,7 +105,7 @@ pub fn str_display_width(s: &str, tab_width: usize, start_col: usize) -> usize {
 
 /// Split `line` into its indentation, repeating prefix, list marker and body.
 pub fn parse_prefix(line: &str, markdown: bool) -> LinePrefix {
-    let (indent, rest) = split_leading_blanks(line);
+    let (indent, rest) = split_indent(line);
     let (repeating, after_repeat) = match match_repeating_prefix(rest, markdown) {
         Some(rep) => (rep, &rest[rep.len()..]),
         None => ("", rest),
@@ -113,7 +113,7 @@ pub fn parse_prefix(line: &str, markdown: bool) -> LinePrefix {
     let (inner_indent, after_inner) = if repeating.is_empty() {
         ("", after_repeat)
     } else {
-        split_leading_blanks(after_repeat)
+        split_indent(after_repeat)
     };
     let (list_marker, body) = match match_list_marker(after_inner) {
         Some(marker) => (marker, &after_inner[marker.len()..]),
@@ -167,14 +167,14 @@ pub fn reflow_text(text: &str, cfg: ReflowConfig) -> String {
 pub fn paragraph_bounds(text: &Rope, line: usize, markdown: bool) -> Option<(usize, usize)> {
     let last_visible = last_line(text);
     let line = line.min(last_visible);
-    let current = line_str(text, line);
+    let current = line_text(text, line);
     let parsed = parse_prefix(&current, markdown);
     if is_fence(&parsed.body) || is_verbatim(&current, &parsed, markdown) {
         return None;
     }
     let key = parsed.repeating.trim_end().to_string();
     let matches = |idx: usize| -> bool {
-        let s = line_str(text, idx);
+        let s = line_text(text, idx);
         let p = parse_prefix(&s, markdown);
         !is_fence(&p.body) && !is_verbatim(&s, &p, markdown) && p.repeating.trim_end() == key
     };
@@ -363,12 +363,6 @@ fn find_wrap_break(
     best_fit.or(last_any)
 }
 
-/// Split leading spaces and tabs from the rest of `s`.
-fn split_leading_blanks(s: &str) -> (&str, &str) {
-    let idx = s.find(|c: char| c != ' ' && c != '\t').unwrap_or(s.len());
-    s.split_at(idx)
-}
-
 /// Match a comment or blockquote prefix at the start of `s`, including at most
 /// one following space.
 fn match_repeating_prefix(s: &str, markdown: bool) -> Option<&str> {
@@ -503,13 +497,6 @@ fn is_verbatim(raw: &str, parsed: &LinePrefix, markdown: bool) -> bool {
         && parsed.repeating.is_empty()
         && parsed.list_marker.is_empty()
         && is_markdown_heading(&parsed.body)
-}
-
-/// Extract line `line` of `text` without its trailing line break.
-fn line_str(text: &Rope, line: usize) -> String {
-    let start = text.line_to_char(line);
-    let end = line_end_char(text, line);
-    text.slice(start..end).to_string()
 }
 
 #[cfg(test)]

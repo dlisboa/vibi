@@ -13,7 +13,7 @@ use super::surface::Surface;
 use crate::config::options::StatusSegment;
 use crate::core::editorconfig::Charset;
 use crate::core::line_ending::LineEnding;
-use crate::core::position::last_line;
+use crate::core::position::{char_to_pos, last_line};
 use crate::core::search::matches_in_line;
 use crate::editor::Editor;
 use crate::editor::document::Document;
@@ -218,11 +218,8 @@ fn file_type(doc: &Document) -> Option<&'static str> {
 }
 
 fn position_text(doc: &Document, view: &View) -> String {
-    let text = &doc.text;
-    let pos = view.cursors.primary().pos.min(text.len_chars());
-    let line = text.char_to_line(pos);
-    let col = pos - text.line_to_char(line);
-    format!("{}:{}", line + 1, col + 1)
+    let at = char_to_pos(&doc.text, view.cursors.primary().pos);
+    format!("{}:{}", at.line + 1, at.col + 1)
 }
 
 fn percent_text(doc: &Document, view: &View) -> String {

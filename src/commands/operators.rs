@@ -19,11 +19,13 @@ use ropey::Rope;
 
 use super::Operator;
 use crate::core::changeset::{ChangeSet, Edit};
-use crate::core::chars::{CharClass, char_class};
+use crate::core::chars::{CharClass, char_class, is_blank};
 use crate::core::cursor::Cursor;
 use crate::core::indent::{IndentOp, indent_edit};
 use crate::core::motion::{Motion, MotionCtx, MotionKind, MotionResult, apply_motion};
-use crate::core::position::{clamp_normal, last_line, line_end_char};
+use crate::core::position::{
+    clamp_normal, indent_end, last_line, line_end_char, next_line_start, visible_line,
+};
 use crate::core::textobject::TextObject;
 use crate::editor::Editor;
 use crate::editor::mode::Mode;
@@ -148,9 +150,7 @@ pub fn operate_lines(editor: &mut Editor, op: Operator, count: Option<usize>) {
         .iter()
         .enumerate()
         .map(|(i, c)| {
-            let line = text
-                .char_to_line(c.pos.min(text.len_chars()))
-                .min(last_line(text));
+            let line = visible_line(text, c.pos);
             let last = line
                 .saturating_add(count.unwrap_or(1) - 1)
                 .min(last_line(text));
@@ -220,20 +220,14 @@ fn exclusive_range(text: &Rope, start: usize, end: usize, word_motion: bool) -> 
 
 /// True if all chars in `from..to` are spaces or tabs.
 fn only_blanks(text: &Rope, from: usize, to: usize) -> bool {
-    text.slice(from..to).chars().all(|c| c == ' ' || c == '\t')
+    text.slice(from..to).chars().all(is_blank)
 }
 
 /// Whole lines `first..=last`, including the line ending of `last`.
 pub fn line_range(text: &Rope, first: usize, last: usize) -> OpRange {
-    let start = text.line_to_char(first);
-    let end = if last + 1 < text.len_lines() {
-        text.line_to_char(last + 1)
-    } else {
-        text.len_chars()
-    };
     OpRange {
-        start,
-        end,
+        start: text.line_to_char(first),
+        end: next_line_start(text, last),
         linewise: true,
     }
 }
@@ -345,9 +339,7 @@ pub fn reindent_lines(editor: &mut Editor, range: OpRange) {
 fn indent_range(editor: &mut Editor, op: Operator, range: OpRange) {
     let text = &editor.current().1.text;
     let first = text.char_to_line(range.start);
-    let last = text
-        .char_to_line(range.end.saturating_sub(1).max(range.start))
-        .min(last_line(text));
+    let last = visible_line(text, range.end.saturating_sub(1).max(range.start));
     let lines: Vec<usize> = (first..=last).collect();
     let edits = match indent_edits(editor, &lines, op) {
         Ok(edits) => edits,
@@ -390,9 +382,7 @@ pub(super) fn indent_edits(
 fn filter_prompt(editor: &mut Editor, range: OpRange) {
     let text = &editor.current().1.text;
     let first = text.char_to_line(range.start);
-    let last = text
-        .char_to_line(range.end.saturating_sub(1).max(range.start))
-        .min(last_line(text));
+    let last = visible_line(text, range.end.saturating_sub(1).max(range.start));
     let prefix = if first == last {
         ".!".to_string()
     } else {
@@ -455,17 +445,13 @@ fn change_range(editor: &mut Editor, range: OpRange) {
     doc.history.begin_session(&view.cursors);
     let text = &doc.text;
     let (start, end) = if range.linewise {
-        let indent = text
-            .slice(range.start..range.end)
-            .chars()
-            .take_while(|&c| c == ' ' || c == '\t')
-            .count();
+        let content_start = indent_end(text, text.char_to_line(range.start));
         let content_end = if range.end > range.start && text.char(range.end - 1) == '\n' {
             range.end - 1
         } else {
             range.end
         };
-        ((range.start + indent).min(content_end), content_end)
+        (content_start.min(content_end), content_end)
     } else {
         (range.start, range.end)
     };
@@ -491,9 +477,7 @@ fn format_range(editor: &mut Editor, range: OpRange) {
 pub fn reflow_range(editor: &mut Editor, range: OpRange, width: Option<usize>) {
     let text = &editor.current().1.text;
     let first = text.char_to_line(range.start);
-    let last = text
-        .char_to_line(range.end.saturating_sub(1).max(range.start))
-        .min(last_line(text));
+    let last = visible_line(text, range.end.saturating_sub(1).max(range.start));
     reflow_lines(editor, first, last, width);
 }
 

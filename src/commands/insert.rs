@@ -18,7 +18,7 @@ use crate::core::comment::{self, CommentAction};
 use crate::core::cursor::Cursor;
 use crate::core::indent::{self, IndentRules};
 use crate::core::motion::{Motion, MotionCtx, apply_motion};
-use crate::core::position::{last_line, line_end_char, line_len_no_eol};
+use crate::core::position::{char_to_pos, line_end_char, line_len_no_eol, visible_line};
 use crate::core::width::display_col;
 use crate::editor::document::Document;
 use crate::editor::language::indent_rules;
@@ -117,8 +117,8 @@ command!(
         let indent_width = doc.effective_indent_width_for(&cx.editor.config.options, language);
         let expand_tab = doc.effective_expand_tab_for(&cx.editor.config.options, language);
         edit_each(cx.editor, |text, pos| {
-            let line = text.char_to_line(pos);
-            let col = display_col(text, line, pos - text.line_to_char(line), tab_width);
+            let at = char_to_pos(text, pos);
+            let col = display_col(text, at.line, at.col, tab_width);
             let s = if expand_tab {
                 " ".repeat(indent_width - col % indent_width)
             } else {
@@ -403,10 +403,7 @@ pub fn paste_text(editor: &mut Editor, s: &str) {
 /// then enter insert mode on the new line.
 fn open_line(cx: &mut Context, below: bool) {
     let (view, doc) = cx.editor.current();
-    let line = doc
-        .text
-        .char_to_line(view.cursors.primary().pos.min(doc.text.len_chars()))
-        .min(last_line(&doc.text));
+    let line = visible_line(&doc.text, view.cursors.primary().pos);
     // `o` types after the line, `O` types before its first char.
     let language = if below {
         doc.language_before(line_end_char(&doc.text, line))

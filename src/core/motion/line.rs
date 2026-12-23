@@ -3,8 +3,12 @@
 use ropey::Rope;
 
 use super::{Motion, MotionKind, MotionResult, ViewInfo};
+use crate::core::chars::is_blank;
 use crate::core::cursor::Cursor;
-use crate::core::position::{clamp_normal, last_line, line_end_char, line_len_no_eol};
+use crate::core::position::{
+    clamp_normal, first_non_blank, last_line, line_bounds, line_end_char, line_len_no_eol,
+    visible_line,
+};
 use crate::core::width::{char_col_at_display, display_col};
 
 /// `h`: move left by up to `n` grapheme clusters. Never leave the line.
@@ -47,7 +51,7 @@ pub fn vertical(
     tab: usize,
 ) -> Option<MotionResult> {
     let pos = cursor.pos.min(text.len_chars());
-    let line = text.char_to_line(pos).min(last_line(text));
+    let line = visible_line(text, pos);
     let target = if down {
         line.saturating_add(n).min(last_line(text))
     } else {
@@ -82,7 +86,7 @@ pub fn vertical_screen(
     }
     let w = view.body_width;
     let pos = cursor.pos.min(text.len_chars());
-    let mut line = text.char_to_line(pos).min(last_line(text));
+    let mut line = visible_line(text, pos);
     let col = display_col(text, line, pos - text.line_to_char(line), tab);
     let mut sub = col / w;
     let x = cursor.want_col.unwrap_or(col) % w;
@@ -151,18 +155,6 @@ pub fn first_non_blank_of(text: &Rope, pos: usize) -> usize {
     first_non_blank(text, text.char_to_line(pos))
 }
 
-/// The first non-blank char of `line`. See `first_non_blank_of`.
-pub fn first_non_blank(text: &Rope, line: usize) -> usize {
-    let start = text.line_to_char(line);
-    let len = line_len_no_eol(text, line);
-    let offset = text
-        .line(line)
-        .chars()
-        .take(len)
-        .position(|c| c != ' ' && c != '\t');
-    clamp_normal(text, start + offset.unwrap_or(len))
-}
-
 /// `$`: the last char of the line `n - 1` lines below. Sets `want_col` to
 /// `usize::MAX`, so that `j` and `k` then go to the end of each line.
 pub fn line_end(text: &Rope, pos: usize, n: usize) -> MotionResult {
@@ -222,14 +214,10 @@ pub fn last_non_blank(text: &Rope, pos: usize, n: usize) -> usize {
         .char_to_line(pos)
         .saturating_add(n - 1)
         .min(last_line(text));
-    let start = text.line_to_char(line);
-    let len = line_len_no_eol(text, line);
-    let chars: Vec<char> = text.line(line).chars().take(len).collect();
-    let last = chars
-        .iter()
-        .rposition(|&c| c != ' ' && c != '\t')
-        .unwrap_or(0);
-    start + last
+    let line = line_bounds(text, line);
+    line.clone()
+        .rfind(|&i| !is_blank(text.char(i)))
+        .unwrap_or(line.start)
 }
 
 /// `|`: column `n` (counted from 1) of the line, in chars.

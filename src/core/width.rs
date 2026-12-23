@@ -16,7 +16,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthChar;
 
 use super::grapheme::grapheme_width;
-use super::position::line_len_no_eol;
+use super::position::line_text;
 
 /// The number of cells that `c` uses when it starts at display column
 /// `at_col`. `at_col` matters only for a tab.
@@ -36,12 +36,9 @@ pub fn char_width(c: char, tab_width: usize, at_col: usize) -> usize {
 /// A `char_col` past the end of the line gives the column after the last
 /// char.
 pub fn display_col(text: &Rope, line: usize, char_col: usize, tab_width: usize) -> usize {
-    let start = text.line_to_char(line);
-    let len = line_len_no_eol(text, line);
-    let content = text.slice(start..start + len).to_string();
     let mut col = 0;
     let mut seen = 0;
-    for g in content.graphemes(true) {
+    for g in line_text(text, line).graphemes(true) {
         if seen >= char_col {
             break;
         }
@@ -57,12 +54,9 @@ pub fn display_col(text: &Rope, line: usize, char_col: usize, tab_width: usize) 
 /// start char of that grapheme. If it is past the end of the line, the
 /// result is the line length.
 pub fn char_col_at_display(text: &Rope, line: usize, target_col: usize, tab_width: usize) -> usize {
-    let start = text.line_to_char(line);
-    let len = line_len_no_eol(text, line);
-    let content = text.slice(start..start + len).to_string();
     let mut col = 0;
     let mut chars = 0;
-    for g in content.graphemes(true) {
+    for g in line_text(text, line).graphemes(true) {
         col += grapheme_width(g, tab_width, col);
         if col > target_col {
             return chars;

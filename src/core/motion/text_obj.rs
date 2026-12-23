@@ -6,7 +6,7 @@
 
 use ropey::Rope;
 
-use crate::core::position::{last_line, line_end_char, line_len_no_eol};
+use crate::core::position::{last_line, line_end_char, line_len_no_eol, visible_line};
 
 fn blank(text: &Rope, line: usize) -> bool {
     line_len_no_eol(text, line) == 0
@@ -16,7 +16,7 @@ fn blank(text: &Rope, line: usize) -> bool {
 /// of the file, the end of the last line.
 pub fn paragraph_forward(text: &Rope, pos: usize) -> Option<usize> {
     let last = last_line(text);
-    let start_line = text.char_to_line(pos).min(last);
+    let start_line = visible_line(text, pos);
     let mut line = start_line;
     while line < last && blank(text, line) {
         line += 1;
@@ -35,7 +35,7 @@ pub fn paragraph_forward(text: &Rope, pos: usize) -> Option<usize> {
 /// `{`: the previous empty line before the paragraph of the cursor. At
 /// the start of the file, position 0.
 pub fn paragraph_back(text: &Rope, pos: usize) -> Option<usize> {
-    let mut line = text.char_to_line(pos).min(last_line(text));
+    let mut line = visible_line(text, pos);
     while line > 0 && blank(text, line) {
         line -= 1;
     }

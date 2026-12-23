@@ -23,6 +23,7 @@ use super::ExArgs;
 use super::range::LineRange;
 use crate::core::changeset::{ChangeSet, Edit};
 use crate::core::cursor::Cursor;
+use crate::core::position::line_text;
 use crate::core::search::Pattern;
 use crate::editor::{ConfirmState, Editor, SearchState, SubstituteState};
 
@@ -247,10 +248,9 @@ fn plan(editor: &Editor, range: LineRange, pattern: &Pattern, state: &Substitute
     let mut lines = 0;
     for line in range.start..=range.end.min(text.len_lines().saturating_sub(1)) {
         let start = text.line_to_char(line);
-        let content = text.line(line).to_string();
-        let content = content.strip_suffix('\n').unwrap_or(&content);
+        let content = line_text(text, line);
         let before = edits.len();
-        for caps in pattern.regex().captures_iter(content) {
+        for caps in pattern.regex().captures_iter(&content) {
             let m = caps.get(0).expect("group 0 is the match");
             let at = |byte: usize| start + content[..byte].chars().count();
             edits.push(Edit {

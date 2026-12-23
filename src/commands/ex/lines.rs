@@ -16,7 +16,7 @@ use crate::commands::Operator;
 use crate::commands::operators::{OpRange, line_range, run_operator, yank_text};
 use crate::core::changeset::ChangeSet;
 use crate::core::cursor::Cursor;
-use crate::core::position::last_line;
+use crate::core::position::{last_line, line_end_char, line_text};
 use crate::core::search::{Pattern, matches_in_line};
 use crate::editor::register::YankKind;
 use crate::editor::{Editor, ExRequest, SearchState};
@@ -197,9 +197,7 @@ fn target_line(editor: &Editor, args: &ExArgs) -> Result<Option<usize>, String> 
 /// The lines `first..=last` of the text, without line breaks.
 fn line_texts(editor: &Editor, first: usize, last: usize) -> Vec<String> {
     let text = &editor.current().1.text;
-    (first..=last)
-        .map(|l| text.line(l).to_string().trim_end_matches('\n').to_string())
-        .collect()
+    (first..=last).map(|line| line_text(text, line)).collect()
 }
 
 /// Replace lines `first..=last` with `lines`, as one change. The line break
@@ -214,7 +212,7 @@ fn replace_lines(
     let (view, doc) = editor.current_mut();
     let text = &doc.text;
     let start = text.line_to_char(first);
-    let end = crate::core::position::line_end_char(text, last);
+    let end = line_end_char(text, last);
     doc.apply(
         ChangeSet::replace(text.len_chars(), start..end, &lines.join("\n")),
         &mut view.cursors,

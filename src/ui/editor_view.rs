@@ -14,7 +14,7 @@ use super::{gutter, statusline};
 use crate::config::options::InlineDiagnostics;
 use crate::core::grapheme::grapheme_width;
 use crate::core::motion::bracket_match;
-use crate::core::position::{last_line, line_end_char, line_len_no_eol};
+use crate::core::position::{char_to_pos, last_line, line_end_char, line_len_no_eol, line_text};
 use crate::core::rect::Rect;
 use crate::core::search::matches_in_line;
 use crate::core::selection::{Span, selection_spans};
@@ -121,14 +121,9 @@ fn render_wrapped(ctx: &ViewCtx<'_>, surface: &mut Surface, primary: usize) -> O
     let tab = ctx.doc.effective_tab_width(&ctx.editor.config.options);
     let body_w = usize::from(ctx.body.w).max(1);
     let last = last_line(ctx.text);
-    let p_line = ctx.text.char_to_line(primary);
-    let p_col = visual_col_at(
-        ctx.text,
-        p_line,
-        primary - ctx.text.line_to_char(p_line),
-        ctx.line_hints(p_line),
-        tab,
-    );
+    let at = char_to_pos(ctx.text, primary);
+    let p_line = at.line;
+    let p_col = visual_col_at(ctx.text, p_line, at.col, ctx.line_hints(p_line), tab);
     let (mut screen_row, mut line, mut cursor) = (0u16, ctx.view.top_line, None);
     while screen_row < ctx.text_area.h {
         if line > last {
@@ -616,9 +611,8 @@ fn line_segments(ctx: &ViewCtx<'_>, line: usize) -> Vec<Segment> {
     let line_start = ctx.text.line_to_char(line);
     let line_hints = ctx.line_hints(line);
     if line_hints.is_empty() {
-        let len = line_len_no_eol(ctx.text, line);
         return vec![Segment {
-            text: ctx.text.slice(line_start..line_start + len).to_string(),
+            text: line_text(ctx.text, line),
             style: Style::new(),
             is_virtual: false,
         }];
@@ -746,15 +740,9 @@ fn cell_text(c: char, w: usize, show_ws: bool, ws_style: Style) -> (String, Styl
 /// The screen cell of the primary cursor, if it is inside `body`.
 fn cursor_cell(ctx: &ViewCtx<'_>) -> Option<(u16, u16)> {
     let tab = ctx.doc.effective_tab_width(&ctx.editor.config.options);
-    let pos = ctx.view.cursors.primary().pos.min(ctx.text.len_chars());
-    let line = ctx.text.char_to_line(pos);
-    let col = visual_col_at(
-        ctx.text,
-        line,
-        pos - ctx.text.line_to_char(line),
-        ctx.line_hints(line),
-        tab,
-    );
+    let at = char_to_pos(ctx.text, ctx.view.cursors.primary().pos);
+    let line = at.line;
+    let col = visual_col_at(ctx.text, line, at.col, ctx.line_hints(line), tab);
     let row = line.checked_sub(ctx.view.top_line)?;
     let x = col.checked_sub(ctx.view.left_col)?;
     if row >= usize::from(ctx.body.h) || x >= usize::from(ctx.body.w) {

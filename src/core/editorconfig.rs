@@ -4,11 +4,14 @@
 //! files from ancestor directories, calls [`parse`] on each, and merges
 //! them from farthest ancestor to nearest with [`resolve`].
 
+use std::ops::Range;
+
 use ropey::Rope;
 
 use crate::core::changeset::Edit;
+use crate::core::chars::is_blank;
 use crate::core::line_ending::LineEnding;
-use crate::core::position::line_len_no_eol;
+use crate::core::position::line_bounds;
 
 /// The `.editorconfig` spec ignores section headers longer than 4096 bytes.
 const MAX_SECTION_LEN: usize = 4096;
@@ -615,10 +618,10 @@ pub fn trim_trailing_whitespace(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for chunk in text.split_inclusive('\n') {
         if let Some(line) = chunk.strip_suffix('\n') {
-            out.push_str(line.trim_end_matches([' ', '\t']));
+            out.push_str(line.trim_end_matches(is_blank));
             out.push('\n');
         } else {
-            out.push_str(chunk.trim_end_matches([' ', '\t']));
+            out.push_str(chunk.trim_end_matches(is_blank));
         }
     }
     out
@@ -629,19 +632,15 @@ pub fn trim_trailing_whitespace(text: &str) -> String {
 pub fn trim_trailing_edits(text: &Rope) -> Vec<Edit> {
     let mut edits = Vec::new();
     for line in 0..text.len_lines() {
-        let len = line_len_no_eol(text, line);
-        if len == 0 {
-            continue;
-        }
-        let line_start = text.line_to_char(line);
-        let mut keep = len;
-        while keep > 0 && matches!(text.char(line_start + keep - 1), ' ' | '\t') {
+        let Range { start, end } = line_bounds(text, line);
+        let mut keep = end;
+        while keep > start && is_blank(text.char(keep - 1)) {
             keep -= 1;
         }
-        if keep < len {
+        if keep < end {
             edits.push(Edit {
-                start: line_start + keep,
-                end: line_start + len,
+                start: keep,
+                end,
                 text: None,
             });
         }
