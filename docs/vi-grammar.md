@@ -449,6 +449,9 @@ Rules:
 
 - **Counts.** `d3iw` deletes three runs (a word, the blanks, a word). `d2i(` uses the second pair
   out. `d2it` uses the second tag pair out.
+- **Counts of `aw`.** Each step takes a word with the blanks after it, or blanks with the word after
+  them. The char at the start of the step decides. From the first blank of `␠␠foo␠␠bar␠␠baz`,
+  `d2aw` thus deletes `␠␠foo␠␠bar`. The count stops at the end of the line.
 - **Search ahead.** If the cursor is not inside a pair or a pair of quotes, the object is the first
   one after the cursor on the line, as in Vim 9: `ci(` on `|foo(bar)` changes `bar`.
 - **Multi-line pairs.** If `(` is the last char on its line and `)` has only blanks before it, `i(`

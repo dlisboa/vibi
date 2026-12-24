@@ -23,6 +23,33 @@ fn words() {
 }
 
 #[test]
+fn a_count_from_blanks_takes_blanks_with_their_word() {
+    case("|  foo  bar  baz qux", "2daw", "|  baz qux");
+    case("|  foo  bar  baz qux", "3daw", "| qux");
+    case("|  foo  bar  baz qux", "9daw", "|");
+    case("a|  b  c  d", "2daw", "a|  d");
+    case("a | b  c  d\nx", "3daw", "|a\nx");
+    case("|\t日本  語 x", "2daw", "| x");
+    case("|  a.b  c", "2daW", "|");
+    case("|  foo  bar  baz", "v2awd", "|  baz");
+}
+
+#[test]
+fn a_count_takes_each_word_without_blanks_between() {
+    case("|foo.bar baz", "2daw", "|bar baz");
+    case("|foo.bar baz", "3daw", "|baz");
+    case("a|  b.c  d", "2daw", "a|c  d");
+    case("a|  b.c  d", "3daw", "a|d");
+    case("x  |foo.bar", "2daw", "x|bar");
+    case("x  |foo.bar", "3daw", "|x");
+}
+
+#[test]
+fn a_count_of_words_at_each_cursor() {
+    case("|  a  b  c\n|  d  e  f", "2daw", "|  c\n|  f");
+}
+
+#[test]
 fn sentences() {
     case("One. Tw|o three. Four.", "dis", "One. | Four.");
     case("One. Tw|o three. Four.", "das", "One. |Four.");
