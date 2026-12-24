@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, Instant};
 
 use super::App;
-
+use super::lsp::server_of;
 use super::lsp_features::RequestKind;
 use crate::core::position::last_line;
 use crate::editor::document::DocId;
@@ -204,10 +204,10 @@ impl<B: Backend> App<B> {
     fn inlay_capable_version(&self, doc_id: DocId) -> Option<i64> {
         let lsp = self.lsp.as_ref()?;
         let doc = self.editor.docs.get(&doc_id)?;
-        let state = doc.lsp.as_ref().filter(|s| s.version > 0)?;
-        let server = lsp.registry.server(ServerId(state.server))?;
+        let version = doc.lsp_version().filter(|&v| v > 0)?;
+        let server = lsp.registry.server(server_of(doc)?)?;
         let capable = supports(&server.capabilities, "inlayHintProvider");
-        (server.ready && server.alive && capable).then_some(state.version)
+        (server.ready && server.alive && capable).then_some(version)
     }
 
     /// Send `textDocument/inlayHint` for `doc_id` and record its tracking state.

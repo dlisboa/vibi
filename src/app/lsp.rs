@@ -17,7 +17,6 @@
 //! position uses the encoding that the server chose.
 
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
 use std::sync::mpsc::Sender;
 
 use super::App;
@@ -107,25 +106,7 @@ impl<B: Backend> App<B> {
         let Some(lsp) = self.lsp.as_mut() else { return };
         let incoming = match event {
             LspEvent::Message(msg) => lsp.registry.on_message(id, &msg),
-            LspEvent::Exited(reason) => {
-                let prefix = format!("{}:", id.0);
-                self.editor
-                    .lsp_activity
-                    .tokens
-                    .retain(|t| !t.starts_with(&prefix));
-                if let Some(language) = lsp.registry.on_exit(id) {
-                    for doc in self.editor.docs.values_mut() {
-                        if doc.lsp.as_ref().is_some_and(|l| l.server == id.0) {
-                            doc.inlay_hints.clear();
-                            lsp.inlay.clear_doc(doc.id);
-                        }
-                    }
-                    let detail = last_log_line(language).unwrap_or(reason);
-                    let text = format!("The {language} language server exited: {detail}");
-                    self.editor.set_error(text);
-                }
-                return;
-            }
+            LspEvent::Exited(reason) => return self.on_server_exit(id, reason),
         };
         match incoming {
             Some(Incoming::Response {
@@ -144,6 +125,27 @@ impl<B: Backend> App<B> {
             }
             Some(Incoming::Initialized) | None => {}
         }
+    }
+
+    /// Server `id` ended. Its work and its inlay hints go away. Show why,
+    /// if vibi did not stop the server itself.
+    fn on_server_exit(&mut self, id: ServerId, reason: String) {
+        let Some(lsp) = self.lsp.as_mut() else { return };
+        let prefix = format!("{}:", id.0);
+        let tokens = &mut self.editor.lsp_activity.tokens;
+        tokens.retain(|t| !t.starts_with(&prefix));
+        let Some(language) = lsp.registry.on_exit(id) else {
+            return;
+        };
+        for doc in self.editor.docs.values_mut() {
+            if server_of(doc) == Some(id) {
+                doc.inlay_hints.clear();
+                lsp.inlay.clear_doc(doc.id);
+            }
+        }
+        let detail = last_log_line(language).unwrap_or(reason);
+        self.editor
+            .set_error(format!("The {language} language server exited: {detail}"));
     }
 
     fn on_notification(&mut self, id: ServerId, method: &str, params: &Json) {
@@ -202,8 +204,7 @@ impl<B: Backend> App<B> {
     pub(super) fn run_lsp_action(&mut self, action: LspAction) {
         let doc = self.editor.current().1;
         let language = doc.path.as_ref().and(doc.language());
-        let server = doc.lsp.as_ref().map(|l| ServerId(l.server));
-        match (action, server) {
+        match (action, server_of(doc)) {
             (LspAction::Log, _) => self.open_log(language),
             (LspAction::Stop, None) => {
                 self.editor
@@ -235,11 +236,8 @@ impl<B: Backend> App<B> {
         lsp.registry.forget_failures();
         lsp.no_server.remove(&self.editor.current().1.id);
         self.sync_lsp();
-        let doc = self.editor.current().1;
-        let started = doc
-            .lsp
-            .as_ref()
-            .and_then(|l| self.lsp.as_ref()?.registry.server(ServerId(l.server)))
+        let started = server_of(self.editor.current().1)
+            .and_then(|id| self.lsp.as_ref()?.registry.server(id))
             .map(|s| s.language);
         match started {
             Some(language) => self
@@ -269,14 +267,12 @@ impl<B: Backend> App<B> {
         lsp.registry.stop(id);
         lsp.open.retain(|_, (server, _)| *server != id);
         lsp.pending.retain(|(server, _), _| *server != id);
-        for (doc_id, doc) in &mut self.editor.docs {
-            if doc.lsp.as_ref().is_some_and(|l| l.server == id.0) {
-                doc.lsp = None;
-                doc.diagnostics.clear();
-                doc.inlay_hints.clear();
-                lsp.inlay.clear_doc(*doc_id);
+        for doc in self.editor.docs.values_mut() {
+            if server_of(doc) == Some(id) {
+                doc.detach_server();
+                lsp.inlay.clear_doc(doc.id);
                 if !restart {
-                    lsp.no_server.insert(*doc_id);
+                    lsp.no_server.insert(doc.id);
                 }
             }
         }
@@ -300,9 +296,7 @@ impl<B: Backend> App<B> {
         let doc = self.editor.current_mut().1;
         close_doc(lsp, doc.id);
         lsp.no_server.remove(&doc.id);
-        doc.lsp = None;
-        doc.diagnostics.clear();
-        doc.inlay_hints.clear();
+        doc.detach_server();
     }
 
     /// Bring every server up to date with the documents. See the module doc.
@@ -313,18 +307,14 @@ impl<B: Backend> App<B> {
         };
         self.editor.lsp_activity.starting = lsp.registry.any_starting();
         let ids: Vec<DocId> = self.editor.docs.keys().copied().collect();
-        for id in &ids {
-            sync_doc(lsp, &mut self.editor, *id);
+        for id in ids {
+            sync_doc(lsp, &mut self.editor, id);
         }
         self.send_lsp_requests();
         let Some(lsp) = self.lsp.as_mut() else { return };
-        let ids: Vec<DocId> = self.editor.docs.keys().copied().collect();
-        let closed: Vec<DocId> = lsp
-            .open
-            .keys()
-            .filter(|d| !ids.contains(d))
-            .copied()
-            .collect();
+        let docs = &self.editor.docs;
+        let is_closed = |id: &&DocId| !docs.contains_key(id);
+        let closed: Vec<DocId> = lsp.open.keys().filter(is_closed).copied().collect();
         for doc in closed {
             close_doc(lsp, doc);
         }
@@ -345,19 +335,19 @@ fn close_doc(lsp: &mut LspState, id: DocId) {
     }
 }
 
+/// The server that `doc` is attached to.
+pub(super) fn server_of(doc: &Document) -> Option<ServerId> {
+    doc.lsp.as_ref().map(|l| ServerId(l.server))
+}
+
 /// Sync one document. See the module doc.
 fn sync_doc(lsp: &mut LspState, editor: &mut Editor, id: DocId) {
-    if editor.docs.get(&id).is_some_and(|d| d.lsp.is_none()) {
-        attach_doc(lsp, editor, id);
-        return;
-    }
     let Some(doc) = editor.docs.get_mut(&id) else {
         return;
     };
-    let Some(state) = doc.lsp.as_ref() else {
-        return;
+    let Some(server) = server_of(doc) else {
+        return attach_doc(lsp, editor, id);
     };
-    let server = ServerId(state.server);
     let Some(info) = lsp.registry.server(server).filter(|s| s.ready && s.alive) else {
         return;
     };
@@ -370,7 +360,7 @@ fn sync_doc(lsp: &mut LspState, editor: &mut Editor, id: DocId) {
         return;
     };
     let uri = path_to_uri(&path);
-    if doc.lsp.as_ref().is_some_and(|s| s.version == 0) {
+    if doc.lsp_version() == Some(0) {
         open_doc(lsp, doc, server, &uri);
     }
     send_changes(lsp, doc, server, &uri, enc);
@@ -421,55 +411,44 @@ fn send_changes(
     }
 }
 
-/// Give document `id` a server, or mark it in `no_server`. Only a
-/// document with a path needs its root: for a document with no stored
-/// root, the walk reads the file system.
+/// Give document `id` a server, or mark it in `no_server`.
 fn attach_doc(lsp: &mut LspState, editor: &mut Editor, id: DocId) {
-    let Some(doc) = editor.docs.get(&id) else {
-        return;
-    };
     if lsp.no_server.contains(&id) {
         return;
     }
-    let root = doc.path.is_some().then(|| editor.root_of(doc));
-    let attached = root.and_then(|root| attach(lsp, doc.path.as_deref(), &root, doc.language()));
-    match (attached, editor.docs.get_mut(&id)) {
-        (Some(server), Some(doc)) => {
-            doc.lsp = Some(DocLsp {
-                server,
-                ..DocLsp::default()
-            });
-        }
-        _ => _ = lsp.no_server.insert(id),
+    let Some(server) = start_server_for(&mut lsp.registry, editor, id) else {
+        lsp.no_server.insert(id);
+        return;
+    };
+    if let Some(doc) = editor.docs.get_mut(&id) {
+        doc.lsp = Some(DocLsp {
+            server: server.0,
+            ..DocLsp::default()
+        });
     }
 }
 
-/// Start or find the server of `language` for a document at `path` with
-/// the project root `root`. Return its id.
-fn attach(
-    lsp: &mut LspState,
-    path: Option<&Path>,
-    root: &Path,
-    language: Option<&'static str>,
-) -> Option<u32> {
-    let path = std::path::absolute(path?).ok()?;
-    let language = language?;
-    lsp.registry
-        .ensure_for(language, &path, root)
-        .map(|id| id.0)
+/// Start or find the server for the language and the path of document
+/// `id`. Only a document with both needs its project root: if the root is
+/// not stored, `Editor::root_of` reads the file system.
+fn start_server_for(registry: &mut Registry, editor: &Editor, id: DocId) -> Option<ServerId> {
+    let doc = editor.docs.get(&id)?;
+    let path = std::path::absolute(doc.path.as_deref()?).ok()?;
+    let language = doc.language()?;
+    registry.ensure_for(language, &path, &editor.root_of(doc))
 }
 
 /// The `contentChanges` of a `didChange`: the edits of each changeset in
 /// order, or the whole text if a change has no changeset.
 fn content_changes(changes: &[LspChange], text: &ropey::Rope, enc: Encoding) -> Vec<Json> {
-    if changes.iter().any(|c| matches!(c, LspChange::Full)) {
-        return vec![obj! { "text" => text.to_string() }];
+    let mut edits = Vec::new();
+    for change in changes {
+        match change {
+            LspChange::Edit(cs, old) => edits.extend(changeset_to_lsp_edits(cs, old, enc)),
+            LspChange::Full => return vec![obj! { "text" => text.to_string() }],
+        }
     }
-    let edits = changes.iter().flat_map(|change| match change {
-        LspChange::Edit(cs, old) => changeset_to_lsp_edits(cs, old, enc),
-        LspChange::Full => Vec::new(),
-    });
-    edits.collect()
+    edits
 }
 
 /// The last line of the log of the server for `language`, which often

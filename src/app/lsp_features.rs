@@ -14,7 +14,7 @@
 use ropey::Rope;
 
 use super::App;
-
+use super::lsp::server_of;
 use super::lsp_edits::{apply_completion, apply_text_edits, apply_workspace_edit};
 use crate::commands::lsp::jump_to_item;
 use crate::commands::operators::{reflow_range, reindent_lines};
@@ -151,8 +151,8 @@ impl<B: Backend> App<B> {
     fn target(&self) -> Option<Target> {
         let lsp = self.lsp.as_ref()?;
         let (view, doc) = self.editor.current();
-        let state = doc.lsp.as_ref().filter(|s| s.version > 0)?;
-        let server = ServerId(state.server);
+        let version = doc.lsp_version().filter(|&v| v > 0)?;
+        let server = server_of(doc)?;
         let uri = lsp.open.get(&doc.id)?.1.clone();
         let enc = lsp.registry.encoding(server);
         let pos = view.cursors.primary().pos.min(doc.text.len_chars());
@@ -161,7 +161,7 @@ impl<B: Backend> App<B> {
             enc,
             uri,
             doc: doc.id,
-            version: state.version,
+            version,
             pos,
         })
     }

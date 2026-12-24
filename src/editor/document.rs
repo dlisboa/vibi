@@ -242,6 +242,14 @@ impl Document {
         }
     }
 
+    /// Forget the language server and what it sent: the diagnostics and the
+    /// inlay hints.
+    pub fn detach_server(&mut self) {
+        self.lsp = None;
+        self.diagnostics.clear();
+        self.inlay_hints.clear();
+    }
+
     /// The version of the text that the language server has. `None` if no
     /// server has the document.
     pub fn lsp_version(&self) -> Option<i64> {
