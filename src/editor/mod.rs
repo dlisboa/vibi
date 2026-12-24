@@ -374,8 +374,7 @@ impl Editor {
             last_id: 0,
             last_doc: 0,
         };
-        let doc = editor.next_doc_id();
-        editor.docs.insert(doc, Document::scratch(doc));
+        let doc = editor.new_scratch_doc();
         editor.focus = ViewId(editor.next_id());
         editor
             .views
@@ -479,10 +478,9 @@ impl Editor {
         });
     }
 
-    /// `Document::open` with `Document::root` and `Document::recovery` set.
-    /// The walk for the root starts at the file, and the working directory
-    /// is the fallback. The open does not change the working directory.
-    /// If the file has recovered text, the message offers it.
+    /// `Document::open` with the options of the editor, and with
+    /// `Document::recovery` set. If the file has recovered text, the message
+    /// offers it.
     fn read_doc(&self, id: DocId, path: &std::path::Path) -> Result<(Document, String), String> {
         let (mut doc, message) = Document::open_with_editorconfig(
             id,
@@ -490,9 +488,19 @@ impl Editor {
             &self.config.filetypes,
             self.config.options.editorconfig,
         )?;
-        doc.root = Some(root::project_root(Some(path), &root::working_dir()));
         let message = recovery::offer(&mut doc, self.recovery_dir.as_deref(), message);
         Ok((doc, message))
+    }
+
+    /// Read the file at `path` into a new document and find its project
+    /// root. The open does not change the working directory. Return the id
+    /// and the message.
+    fn add_doc(&mut self, path: &std::path::Path) -> Result<(DocId, String), String> {
+        let id = self.next_doc_id();
+        let (mut doc, message) = self.read_doc(id, path)?;
+        doc.root = Some(self.root_of(&doc));
+        self.docs.insert(id, doc);
+        Ok((id, message))
     }
 
     /// The document for `path`: the open one, or a new one read from the
@@ -502,19 +510,14 @@ impl Editor {
     ///
     /// Returns the message of `Document::open`.
     pub fn load_doc(&mut self, path: &std::path::Path) -> Result<DocId, String> {
-        let same = |p: &std::path::Path| {
-            p == path || std::path::absolute(p).ok() == std::path::absolute(path).ok()
-        };
-        if let Some(doc) = self
-            .docs
-            .values()
-            .find(|d| d.path.as_deref().is_some_and(same))
-        {
+        let open = self.docs.values().find(|d| {
+            let own = d.path.as_deref();
+            own.is_some_and(|own| arglist::same_file(own, path))
+        });
+        if let Some(doc) = open {
             return Ok(doc.id);
         }
-        let id = self.next_doc_id();
-        let (doc, _) = self.read_doc(id, path)?;
-        self.docs.insert(id, doc);
+        let (id, _) = self.add_doc(path)?;
         Ok(id)
     }
 
@@ -555,11 +558,9 @@ impl Editor {
         {
             self.show_doc(id);
             self.record_recent(path);
-            return Ok(format!("\"{}\"", doc_name(self, id)));
+            return Ok(format!("\"{}\"", self.current().1.display_name()));
         }
-        let id = self.next_doc_id();
-        let (doc, message) = self.read_doc(id, path)?;
-        self.docs.insert(id, doc);
+        let (id, message) = self.add_doc(path)?;
         self.show_doc(id);
         self.show_start_screen = false;
         self.record_recent(path);
@@ -609,13 +610,7 @@ impl Editor {
             .get(&id)
             .and_then(|d| d.path.clone())
             .ok_or("E32: No file name")?;
-        let (mut doc, message) = Document::open_with_editorconfig(
-            id,
-            &path,
-            &self.config.filetypes,
-            self.config.options.editorconfig,
-        )?;
-        let message = recovery::offer(&mut doc, self.recovery_dir.as_deref(), message);
+        let (mut doc, message) = self.read_doc(id, &path)?;
         let old = self.docs.get_mut(&id);
         let changed = old.as_ref().map(|d| d.language()) != Some(doc.language());
         doc.root = old.as_ref().and_then(|d| d.root.clone());
@@ -886,12 +881,4 @@ impl Editor {
     pub fn doc_expand_tab(&self, doc: &Document) -> bool {
         doc.effective_expand_tab(&self.config.options)
     }
-}
-
-/// The display name of document `id`.
-fn doc_name(editor: &Editor, id: DocId) -> String {
-    editor
-        .docs
-        .get(&id)
-        .map_or_else(String::new, Document::display_name)
 }

@@ -673,10 +673,30 @@ fn open_new_doc(id: DocId, path: &Path, rules: &Filetypes, ec: EditorConfig) -> 
     let mut doc = Document::scratch(id);
     doc.path = Some(path.to_path_buf());
     doc.set_language(language::detect(rules, path, ""));
-    let charset_note = charset_warning(&ec);
     doc.editorconfig = ec;
+    let charset_note = charset_warning(&doc.editorconfig);
     let message = format!("\"{}\" [New]{charset_note}", doc.display_name());
     (doc, message)
+}
+
+/// A document with the text `raw` of a file. If `ec` declares a UTF-8
+/// charset, a byte order mark is not part of the text. If `ec` declares
+/// `end_of_line = cr` and the text has CR and no LF, each CR is a line
+/// break.
+fn doc_from_file_text(id: DocId, raw: &str, ec: &EditorConfig) -> Document {
+    let mut text = raw;
+    if ec.charset.is_some_and(Charset::is_utf8) {
+        text = raw.strip_prefix('\u{feff}').unwrap_or(raw);
+    }
+    let cr_breaks =
+        ec.end_of_line == Some(LineEnding::Cr) && !text.contains('\n') && text.contains('\r');
+    if !cr_breaks {
+        return Document::from_str(id, text);
+    }
+    let normalized = line_ending::normalize_cr_to_lf(text.to_string());
+    let mut doc = Document::from_str(id, &normalized);
+    doc.line_ending = LineEnding::Cr;
+    doc
 }
 
 /// Populate a loaded document from UTF-8 file text and `.editorconfig`.
@@ -687,47 +707,27 @@ fn finish_open_doc(
     raw: &str,
     ec: EditorConfig,
 ) -> (Document, String) {
-    let stripped = if ec.charset.is_some_and(Charset::is_utf8) {
-        raw.strip_prefix('\u{feff}').unwrap_or(raw)
-    } else {
-        raw
-    };
-    let (mut doc, count_le) = if ec.end_of_line == Some(LineEnding::Cr)
-        && !stripped.contains('\n')
-        && stripped.contains('\r')
-    {
-        let had_final = stripped.ends_with('\r');
-        let normalized = line_ending::normalize_cr_to_lf(stripped.to_string());
-        let mut d = Document::from_str(id, &normalized);
-        d.line_ending = LineEnding::Cr;
-        d.had_final_newline = had_final;
-        (d, LineEnding::Cr)
-    } else {
-        (Document::from_str(id, stripped), LineEnding::Lf)
-    };
+    let mut doc = doc_from_file_text(id, raw, &ec);
     doc.path = Some(path.to_path_buf());
     doc.mtime = modified_time(path);
     doc.read_only = !writable(path);
     doc.modifiable = !doc.read_only;
     doc.indent = detected_indent_config(&doc.text);
-    let charset_note = charset_warning(&ec);
     doc.editorconfig = ec;
     doc.refresh_git_branch();
     crate::startup::mark("file: git branch read");
-    let language = language::detect(
-        rules,
-        path,
-        doc.text.line(0).to_string().trim_end_matches('\n'),
-    );
-    let note = if doc.set_language(language) {
+    let first_line = doc.text.line(0).to_string();
+    let language = language::detect(rules, path, first_line.trim_end_matches('\n'));
+    let size_note = if doc.set_language(language) {
         ""
     } else {
         " (too large for syntax colors)"
     };
     let message = format!(
-        "\"{}\" {}{note}{charset_note}",
+        "\"{}\" {}{size_note}{}",
         doc.display_name(),
-        count_label(raw, count_le)
+        count_label(raw, doc.line_ending),
+        charset_warning(&doc.editorconfig)
     );
     (doc, message)
 }

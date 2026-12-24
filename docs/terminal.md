@@ -74,7 +74,7 @@ flowchart LR
 - A recovery file is never the user's file. Its name has a hash of the real path of the user's
   file, so a symlink and a relative path find it. The time in the name keeps the files of two crashes
   apart. The mode is `0600`.
-- `Editor::read_doc` and `Editor::reload` call `recovery::offer`. The newest file is offered.
+- `Editor::read_doc` calls `recovery::offer`, for an open and for `:e`. The newest file is offered.
 - `:recover` applies the text as one undo step and sets `Recovery::loaded`. `Document::finish_save`
   then deletes the file. A save without `:recover` keeps it. If vibi panics after `:recover`, the new
   file replaces the loaded one.

@@ -82,6 +82,6 @@ impl Editor {
 }
 
 /// True if `a` and `b` name the same file, also when one is relative.
-fn same_file(a: &Path, b: &Path) -> bool {
+pub(super) fn same_file(a: &Path, b: &Path) -> bool {
     a == b || std::path::absolute(a).ok() == std::path::absolute(b).ok()
 }

@@ -65,7 +65,7 @@ Code: `src/commands/leader.rs`, `bind_leader` in `src/input/default_keys.rs`.
 ### The project root
 
 Code: `src/editor/root.rs` (the rules), `Document::root`, `Editor::project_root`,
-`Editor::root_of` and `open_with_root` in `src/editor/mod.rs`, `handle_picker_request` in
+`Editor::root_of` and `Editor::add_doc` in `src/editor/mod.rs`, `handle_picker_request` in
 `src/app/pickers.rs`.
 
 Each document has a **project root**. The file picker (`<Space>f`, `:find-file`), the live grep
