@@ -62,7 +62,8 @@ sequenceDiagram
 6. **Build the changeset.** `src/commands/operators.rs:delete` gives `Edit::delete(2..3)` to
    `src/core/changeset.rs:from_edits`. That builds the changeset for the whole text: the ops
    `Retain 2 · Delete 1 · Retain 1`. `map_pos` gives the new start of each range, for the cursors.
-7. **Apply it.** `src/editor/document.rs:apply` is the only function that changes text:
+7. **Apply it.** `src/editor/document.rs:apply_change` is the only function that changes text. It
+   returns at once if the changeset has no insert and no delete:
    1. No history step is open, so it opens one for this change (`begin_step`).
    2. `src/core/changeset.rs:invert` computes the inverse from the old rope:
       `Retain 2 · Insert "c" · Retain 1`. The inverse needs the old rope, because it holds the

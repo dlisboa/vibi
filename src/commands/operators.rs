@@ -15,9 +15,8 @@
 //! - With several ranges, the cursors that have no range go away.
 //! - `=` asks the language server only for one range.
 //!
-//! `gu`, `gU`, `g~`, `>`, `<` and `=` make no undo step if they change
-//! nothing in any range. Vim makes one. Without it, the next `u` undoes a
-//! change that you can see.
+//! An operator that changes no text makes no undo step
+//! (`Document::apply_edits`). Vim makes one.
 //!
 //! `!` and `gq` act on the range of the primary cursor only.
 
@@ -286,13 +285,10 @@ fn set_case(editor: &mut Editor, case: Case, ranges: &OpRanges) {
     let (view, doc) = editor.current_mut();
     let edit_of = |range: &OpRange| {
         let old = doc.text.slice(range.start..range.end).to_string();
-        let new = change_case(&old, case);
-        (new != old).then(|| Edit::replace(range.start..range.end, new))
+        Edit::replace(range.start..range.end, change_case(&old, case))
     };
-    let edits: Vec<Edit> = ranges.list.iter().filter_map(edit_of).collect();
-    if !edits.is_empty() {
-        doc.apply_edits(edits, &mut view.cursors);
-    }
+    let edits: Vec<Edit> = ranges.list.iter().map(edit_of).collect();
+    doc.apply_edits(edits, &mut view.cursors);
     let positions = clamped_starts(&doc.text, ranges);
     place_cursors(view, &positions, ranges.primary);
 }
@@ -335,9 +331,7 @@ fn indent(editor: &mut Editor, op: Operator, ranges: &OpRanges) {
     let first_line = |range: &OpRange| text.char_to_line(range.start);
     let first_lines: Vec<usize> = ranges.list.iter().map(first_line).collect();
     let (view, doc) = editor.current_mut();
-    if !edits.is_empty() {
-        doc.apply_edits(edits, &mut view.cursors);
-    }
+    doc.apply_edits(edits, &mut view.cursors);
     let text = &doc.text;
     let cursor_on = |&line: &usize| super::first_non_blank_at(text, text.line_to_char(line));
     let positions: Vec<usize> = first_lines.iter().map(cursor_on).collect();
@@ -406,8 +400,6 @@ pub fn reflow_lines(editor: &mut Editor, first: usize, last: usize, width: Optio
     let end = line_end_char(&doc.text, last);
     let old = doc.text.slice(start..end).to_string();
     let new = crate::core::reflow::reflow_text(&old, cfg);
-    if new != old {
-        doc.apply_edits([Edit::replace(start..end, new)], &mut view.cursors);
-    }
+    doc.apply_edits([Edit::replace(start..end, new)], &mut view.cursors);
     super::cursor_to_line(view, &doc.text, first);
 }

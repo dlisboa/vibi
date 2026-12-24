@@ -73,6 +73,11 @@ impl Edit {
             text: Some(text.into()),
         }
     }
+
+    /// True if the edit changes `text`: the new chars differ from the old.
+    pub fn changes(&self, text: &Rope) -> bool {
+        text.slice(self.start..self.end) != self.text.as_deref().unwrap_or("")
+    }
 }
 
 /// Where each of `edits` starts in the new text. The edits must be sorted
