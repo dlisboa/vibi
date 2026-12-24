@@ -48,9 +48,12 @@ struct Output {
     ok: bool,
 }
 
-/// The shell for commands.
-pub fn shell_program() -> String {
-    std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string())
+/// `$SHELL -c command`, or `/bin/zsh` if `SHELL` is not set.
+pub fn shell_command(command: &str) -> Command {
+    let program = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
+    let mut shell = Command::new(program);
+    shell.arg("-c").arg(command);
+    shell
 }
 
 /// The variables of a command: `{filename}` (the file name), `{filedir}`
@@ -129,9 +132,7 @@ pub fn expand(command: &str, editor: &Editor) -> Result<String, String> {
 
 /// Run `command` with `input` on stdin, and capture its output.
 fn capture(command: &str, input: Option<&str>) -> Result<Output, String> {
-    let mut child = Command::new(shell_program())
-        .arg("-c")
-        .arg(command)
+    let mut child = shell_command(command)
         .stdin(if input.is_some() {
             Stdio::piped()
         } else {

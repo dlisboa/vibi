@@ -16,6 +16,7 @@
 //! `:s///c` leaves a `ConfirmState`; `confirm_key` answers it.
 
 use super::App;
+use crate::commands::ex::shell::shell_command;
 use crate::commands::ex::substitute;
 use crate::commands::visual;
 use crate::core::cursor::Cursor;
@@ -90,10 +91,7 @@ impl<B: Backend> App<B> {
     /// with the terminal, wait for `<CR>`, then resume and redraw.
     fn run_shell(&mut self, command: &str) {
         let status = self.without_terminal(|_| {
-            let status = std::process::Command::new(crate::commands::ex::shell::shell_program())
-                .arg("-c")
-                .arg(command)
-                .status();
+            let status = shell_command(command).status();
             wait_for_enter();
             status
         });
