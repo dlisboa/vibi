@@ -33,6 +33,7 @@ use tree_sitter::{
 };
 
 use crate::core::changeset::{ChangeSet, Op};
+use crate::startup;
 pub use highlight::canonical_scope;
 use languages::for_id;
 use layers::Layer;
@@ -79,15 +80,11 @@ impl Syntax {
         }
         let config = for_id(language)?;
         config.query()?;
-        if crate::startup::is_on() {
-            crate::startup::mark(&format!("syntax: {language} grammar and queries loaded"));
-        }
+        startup::mark_with(|| format!("syntax: {language} grammar and queries loaded"));
         let mut parser = Parser::new();
         parser.set_language(&config.language).ok()?;
         let tree = parse_rope(&mut parser, text, None)?;
-        if crate::startup::is_on() {
-            crate::startup::mark(&format!("syntax: {language} text parsed"));
-        }
+        startup::mark_with(|| format!("syntax: {language} text parsed"));
         let mut syntax = Syntax {
             parser,
             child: Parser::new(),

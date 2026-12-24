@@ -471,9 +471,7 @@ impl Document {
             }
             Err(e) => return Err(format!("\"{shown}\" {e}")),
         };
-        if crate::startup::is_on() {
-            crate::startup::mark(&format!("file: read {shown}"));
-        }
+        crate::startup::mark_with(|| format!("file: read {shown}"));
         let text =
             String::from_utf8(bytes).map_err(|_| format!("\"{shown}\" is not valid UTF-8"))?;
         Ok(finish_open_doc(id, path, rules, &text, ec))

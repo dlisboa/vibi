@@ -147,9 +147,7 @@ impl Registry {
     fn start(&mut self, spec: usize, root: &Path) -> Option<ServerId> {
         let server_spec = &self.config.servers[spec];
         let conn = (self.spawner)(server_spec, root).ok()?;
-        if crate::startup::is_on() {
-            crate::startup::mark(&format!("lsp: spawned {}", server_spec.command.join(" ")));
-        }
+        crate::startup::mark_with(|| format!("lsp: spawned {}", server_spec.command.join(" ")));
         let id = ServerId(self.next_id);
         self.next_id += 1;
         let mut client = Client::start(id, conn, self.events.clone());
