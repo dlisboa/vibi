@@ -24,7 +24,7 @@ use std::time::Instant;
 use unicode_width::UnicodeWidthStr;
 
 use super::compositor::{Component, EventResult};
-use super::popup::{Anchor, draw_box, pad_x, place};
+use super::popup::{Anchor, draw_box, pad_x, percent_of, place};
 use super::surface::Surface;
 use crate::config::options::ShellPopup;
 use crate::core::rect::Rect;
@@ -144,7 +144,11 @@ impl Component for ShellOutput {
         let theme = &editor.config.theme;
         let placement = editor.config.options.shell_popup;
         let (anchor, max_w, max_h) = match placement {
-            ShellPopup::Center => (Anchor::Center, screen.w * 9 / 10, screen.h * 3 / 4),
+            ShellPopup::Center => (
+                Anchor::Center,
+                percent_of(screen.w, 90),
+                percent_of(screen.h, 75),
+            ),
             ShellPopup::AboveCmdline => (Anchor::AboveCmdline, screen.w, screen.h / 3),
         };
         let title = self.title();

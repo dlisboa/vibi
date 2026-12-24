@@ -67,6 +67,13 @@ fn place_near_cursor(cx: u16, cy: u16, w: u16, h: u16, usable: Rect) -> (u16, u1
     (x, y)
 }
 
+/// `percent` of a width or a height of `cells`, rounded down. The product
+/// is a `u32`: 85% of 772 cells does not fit in a `u16`.
+pub fn percent_of(cells: u16, percent: u16) -> u16 {
+    let part = u32::from(cells) * u32::from(percent) / 100;
+    u16::try_from(part).unwrap_or(u16::MAX)
+}
+
 /// Shrink `rect` horizontally by `pad` cells on each side.
 pub fn pad_x(rect: Rect, pad: u16) -> Rect {
     let x = rect.x.saturating_add(pad).min(rect.right());
@@ -121,8 +128,8 @@ pub fn draw_large_box(
     title: &str,
     theme: &Theme,
 ) -> Rect {
-    let w = (screen.w * 85 / 100).max(24).min(screen.w);
-    let h = (screen.h * 80 / 100)
+    let w = percent_of(screen.w, 85).max(24).min(screen.w);
+    let h = percent_of(screen.h, 80)
         .max(min_h)
         .min(screen.h.saturating_sub(2));
     let rect = place(Anchor::Center, w, h, screen);
@@ -141,7 +148,7 @@ pub fn split_preview(
     if body.w < MIN_PREVIEW_BODY {
         return (body, None);
     }
-    let (list, rest) = body.split_left(body.w * percent / 100);
+    let (list, rest) = body.split_left(percent_of(body.w, percent));
     let (line, preview) = rest.split_left(1);
     for y in line.y..line.bottom() {
         surface.set_str(line.x, y, "│", theme.popup_border, line.right());
@@ -188,6 +195,14 @@ mod tests {
         assert_eq!(preview_top(1, 100, 9), 0);
         assert_eq!(preview_top(99, 100, 9), 91);
         assert_eq!(preview_top(3, 5, 9), 0);
+    }
+
+    #[test]
+    fn a_percentage_of_a_large_size_does_not_overflow() {
+        assert_eq!(percent_of(80, 85), 68);
+        assert_eq!(percent_of(772, 85), 656);
+        assert_eq!(percent_of(u16::MAX, 45), 29490);
+        assert_eq!(percent_of(u16::MAX, 100), u16::MAX);
     }
 
     #[test]

@@ -70,6 +70,31 @@ fn picker_filters_and_accepts() {
     assert_eq!(h.message().as_deref(), Some("picked:src/fuzzy.rs:Current"));
 }
 
+/// The width of the box on the screen, in cells.
+fn box_width(h: &Harness) -> usize {
+    let screen = h.screen();
+    let top = screen.lines().find_map(|line| line.split_once('╭'));
+    let (between, _) = top.and_then(|t| t.1.rsplit_once('╮')).expect("a box");
+    between.chars().count() + 2
+}
+
+#[test]
+fn a_large_box_keeps_its_share_of_a_very_wide_screen() {
+    // 772 * 85 does not fit in a `u16`.
+    for (screen, width) in [(771, 655), (772, 656), (7300, 6205)] {
+        let mut h = Harness::with_size("|a\n", screen, 24);
+        let items = vec![TestItem {
+            label: "src/main.rs".into(),
+            path: None,
+        }];
+        h.app.layers.push(Box::new(Picker::new("files", items)));
+        h.keys("m");
+        assert_eq!(box_width(&h), width, "the picker on {screen} columns");
+        h.keys("<Esc>x:undo<CR>");
+        assert_eq!(box_width(&h), width, "the undo tree on {screen} columns");
+    }
+}
+
 #[test]
 fn picker_vsplit_open() {
     let mut h = Harness::with_size("|a\n", 72, 18);

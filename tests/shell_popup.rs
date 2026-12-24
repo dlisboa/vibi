@@ -98,6 +98,16 @@ fn the_popup_can_sit_above_the_command_line() {
 }
 
 #[test]
+fn the_popup_keeps_its_share_of_a_very_wide_screen() {
+    // 7300 * 9 does not fit in a `u16`.
+    let mut h = Harness::with_size("|a\n", 7300, 20);
+    h.keys(":sh yes x | head -8000 | tr -d '\\n'<CR>");
+    let screen = h.screen();
+    let top = screen.lines().find(|l| l.contains('╭')).expect("a box");
+    assert_eq!(top.trim_start_matches(['~', ' ']).chars().count(), 6570);
+}
+
+#[test]
 fn a_long_output_follows_the_end_and_scrolls() {
     let mut h = Harness::with_size("|a\n", 60, 20);
     h.keys(":sh seq 1 100<CR>");
