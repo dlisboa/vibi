@@ -166,7 +166,8 @@ fn toggle(editor: &mut Editor, kind: VisualKind) {
 }
 
 /// End visual mode: store the selection for `gv`, set the marks `<` and
-/// `>` to its start and end, and clear the anchors.
+/// `>` to its start and end, and clear the anchors. The head of a selection
+/// can be on a line break (`vi{`), but a cursor in normal mode cannot.
 pub fn exit(editor: &mut Editor) {
     if let Mode::Visual(kind) = editor.mode {
         let (view, doc) = editor.current_mut();
@@ -176,9 +177,12 @@ pub fn exit(editor: &mut Editor) {
         doc.marks.insert('<', anchor.min(cursor.pos));
         doc.marks.insert('>', anchor.max(cursor.pos));
     }
-    for cursor in editor.current_mut().0.cursors.iter_mut() {
+    let (view, doc) = editor.current_mut();
+    for cursor in view.cursors.iter_mut() {
         cursor.anchor = None;
     }
+    view.cursors.clamp_normal(&doc.text);
+    view.cursors.normalize();
     editor.mode = Mode::Normal;
 }
 

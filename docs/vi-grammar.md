@@ -377,6 +377,10 @@ the kind and keeps the anchor. In a visual mode, `Pending` uses the visual keyma
 the same as in normal mode and move the head (`Cursor::pos`), and an operator key acts at once on
 the selection.
 
+The head can be on a line break: `vi{` selects whole lines. `visual::exit` ends every visual mode. It
+stores the selection for `gv` and the marks `<` and `>`, then it clamps each cursor to a char, because
+a cursor in normal mode is never on a line break (`position::clamp_normal`).
+
 ### What a selection covers
 
 `core::selection::selection_spans` turns a cursor into spans of chars:

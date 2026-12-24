@@ -54,6 +54,21 @@ fn modes_switch_and_exit() {
 }
 
 #[test]
+fn the_end_of_visual_mode_puts_the_cursor_on_a_char() {
+    // `vi{` selects whole lines, so its head is on a line break.
+    case("f {\n  |ab\n}\n", "vi{<Esc>", "f {\n  a|b\n}\n");
+    case("f {\n  |ab\n}\n", "vi{<Esc>x", "f {\n  |a\n}\n");
+    case("f {\n  |ab\n}\n", "vi{vx", "f {\n  |a\n}\n");
+    case("f {\n  |ab\n}\n", "vi{V<Esc>x", "f {\n  |a\n}\n");
+    case("f {\n  |ab\n}\n", "vi{:<Esc>x", "f {\n  |a\n}\n");
+    // An empty line has no char: the cursor is on its line break.
+    case("f {\n|\n}\n", "vi{<Esc>", "f {\n|\n}\n");
+    // `gv` and the marks still have the full selection.
+    case("f {\n  |ab\n}\n", "vi{<Esc>gvd", "f {\n|}\n");
+    case("f {\n  |ab\n}\n", "vi{<Esc>:'<lt>,'>d<CR>", "f {\n|}\n");
+}
+
+#[test]
 fn gv_reselects() {
     case("|abc def", "vlygvd", "|c def");
 }
