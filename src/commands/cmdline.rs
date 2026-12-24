@@ -25,6 +25,7 @@
 use crate::command;
 use crate::commands::ex::filetype::DETECT;
 use crate::commands::ex::{EX_COMMANDS, files::expand_path, find, set::OPTION_SPECS};
+use crate::core::cycle;
 use crate::editor::Editor;
 use crate::editor::language::known_ids;
 use crate::editor::message::{CmdLine, Completion, CompletionItem};
@@ -200,12 +201,7 @@ fn complete(editor: &mut Editor, forward: bool) -> Outcome {
             typed: before[start..].to_string(),
         });
     } else if let Some(c) = editor.cmdline.completion.as_mut() {
-        let n = c.items.len();
-        c.index = if forward {
-            (c.index + 1) % n
-        } else {
-            (c.index + n - 1) % n
-        };
+        c.index = cycle::step(c.index, c.items.len(), forward);
     }
     show_completion(editor);
     Outcome::Continue
@@ -218,10 +214,9 @@ fn move_in_grid(editor: &mut Editor, code: KeyCode) -> Outcome {
     let (w, h) = (editor.views_area.w, editor.views_area.h.saturating_add(1));
     if let Some(c) = editor.cmdline.completion.as_mut() {
         let grid = c.grid(w, h);
-        let n = c.items.len();
         c.index = match code {
-            KeyCode::Up => (c.index + n - 1) % n,
-            KeyCode::Down => (c.index + 1) % n,
+            KeyCode::Up => cycle::step(c.index, c.items.len(), false),
+            KeyCode::Down => cycle::step(c.index, c.items.len(), true),
             KeyCode::Left => grid.left(c.index),
             _ => grid.right(c.index),
         };

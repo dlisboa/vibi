@@ -33,6 +33,7 @@ use super::style::{Modifiers, Style};
 use super::surface::Surface;
 use super::theme::Theme;
 use crate::config::filetypes::Filetypes;
+use crate::core::cycle;
 use crate::core::rect::Rect;
 use crate::editor::Editor;
 use crate::editor::language::detect;
@@ -242,15 +243,7 @@ impl<T: PickerItem> Picker<T> {
     }
 
     fn step(&mut self, forward: bool) {
-        let n = self.matches.rows().len();
-        if n == 0 {
-            return;
-        }
-        self.selected = if forward {
-            (self.selected + 1) % n
-        } else {
-            (self.selected + n - 1) % n
-        };
+        self.selected = cycle::step(self.selected, self.matches.rows().len(), forward);
     }
 
     fn accept(&self, editor: &mut Editor, how: Open) -> EventResult {

@@ -9,6 +9,7 @@ use std::path::PathBuf;
 
 use super::files::quit_editor;
 use super::{ExArgs, ExCommand};
+use crate::core::cycle::step;
 use crate::editor::Editor;
 use crate::editor::document::DocId;
 use crate::editor::root::absolute;
@@ -104,12 +105,7 @@ fn cycle(editor: &mut Editor, forward: bool) -> Result<(), String> {
     let ids: Vec<DocId> = editor.docs.keys().copied().collect();
     let current = editor.current().1.id;
     let at = ids.iter().position(|id| *id == current).unwrap_or(0);
-    let n = ids.len();
-    let next = if forward {
-        (at + 1) % n
-    } else {
-        (at + n - 1) % n
-    };
+    let next = step(at, ids.len(), forward);
     editor.with_jump(|ed| ed.show_doc(ids[next]));
     Ok(())
 }

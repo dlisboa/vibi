@@ -8,6 +8,7 @@ pub mod changeset;
 pub mod chars;
 pub mod comment;
 pub mod cursor;
+pub mod cycle;
 pub mod editorconfig;
 pub mod grapheme;
 pub mod grid;

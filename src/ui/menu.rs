@@ -12,6 +12,7 @@ use super::popup::{Anchor, draw_box, pad_x, place};
 use super::style::Style;
 use super::surface::Surface;
 use super::theme::Theme;
+use crate::core::cycle;
 use crate::core::rect::Rect;
 use crate::core::width::char_width;
 use crate::editor::Editor;
@@ -367,17 +368,6 @@ impl ActionMenu {
         (0..self.items.len()).filter(matches).collect()
     }
 
-    /// Move the selection by one step, with wrap-around.
-    fn step(&mut self, count: usize, forward: bool) {
-        if count > 0 {
-            self.selected = if forward {
-                (self.selected + 1) % count
-            } else {
-                (self.selected + count - 1) % count
-            };
-        }
-    }
-
     fn styled_item(&self, i: usize, row: usize, theme: &Theme) -> StyledItem {
         let entry = &self.items[i];
         match self.kind {
@@ -446,15 +436,15 @@ impl Component for ActionMenu {
                 None => EventResult::Close { pass_on: true },
             },
             (KeyCode::Down | KeyCode::Tab, _) | (KeyCode::Char('n'), Mods::CTRL) => {
-                self.step(visible.len(), true);
+                self.selected = cycle::step(self.selected, visible.len(), true);
                 EventResult::Consumed
             }
             (KeyCode::Up | KeyCode::BackTab, _) | (KeyCode::Char('p'), Mods::CTRL) => {
-                self.step(visible.len(), false);
+                self.selected = cycle::step(self.selected, visible.len(), false);
                 EventResult::Consumed
             }
             (KeyCode::Char(c @ ('j' | 'k')), Mods::NONE) if modal => {
-                self.step(visible.len(), c == 'j');
+                self.selected = cycle::step(self.selected, visible.len(), c == 'j');
                 EventResult::Consumed
             }
             (KeyCode::Char(c @ '1'..='9'), Mods::NONE) if modal => {
