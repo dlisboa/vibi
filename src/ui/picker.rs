@@ -29,7 +29,7 @@ pub use super::picker_matches::MAX_ROWS;
 use super::picker_matches::{Matches, Row};
 pub use super::picker_source::DEBOUNCE;
 use super::picker_source::{Polled, Source};
-use super::popup::{Anchor, draw_box, pad_x, place};
+use super::popup::{draw_large_box, pad_x, preview_top, split_preview};
 use super::style::{Modifiers, Style};
 use super::surface::Surface;
 use super::theme::Theme;
@@ -126,9 +126,7 @@ impl CachedFile {
     fn draw(&self, surface: &mut Surface, area: Rect, target: usize, theme: &Theme) {
         let total = self.text.len_lines().max(1);
         let vis = usize::from(area.h);
-        let top = target
-            .saturating_sub(vis / 3)
-            .min(total.saturating_sub(vis));
+        let top = preview_top(target, total, vis);
         let highlights = styled_ranges(self.syntax.as_ref(), &self.text, top..top + vis, theme);
         // Line numbers on the left, if the pane is wide enough.
         let gutter_w = u16::try_from(total.to_string().len() + 1).unwrap_or(0);
@@ -332,6 +330,8 @@ impl<T: PickerItem> Picker<T> {
         EventResult::Close { pass_on: false }
     }
 
+    /// Draw the query and the counts in the first row of `inner`, and a line
+    /// in the second.
     fn draw_prompt(&self, surface: &mut Surface, inner: Rect, theme: &Theme) {
         let prompt_row = pad_x(Rect::new(inner.x, inner.y, inner.w, 1), 1);
         // `+`: the job still sends items.
@@ -351,11 +351,8 @@ impl<T: PickerItem> Picker<T> {
             let cx = prompt_row.right() - count_w;
             surface.set_str(cx, prompt_row.y, &count, theme.gutter, prompt_row.right());
         }
-        if inner.h >= 2 {
-            let rule_y = inner.y + 1;
-            for rx in inner.x..inner.right() {
-                surface.set_str(rx, rule_y, "─", theme.popup_border, inner.right());
-            }
+        for x in inner.x..inner.right() {
+            surface.set_str(x, inner.y + 1, "─", theme.popup_border, inner.right());
         }
     }
 
@@ -433,28 +430,20 @@ impl<T: PickerItem> Picker<T> {
 impl<T: PickerItem> Component for Picker<T> {
     fn render(&self, screen: Rect, surface: &mut Surface, editor: &Editor) {
         let theme = &editor.config.theme;
-        let w = (screen.w * 85 / 100).max(24).min(screen.w);
-        let h = (screen.h * 80 / 100).max(8).min(screen.h.saturating_sub(2));
-        let rect = place(Anchor::Center, w, h, screen);
-        let inner = draw_box(surface, rect, &self.title, theme.popup_border, theme.popup);
+        let inner = draw_large_box(surface, screen, 8, &self.title, theme);
         if inner.h < 3 || inner.w < 6 {
             return;
         }
         self.draw_prompt(surface, inner, theme);
         let body = Rect::new(inner.x, inner.y + 2, inner.w, inner.h - 2);
-        let show_preview = self.preview && body.w >= 40;
-        if show_preview {
-            let left_w = body.w * 45 / 100;
-            let list_area = Rect::new(body.x, body.y, left_w, body.h);
-            let div_x = list_area.right();
-            for y in body.y..body.bottom() {
-                surface.set_str(div_x, y, "│", theme.popup_border, body.right());
-            }
-            let prev_area = Rect::new(div_x + 1, body.y, body.right() - div_x - 1, body.h);
-            self.draw_list(surface, list_area, theme);
-            self.draw_preview(surface, prev_area, theme, &editor.config.filetypes);
+        let (list, preview) = if self.preview {
+            split_preview(surface, body, 45, theme)
         } else {
-            self.draw_list(surface, body, theme);
+            (body, None)
+        };
+        self.draw_list(surface, list, theme);
+        if let Some(area) = preview {
+            self.draw_preview(surface, area, theme, &editor.config.filetypes);
         }
     }
 

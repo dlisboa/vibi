@@ -27,11 +27,12 @@ use ropey::Rope;
 
 use super::compositor::{Component, EventResult};
 use super::list::VisibleRows;
-use super::popup::{Anchor, draw_box, pad_x, place};
+use super::popup::{draw_large_box, pad_x, preview_top, split_preview};
 use super::surface::Surface;
 use super::theme::Theme;
 use super::undo_graph::{GraphRow, age, layout};
 use crate::core::history::History;
+use crate::core::position::{last_line, line_bounds};
 use crate::core::rect::Rect;
 use crate::editor::Editor;
 use crate::editor::document::DocId;
@@ -167,17 +168,13 @@ fn label(history: &History, id: usize, saved: usize, now: Instant) -> String {
 /// `▎` and the cursor-line background. The first changed line is in view.
 fn draw_text(surface: &mut Surface, area: Rect, preview: &Preview, theme: &Theme) {
     let text = &preview.text;
-    // A final line break ends the last line: no empty line after it.
-    let len = text.len_chars();
-    let final_break = len > 0 && text.char(len - 1) == '\n';
-    let total = (text.len_lines() - usize::from(final_break)).max(1);
+    let total = last_line(text) + 1;
     let vis = usize::from(area.h);
     let first = preview.changed.first().copied().unwrap_or(0);
-    let top = first.saturating_sub(vis / 3).min(total.saturating_sub(vis));
+    let top = preview_top(first, total, vis);
     let digits = total.to_string().len();
     let text_x = area.x + u16::try_from(digits + 1).unwrap_or(0);
-    for line in top..(top + vis).min(total) {
-        let y = area.y + u16::try_from(line - top).unwrap_or(0);
+    for (line, y) in (top..total).zip(area.y..area.bottom()) {
         let changed = preview.changed.binary_search(&line).is_ok();
         let base = if changed {
             theme.popup.patch(theme.popup_cursorline)
@@ -191,9 +188,8 @@ fn draw_text(surface: &mut Surface, area: Rect, preview: &Preview, theme: &Theme
             surface.set_str(text_x - 1, y, "▎", base.patch(theme.diff_change), text_x);
         }
         let content: String = text
-            .line(line)
+            .slice(line_bounds(text, line))
             .chars()
-            .take_while(|&c| c != '\n')
             .map(|c| if c == '\t' { ' ' } else { c })
             .collect();
         surface.set_str(text_x, y, &content, base, area.right());
@@ -203,24 +199,15 @@ fn draw_text(surface: &mut Surface, area: Rect, preview: &Preview, theme: &Theme
 impl Component for UndoTree {
     fn render(&self, screen: Rect, surface: &mut Surface, editor: &Editor) {
         let theme = &editor.config.theme;
-        let w = (screen.w * 85 / 100).max(24).min(screen.w);
-        let h = (screen.h * 80 / 100).max(6).min(screen.h.saturating_sub(2));
-        let rect = place(Anchor::Center, w, h, screen);
-        let body = draw_box(surface, rect, "undo tree", theme.popup_border, theme.popup);
+        let body = draw_large_box(surface, screen, 6, "undo tree", theme);
         if body.h < 1 || body.w < 6 {
             return;
         }
-        if body.w < 40 {
-            return self.draw_list(surface, body, theme);
-        }
-        let list = Rect::new(body.x, body.y, body.w * 40 / 100, body.h);
-        let div_x = list.right();
-        for y in body.y..body.bottom() {
-            surface.set_str(div_x, y, "│", theme.popup_border, body.right());
-        }
+        let (list, preview) = split_preview(surface, body, 40, theme);
         self.draw_list(surface, list, theme);
-        let preview = Rect::new(div_x + 1, body.y, body.right() - div_x - 1, body.h);
-        self.draw_preview(surface, preview, editor);
+        if let Some(area) = preview {
+            self.draw_preview(surface, area, editor);
+        }
     }
 
     fn handle_key(&mut self, key: KeyEvent, editor: &mut Editor) -> EventResult {

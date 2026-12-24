@@ -155,6 +155,8 @@ background, a rounded border (`╭╮╰╯─│`) and an optional title.
 
 `list::VisibleRows` (`src/ui/list.rs`) finds the rows of a long list that fit in its area, with the
 selected row in view, and draws the `▐` scrollbar. The menu, the picker and the undo tree use it.
+The picker and the undo tree also share their frame: `popup::draw_large_box` draws the box in the
+middle of the screen, and `popup::split_preview` divides it into the list and the preview.
 
 ## Menus and command-line completion
 
