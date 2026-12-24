@@ -11,10 +11,12 @@
 //! typed text appears on all lines at once. For `c` and `I`, these are the
 //! lines of `core::selection::block_rows`.
 
+use ropey::Rope;
+
 use super::Operator;
 use super::edit::join;
 use super::insert::begin_insert;
-use super::operators::{run_operator, yank_text};
+use super::operators::run_operator;
 use crate::command;
 use crate::core::case::{Case, change_case};
 use crate::core::changeset::Edit;
@@ -27,7 +29,7 @@ use crate::core::width::char_col_at_display;
 use crate::editor::Editor;
 use crate::editor::last_visual::LastVisual;
 use crate::editor::mode::Mode;
-use crate::editor::register::{Yank, YankKind};
+use crate::editor::register::Yank;
 
 command!(visual_char, "Start or end charwise visual mode (v)", |cx| {
     toggle(cx.editor, VisualKind::Char);
@@ -130,29 +132,6 @@ command!(visual_join, "Join the selected lines", |cx| {
 });
 
 command!(
-    visual_paste,
-    "Replace the selection with the register; the old text goes to the register",
-    |cx| {
-        let Some(yank) = cx.editor.registers.get(cx.register) else {
-            return;
-        };
-        let (kind, spans) = take_selection(cx.editor);
-        let Some(span) = spans.first().copied() else {
-            return;
-        };
-        let (view, doc) = cx.editor.current_mut();
-        let old = yank_text(&doc.text, span_range(span, kind));
-        let end = span.start + yank.text.chars().count().max(1) - 1;
-        doc.apply_edits(
-            [Edit::replace(span.start..span.end, yank.text)],
-            &mut view.cursors,
-        );
-        *view.cursors.primary_mut() = Cursor::at(clamp_normal(&doc.text, end));
-        cx.editor.registers.set(None, old, YankKind::Delete);
-    }
-);
-
-command!(
     block_insert,
     "Insert before the block on each line (I)",
     |cx| {
@@ -223,7 +202,7 @@ fn take_selection(editor: &mut Editor) -> (VisualKind, Vec<Span>) {
 
 /// The part of each line that is in the block of the primary cursor
 /// (`block_rows`).
-fn selected_rows(editor: &Editor) -> Vec<Span> {
+pub(super) fn selected_rows(editor: &Editor) -> Vec<Span> {
     let (view, doc) = editor.current();
     block_rows(&doc.text, view.cursors.primary(), editor.doc_tab_width(doc))
 }
@@ -283,15 +262,15 @@ fn lines_operator(editor: &mut Editor, op: Operator) {
 /// An operator on the `rows` of a block, as one changeset. Only `c` uses the
 /// rows that have no text.
 fn block_operator(editor: &mut Editor, op: Operator, rows: &[Span]) {
-    let spans: Vec<Span> = rows.iter().copied().filter(|r| !r.is_empty()).collect();
     if let Some(kind) = op.yank_kind()
-        && !spans.is_empty()
+        && let Some(yank) = block_yank(&editor.current().1.text, rows)
     {
-        store_block(editor, kind, &spans);
+        editor.registers.set(editor.register, yank, kind);
     }
     if op == Operator::Change {
         return change_block(editor, rows);
     }
+    let spans: Vec<Span> = rows.iter().copied().filter(|r| !r.is_empty()).collect();
     let Some(top) = spans.first().map(|s| s.start) else {
         return;
     };
@@ -321,15 +300,15 @@ fn change_block(editor: &mut Editor, rows: &[Span]) {
     doc.history.end_step(&view.cursors);
 }
 
-/// Store the text of a block in the register: one line per span.
-fn store_block(editor: &mut Editor, kind: YankKind, spans: &[Span]) {
-    let text = &editor.current().1.text;
-    let lines: Vec<String> = spans
+/// The text of the block `rows` as a yank: one line per row that has text.
+/// `None` if no row has text.
+pub(super) fn block_yank(text: &Rope, rows: &[Span]) -> Option<Yank> {
+    let lines: Vec<String> = rows
         .iter()
-        .map(|s| text.slice(s.start..s.end).to_string())
+        .filter(|row| !row.is_empty())
+        .map(|row| text.slice(row.start..row.end).to_string())
         .collect();
-    let yank = Yank::new(lines.join("\n"), false);
-    editor.registers.set(editor.register, yank, kind);
+    (!lines.is_empty()).then(|| Yank::new(lines.join("\n"), false))
 }
 
 /// Replace the text of each span with `f(old)` (`None` deletes), as one
@@ -389,7 +368,8 @@ fn insert_at_columns(editor: &mut Editor, positions: &[usize]) {
     }
 }
 
-fn set_cursor(editor: &mut Editor, pos: usize) {
+/// One cursor at `pos`, clamped for normal mode.
+pub(super) fn set_cursor(editor: &mut Editor, pos: usize) {
     let (view, doc) = editor.current_mut();
     view.cursors = Cursors::single(clamp_normal(&doc.text, pos));
 }

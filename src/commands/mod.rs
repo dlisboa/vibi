@@ -36,6 +36,7 @@ pub mod scroll;
 pub mod search;
 pub mod surround;
 pub mod visual;
+pub mod visual_paste;
 pub mod widen;
 pub mod windows;
 
@@ -302,7 +303,7 @@ pub static ALL: &[&Command] = &[
     &visual::visual_toggle_case,
     &visual::visual_replace,
     &visual::visual_join,
-    &visual::visual_paste,
+    &visual_paste::visual_paste,
     &visual::block_insert,
     &visual::block_append,
     &edit::delete_char,

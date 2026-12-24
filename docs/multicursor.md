@@ -70,6 +70,8 @@ linewise yank each part already ends with `\n`, also for a last line without a l
 | N | N | Each cursor pastes its own part, in document order. |
 | N | other | Each cursor pastes `text`. |
 
+Visual `p` follows the same table (`Yank::part`), with one selection per cursor.
+
 Whole lines go below or above the line of each cursor. If the last line has no line break,
 `paste_lines_edit` puts one before the pasted lines and takes the one after them away. One cursor
 uses the same function.

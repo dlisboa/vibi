@@ -17,7 +17,7 @@
 //! command or key that they run passes through the guard.
 
 use crate::commands::{Command, Operator, comment, edit, insert, leader, lsp, normal, replace};
-use crate::commands::{surround, visual};
+use crate::commands::{surround, visual, visual_paste};
 use crate::input::pending::Resolution;
 
 /// The commands that change the text, or that enter insert or replace
@@ -57,7 +57,7 @@ pub static EDITS: &[&Command] = &[
     &visual::visual_toggle_case,
     &visual::visual_replace,
     &visual::visual_join,
-    &visual::visual_paste,
+    &visual_paste::visual_paste,
     &visual::visual_indent,
     &visual::visual_dedent,
     &visual::visual_reindent,

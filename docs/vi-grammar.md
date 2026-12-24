@@ -407,7 +407,7 @@ always shows the text that an operator changes.
 | `r{c}` | replace each char (not the line breaks) with `c` |
 | `J` | join the selected lines |
 | `gc` | toggle line comments on all selected lines (charwise, linewise, blockwise) |
-| `p` `P` | replace the selection with the register; the old text goes to the register |
+| `p` `P` | replace the selection with the register; the old text goes to the register (see below) |
 | `o` | go to the other end of the selection |
 | `I` `A` | block only: insert before or after the block on each line |
 | `<Esc>` | end the mode |
@@ -416,6 +416,31 @@ always shows the text that an operator changes.
 Char and line selections run the operator with `operators::run_operator`, so `d`, `y` and `c` follow
 the same rules as with a motion (for example, a linewise delete of the last line also deletes the
 line break before it). A block operator edits all spans in one changeset.
+
+### Paste over a selection (`p`)
+
+Code: `src/commands/visual_paste.rs`.
+
+The selection and the yank each have a kind. If the kinds differ, the new text gets line breaks, so
+whole lines stay whole. Example: `foo` is in the register, and the selection is in the line `bar`.
+
+| Selection | Yank | Rule | Example |
+|---|---|---|---|
+| chars | chars | the text replaces the chars | `viwp`: `foo` |
+| chars | lines | the lines split the line | `yy`, then `vp` on `a`: `b`, `foo`, `r` |
+| lines | chars | the text becomes a line | `yiw`, then `Vp`: `foo` |
+| lines | lines | the lines replace the lines | `yy`, then `Vp`: `foo` |
+| block | chars | each row of the block gets the text (`block_rows`) | `yiw`, then `<C-v>jp`: `fooar` and the same on the line below |
+| block | lines | the block goes away, and the lines go below it | `yy`, then `<C-v>jp` |
+
+- A count repeats the text, or the lines.
+- A last line without a line break still has none after the paste.
+- The old text keeps its kind in the register: after `Vp`, `p` puts the old line below.
+- With several cursors, each selection gets its own part of the yank (see
+  [multicursor.md](multicursor.md#registers)). A block uses the primary cursor only.
+- The text of a block is chars with line breaks in the register (see
+  [known-issues.md](known-issues.md)). Over a block, it goes on the first row only.
+- `P` is the same as `p`. In Vim, `P` does not change the register.
 
 ### The last selection (`gv`)
 

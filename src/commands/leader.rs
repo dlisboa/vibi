@@ -3,7 +3,7 @@
 //! `<Space>y` and `<Space>p` are `y`/`p` with the clipboard register `+`
 //! (`pbcopy`, `pbpaste`). The picker commands are in `pickers`.
 
-use super::{Context, Operator, edit, operators, visual};
+use super::{Context, Operator, edit, operators, visual, visual_paste};
 use crate::command;
 use crate::editor::mode::Mode;
 
@@ -26,7 +26,7 @@ command!(
     |cx| {
         use_clipboard(cx);
         if matches!(cx.editor.mode, Mode::Visual(_)) {
-            (visual::visual_paste.run)(cx);
+            (visual_paste::visual_paste.run)(cx);
         } else {
             (edit::paste_after.run)(cx);
         }

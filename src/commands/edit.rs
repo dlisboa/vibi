@@ -148,7 +148,12 @@ fn paste_lines(editor: &mut Editor, s: &str, after: bool) {
 /// `pos`, and the offset of the first pasted line from the start of the
 /// edit. After a last line without a line break, the line break goes before
 /// `s`, so the text still ends without one.
-fn paste_lines_edit(text: &ropey::Rope, pos: usize, s: &str, after: bool) -> (Edit, usize) {
+pub(super) fn paste_lines_edit(
+    text: &ropey::Rope,
+    pos: usize,
+    s: &str,
+    after: bool,
+) -> (Edit, usize) {
     let line = visible_line(text, pos);
     if !after {
         return (Edit::insert(text.line_to_char(line), s), 0);
@@ -429,12 +434,7 @@ fn paste_each(
 ) {
     let n = editor.current().0.cursors.len();
     edit_each(editor, |text, i, pos| {
-        let part = if yank.parts.len() == n {
-            &yank.parts[i]
-        } else {
-            &yank.text
-        };
-        let s = part.repeat(count);
+        let s = yank.part(i, n).repeat(count);
         Some(paste_edit(text, pos, &s, yank.linewise, after))
     });
 }

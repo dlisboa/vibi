@@ -155,7 +155,7 @@ pub fn run_operator(editor: &mut Editor, op: Operator, ranges: OpRanges) {
 }
 
 /// The text of `ranges` as a yank: one part per range if there are several.
-fn yank_ranges(text: &Rope, ranges: &[OpRange]) -> Yank {
+pub(super) fn yank_ranges(text: &Rope, ranges: &[OpRange]) -> Yank {
     if let [range] = ranges {
         return yank_text(text, *range);
     }
@@ -179,7 +179,7 @@ pub fn yank_text(text: &Rope, range: OpRange) -> Yank {
 
 /// Put the cursor of each range at its position in `positions`. With one
 /// range, only the primary cursor moves: a cursor without a range stays.
-fn place_cursors(view: &mut View, positions: &[usize], primary: usize) {
+pub(super) fn place_cursors(view: &mut View, positions: &[usize], primary: usize) {
     if let [pos] = positions {
         *view.cursors.primary_mut() = Cursor::at(*pos);
     } else {
