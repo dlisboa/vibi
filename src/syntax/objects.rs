@@ -15,10 +15,10 @@
 use std::ops::Range;
 
 use ropey::Rope;
-use tree_sitter::{Node, QueryCursor, StreamingIterator};
+use tree_sitter::Node;
 
-use super::Syntax;
 use super::layers::Layer;
+use super::{Syntax, each_match};
 use crate::core::chars::is_blank;
 use crate::core::textobject::SyntaxObject;
 use crate::core::widen::SelectionLadder;
@@ -44,22 +44,11 @@ fn layer_captures(layer: &Layer, text: &Rope, name: &str) -> Vec<(usize, usize)>
     let Some(index) = query.capture_index_for_name(name) else {
         return Vec::new();
     };
-    let mut cursor = QueryCursor::new();
-    let provider = |node: Node| {
-        text.byte_slice(node.byte_range())
-            .chunks()
-            .map(str::as_bytes)
-    };
-    let mut matches = cursor.matches(query, layer.tree.root_node(), provider);
     let mut out = Vec::new();
-    while let Some(m) = matches.next() {
-        out.extend(
-            m.captures()
-                .iter()
-                .filter(|c| c.index == index)
-                .map(|c| chars(text, c.node)),
-        );
-    }
+    each_match(query, &layer.tree, text, None, |m| {
+        let named = m.captures().iter().filter(|c| c.index == index);
+        out.extend(named.map(|c| chars(text, c.node)));
+    });
     out
 }
 

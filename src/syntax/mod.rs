@@ -28,7 +28,9 @@ pub mod objects;
 use std::ops::Range;
 
 use ropey::Rope;
-use tree_sitter::{InputEdit, Parser, Point, Tree};
+use tree_sitter::{
+    InputEdit, Node, Parser, Point, Query, QueryCursor, QueryMatch, StreamingIterator, Tree,
+};
 
 use crate::core::changeset::{ChangeSet, Op};
 pub use highlight::canonical_scope;
@@ -211,6 +213,30 @@ fn parse_rope(parser: &mut Parser, text: &Rope, old: Option<&Tree>) -> Option<Tr
         &chunk.as_bytes()[byte - start..]
     };
     parser.parse_with_options(&mut read, old, None)
+}
+
+/// Call `each` with every match of `query` in `tree`, the tree of `text`.
+/// With `bytes`, only with the matches that intersect that range.
+fn each_match<'tree>(
+    query: &Query,
+    tree: &'tree Tree,
+    text: &Rope,
+    bytes: Option<Range<usize>>,
+    mut each: impl FnMut(&QueryMatch<'_, 'tree>),
+) {
+    let mut cursor = QueryCursor::new();
+    if let Some(bytes) = bytes {
+        cursor.set_byte_range(bytes);
+    }
+    let node_text = |node: Node| {
+        text.byte_slice(node.byte_range())
+            .chunks()
+            .map(str::as_bytes)
+    };
+    let mut matches = cursor.matches(query, tree.root_node(), node_text);
+    while let Some(m) = matches.next() {
+        each(m);
+    }
 }
 
 /// The tree-sitter edits of `cs`, from the end of the text to the start.

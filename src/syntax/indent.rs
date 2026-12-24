@@ -35,11 +35,11 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 use ropey::Rope;
-use tree_sitter::{Node, Parser, QueryCursor, StreamingIterator, Tree};
+use tree_sitter::{Node, Parser, Tree};
 
 use super::languages::MARKDOWN_INLINE;
 use super::layers::Layer;
-use super::{Syntax, input_edits, parse_rope};
+use super::{Syntax, each_match, input_edits, parse_rope};
 use crate::core::changeset::ChangeSet;
 use crate::core::indent::Hint;
 use crate::core::position::indent_end;
@@ -184,21 +184,13 @@ impl LayerIndents {
     /// Run the indent query of `layer` on `bytes` of its tree `tree`.
     fn new(layer: &Layer, tree: Tree, text: &Rope, bytes: Range<usize>) -> Self {
         let marks = layer.config.indents().map(|query| {
-            let mut cursor = QueryCursor::new();
-            cursor.set_byte_range(bytes);
-            let provider = |node: Node| {
-                text.byte_slice(node.byte_range())
-                    .chunks()
-                    .map(str::as_bytes)
-            };
             let mut marks: HashMap<usize, Marks> = HashMap::new();
-            let mut matches = cursor.matches(query, tree.root_node(), provider);
-            while let Some(m) = matches.next() {
+            each_match(query, &tree, text, Some(bytes), |m| {
                 for c in m.captures() {
                     let name = query.capture_names()[c.index as usize];
                     marks.entry(c.node.id()).or_default().add(name);
                 }
-            }
+            });
             marks
         });
         LayerIndents {
