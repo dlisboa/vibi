@@ -4,6 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use vibi::config::filetypes::Filetypes;
+use vibi::config::options::Options;
 use vibi::core::editorconfig::Charset;
 use vibi::core::line_ending::LineEnding;
 use vibi::editor::document::{DocId, Document};
@@ -313,4 +314,34 @@ fn editorconfig_beats_auto_detected_and_language_default_indent() {
     let mut h = open(&path);
     h.keys(">>");
     assert_eq!(h.text(), "\tdef f\n  x\n  y\nend\n");
+}
+
+#[test]
+fn the_option_off_ignores_every_property() {
+    let dir = tmp("option_off");
+    fs::write(
+        dir.join(".editorconfig"),
+        "root = true\n[*]\nindent_style = space\nindent_size = 3\ntab_width = 7\n\
+         end_of_line = cr\ncharset = utf-8-bom\n",
+    )
+    .expect("write");
+    let path = dir.join("a.txt");
+    fs::write(&path, "hi\n").expect("write");
+    let (doc, _) = Document::open(DocId(1), &path, &Filetypes::default()).expect("open");
+    let mut options = Options::default();
+    let read = |options: &Options| {
+        (
+            doc.effective_tab_width(options),
+            doc.effective_indent_width(options),
+            doc.effective_expand_tab(options),
+            doc.effective_line_ending(options.editorconfig),
+            doc.effective_charset(options.editorconfig),
+        )
+    };
+    let on = (7, 3, true, LineEnding::Cr, Some(Charset::Utf8Bom));
+    assert_eq!(read(&options), on);
+    options.editorconfig = false;
+    let width = options.tab_width;
+    let off = (width, width, options.expand_tab, LineEnding::Lf, None);
+    assert_eq!(read(&options), off);
 }

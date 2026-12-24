@@ -275,6 +275,16 @@ impl Document {
         self.syntax.is_some() || !has_grammar
     }
 
+    /// The `.editorconfig` properties. None is set if `enabled` (the option
+    /// `editorconfig`) is false.
+    fn active_editorconfig(&self, enabled: bool) -> EditorConfig {
+        if enabled {
+            self.editorconfig.clone()
+        } else {
+            EditorConfig::default()
+        }
+    }
+
     /// Effective tab width for this document: `.editorconfig`,
     /// buffer-local override (`:set` or detected), per-language default,
     /// then `options.tab_width`.
@@ -283,11 +293,8 @@ impl Document {
             .indent
             .tab_width
             .unwrap_or_else(|| options.tab_width_for(self.language()));
-        if options.editorconfig {
-            self.editorconfig.effective_tab_width(fallback)
-        } else {
-            fallback.max(1)
-        }
+        self.active_editorconfig(options.editorconfig)
+            .effective_tab_width(fallback)
     }
 
     /// Line `line` as the screen shows it, with the inlay hints if
@@ -313,11 +320,8 @@ impl Document {
             .indent
             .tab_width
             .unwrap_or_else(|| options.tab_width_for(language));
-        if options.editorconfig {
-            self.editorconfig.effective_indent_size(fallback)
-        } else {
-            fallback.max(1)
-        }
+        self.active_editorconfig(options.editorconfig)
+            .effective_indent_size(fallback)
     }
 
     /// Effective `expand_tab` for this document: `.editorconfig`,
@@ -333,11 +337,8 @@ impl Document {
             .indent
             .expand_tab
             .unwrap_or_else(|| options.expand_tab_for(language));
-        if options.editorconfig {
-            self.editorconfig.effective_expand_tab(fallback)
-        } else {
-            fallback
-        }
+        self.active_editorconfig(options.editorconfig)
+            .effective_expand_tab(fallback)
     }
 
     /// True if char position `pos` sits inside a parsed string literal.
@@ -410,16 +411,14 @@ impl Document {
 
     /// Effective line ending written on save and shown in the status line.
     pub fn effective_line_ending(&self, use_editorconfig: bool) -> LineEnding {
-        if use_editorconfig {
-            self.editorconfig.end_of_line.unwrap_or(self.line_ending)
-        } else {
-            self.line_ending
-        }
+        self.active_editorconfig(use_editorconfig)
+            .end_of_line
+            .unwrap_or(self.line_ending)
     }
 
     /// Effective charset declared by `.editorconfig`, if enabled.
     pub fn effective_charset(&self, use_editorconfig: bool) -> Option<Charset> {
-        use_editorconfig.then_some(self.editorconfig.charset)?
+        self.active_editorconfig(use_editorconfig).charset
     }
 
     /// Reload `.editorconfig` properties from the document's path.
@@ -516,7 +515,11 @@ impl Document {
                     .to_string(),
             );
         }
-        let ec = self.editorconfig_for_save(&target, own_file, use_editorconfig);
+        let ec = if use_editorconfig && !own_file {
+            editorconfig::load(&target)
+        } else {
+            self.active_editorconfig(use_editorconfig)
+        };
         let le = ec.end_of_line.unwrap_or(self.line_ending);
         let content = self.disk_text_with(&ec);
         write_atomic(&target, content.as_bytes()).map_err(|e| {
@@ -530,21 +533,6 @@ impl Document {
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
         Ok(format!("\"{name}\" {} written", count_label(&content, le)))
-    }
-
-    fn editorconfig_for_save(
-        &self,
-        target: &Path,
-        own_file: bool,
-        use_editorconfig: bool,
-    ) -> EditorConfig {
-        if !use_editorconfig {
-            EditorConfig::default()
-        } else if own_file {
-            self.editorconfig.clone()
-        } else {
-            editorconfig::load(target)
-        }
     }
 
     fn finish_save(
