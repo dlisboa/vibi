@@ -17,7 +17,7 @@ use super::{gutter, statusline};
 use crate::config::options::InlineDiagnostics;
 use crate::core::grapheme::grapheme_width;
 use crate::core::motion::bracket_match;
-use crate::core::position::{char_to_pos, last_line, line_bounds, line_len_no_eol};
+use crate::core::position::{last_line, line_bounds, line_len_no_eol};
 use crate::core::rect::Rect;
 use crate::core::search::matches_in_line;
 use crate::core::selection::{Span, selection_spans};
@@ -58,17 +58,16 @@ pub fn render(
         bracket_pair,
         focused,
     };
-    let cursor = if opts.soft_wrap && body.w > 0 {
-        render_wrapped(&ctx, surface, primary)
+    if opts.soft_wrap && body.w > 0 {
+        render_wrapped(&ctx, surface);
     } else {
         for y in 0..text_area.h {
             let row = ctx.row(y, view.top_line + usize::from(y), view.left_col);
             draw_row(&ctx, surface, row, true);
         }
-        cursor_cell(&ctx, primary)
-    };
+    }
     statusline::render(editor, view, doc, surface, focused);
-    cursor
+    view.cursor_cell(doc, opts, editor.inlay_hints_active())
 }
 
 /// The inputs that each row of a view needs.
@@ -150,35 +149,23 @@ impl Segment {
     }
 }
 
-/// Draw lines with `soft_wrap` on and return the primary cursor screen cell.
-fn render_wrapped(ctx: &ViewCtx<'_>, surface: &mut Surface, primary: usize) -> Option<(u16, u16)> {
+/// Draw lines with `soft_wrap` on.
+fn render_wrapped(ctx: &ViewCtx<'_>, surface: &mut Surface) {
     let width = usize::from(ctx.body.w);
     let last = last_line(ctx.text);
-    let at = char_to_pos(ctx.text, primary);
-    let cursor_col = ctx.visual_line(at.line).col_of(at.col);
     // The line and the left column of each screen row. An empty line and a
     // `~` have one row.
     let starts = (ctx.view.top_line..).flat_map(|line| {
-        let cols = if line > last {
-            0
+        let rows = if line > last {
+            1
         } else {
-            ctx.visual_line(line).width()
+            ctx.visual_line(line).rows(width)
         };
-        let lefts = (0..cols.max(1)).step_by(width);
-        lefts.map(move |left| (line, left))
+        (0..rows).map(move |row| (line, row * width))
     });
-    let mut cursor = None;
     for (y, (line, left)) in (0..ctx.body.h).zip(starts) {
-        let row = ctx.row(y, line, left);
-        draw_row(ctx, surface, row, left == 0);
-        if line == at.line
-            && line <= last
-            && let Some(x) = row.x_of(cursor_col)
-        {
-            cursor = Some((x, row.cells.y));
-        }
+        draw_row(ctx, surface, ctx.row(y, line, left), left == 0);
     }
-    cursor
 }
 
 /// Draw one screen row. Only the first row of a line has the gutter.
@@ -585,16 +572,4 @@ fn cell_text(c: char, w: usize, show_ws: bool, ws_style: Style) -> (String, Styl
         c if c.is_control() => ("^?".to_string(), Style::new()),
         c => (c.to_string(), Style::new()),
     }
-}
-
-/// The screen cell of the primary cursor, if it is inside `body`.
-fn cursor_cell(ctx: &ViewCtx<'_>, primary: usize) -> Option<(u16, u16)> {
-    let at = char_to_pos(ctx.text, primary);
-    let y = u16::try_from(at.line.checked_sub(ctx.view.top_line)?).ok()?;
-    if y >= ctx.body.h {
-        return None;
-    }
-    let row = ctx.row(y, at.line, ctx.view.left_col);
-    let x = row.x_of(ctx.visual_line(at.line).col_of(at.col))?;
-    Some((x, row.cells.y))
 }

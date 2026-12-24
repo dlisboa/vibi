@@ -236,3 +236,72 @@ fn windows_without_the_focus_keep_their_syntax_colors() {
         }
     }
 }
+
+/// A wide window at the left with a line of 400 cells and then `second`,
+/// and two windows at the right of it. The focus is on the left window.
+fn wrapped_beside_two(text: &str) -> Harness {
+    let mut h = Harness::new(text);
+    h.keys(":set wrap<CR>:vs<CR>:sp<CR><C-w>h");
+    assert_eq!(focus_area(&h).x, 0);
+    h
+}
+
+#[test]
+fn a_wrapped_cursor_goes_to_the_window_on_its_screen_row() {
+    let text = format!("|{}\nsecond\n", "long ".repeat(80));
+    let upper = |keys: &str| {
+        let mut h = wrapped_beside_two(&text);
+        h.keys(keys).keys("<C-w>l");
+        focus_area(&h).y == 0
+    };
+    assert!(upper(""), "the first row of line 1");
+    assert!(!upper("j"), "line 2 is on the 12th row or below");
+    assert!(!upper("$"), "the last row of line 1");
+}
+
+#[test]
+fn a_wrapped_cursor_goes_to_the_window_on_its_screen_column() {
+    let text = format!("|{}\nsecond\n", "long ".repeat(80));
+    let left = |keys: &str| {
+        let mut h = Harness::new(&text);
+        // Two windows at the top, and a wide window with the focus.
+        h.keys(":set wrap<CR>:sp<CR><C-w>k:vs<CR><C-w>j").keys(keys);
+        h.keys("<C-w>k");
+        focus_area(&h).x == 0
+    };
+    assert!(left(""), "column 1");
+    assert!(!left("60|"), "column 60 of the first row");
+    assert!(left("90|"), "near the start of the second row");
+    assert!(!left("140|"), "near the end of the second row");
+}
+
+#[test]
+fn keys_see_the_new_layout_before_the_next_frame() {
+    // `Harness::keys` draws one frame after all keys, as `--headless` does.
+    let text = format!("|{}\nsecond\n", "long ".repeat(80));
+    let mut h = Harness::new(&text);
+    h.keys(":set wrap<CR>:vs<CR>:sp<CR><C-w>hj<C-w>l");
+    assert_ne!(focus_area(&h).y, 0, "line 2 is on the 12th row or below");
+
+    let mut h = Harness::new(&text);
+    h.keys(":set wrap<CR>:vs<CR>gj");
+    let pos = h.app.editor.current().0.cursors.primary().pos;
+    assert_eq!(pos, 36, "the new window has 36 cells for the text");
+}
+
+#[test]
+fn an_inlay_hint_moves_the_cursor_to_another_window() {
+    use vibi::editor::lsp_state::InlayHint;
+    let mut h = Harness::new("|abc\n");
+    h.keys(":sp<CR><C-w>k:vs<CR><C-w>j");
+    h.app.editor.config.options.inlay_hints = true;
+    h.app.editor.current_mut().1.inlay_hints = vec![InlayHint {
+        pos: 0,
+        label: "x".repeat(50),
+        kind: None,
+        padding_left: false,
+        padding_right: false,
+    }];
+    h.keys("<C-w>k");
+    assert_ne!(focus_area(&h).x, 0, "the cursor is after 50 cells of hint");
+}

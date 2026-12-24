@@ -7,7 +7,7 @@
 use super::document::{DocId, Document};
 use crate::config::options::{GutterKind, Options};
 use crate::core::cursor::Cursors;
-use crate::core::position::{last_line, visible_line};
+use crate::core::position::{char_to_pos, last_line, visible_line};
 use crate::core::rect::Rect;
 
 /// A unique id for a view.
@@ -105,6 +105,40 @@ impl View {
             let gutter = Self::gutter_width_for(doc, opts);
             self.scroll_horizontal(col, usize::from(area.w.saturating_sub(gutter)));
         }
+    }
+
+    /// The screen cell of the primary cursor, or `None` if the view does not
+    /// show it. `doc` is the document of this view. With `show_hints`, its
+    /// inlay hints move the cursor to the right.
+    ///
+    /// With soft wrap, row `n` of a line starts at display column `n * w`
+    /// (ADR 0016). After the last char of a line that fills its last row,
+    /// there is no cell for the cursor. Then it is on that last char.
+    pub fn cursor_cell(
+        &self,
+        doc: &Document,
+        opts: &Options,
+        show_hints: bool,
+    ) -> Option<(u16, u16)> {
+        let gutter = Self::gutter_width_for(doc, opts);
+        let body = self.text_area().split_left(gutter).1;
+        let at = char_to_pos(&doc.text, self.cursors.primary().pos);
+        let lines_above = at.line.checked_sub(self.top_line)?;
+        if body.w == 0 || lines_above >= usize::from(body.h) {
+            return None;
+        }
+        let line = |n| doc.visual_line(n, opts, show_hints);
+        let col = line(at.line).col_of(at.col);
+        let (row, x) = if opts.soft_wrap {
+            let w = usize::from(body.w);
+            let above: usize = (self.top_line..at.line).map(|n| line(n).rows(w)).sum();
+            let row = (col / w).min(line(at.line).rows(w) - 1);
+            (above + row, (col - row * w).min(w - 1))
+        } else {
+            (lines_above, col.checked_sub(self.left_col)?)
+        };
+        let (dx, dy) = (u16::try_from(x).ok()?, u16::try_from(row).ok()?);
+        (dx < body.w && dy < body.h).then(|| (body.x + dx, body.y + dy))
     }
 
     fn scroll_vertical(&mut self, line: usize, height: usize, scrolloff: usize, last: usize) {

@@ -58,6 +58,11 @@ current window on that side and that overlap it. Among them, the window that cov
 screen row (for `h` and `l`) or column (for `j` and `k`) wins. Thus `<C-w>k` from a wide bottom
 window goes to the top window above the cursor.
 
+`View::cursor_cell` gives the screen cell of the cursor. It counts the rows of the wrapped lines
+(`:set wrap`) and the cells of the inlay hints. `ui::editor_view` draws the terminal cursor at the
+same cell. Several keys can arrive before a frame, so the command first calls
+`Editor::scroll_focused`, which gives each view its area in the present layout.
+
 ### Resizing
 
 `Layout::resize` finds the nearest split in the direction of the change that holds the window. It

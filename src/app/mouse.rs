@@ -148,18 +148,13 @@ pub fn text_pos(editor: &Editor, id: ViewId, x: u16, y: u16) -> Option<usize> {
 }
 
 /// The line on screen row `row` of a wrapped view, and the number of that
-/// row in the line (0 for the first). A line takes `ceil(width / body_w)`
-/// rows, at least 1, as in `ui::editor_view`.
+/// row in the line (0 for the first).
 fn wrapped_row(editor: &Editor, view: &View, row: usize, body_w: usize) -> (usize, usize) {
     let doc = &editor.docs[&view.doc];
     let last = last_line(&doc.text);
     let (mut line, mut left) = (view.top_line, row);
     while line < last {
-        let rows = editor
-            .visual_line(doc, line)
-            .width()
-            .max(1)
-            .div_ceil(body_w);
+        let rows = editor.visual_line(doc, line).rows(body_w);
         if left < rows {
             break;
         }

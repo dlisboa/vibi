@@ -820,11 +820,7 @@ impl Editor {
     /// The last row is the command line. The windows share the rest.
     pub fn prepare_frame(&mut self, w: u16, h: u16) {
         self.views_area = Rect::new(0, 0, w, h).split_bottom(1).0;
-        for (id, area) in self.layout.areas(self.views_area) {
-            if let Some(view) = self.views.get_mut(&id) {
-                view.area = area;
-            }
-        }
+        self.place_views();
         if std::mem::take(&mut self.center_pending) {
             self.center_focused();
         }
@@ -833,6 +829,15 @@ impl Editor {
         for view in self.views.values_mut() {
             if let Some(doc) = self.docs.get(&view.doc) {
                 view.scroll_to_cursor(doc, &self.config.options, show_hints);
+            }
+        }
+    }
+
+    /// Give each view its area in the layout.
+    fn place_views(&mut self) {
+        for (id, area) in self.layout.areas(self.views_area) {
+            if let Some(view) = self.views.get_mut(&id) {
+                view.area = area;
             }
         }
     }
@@ -857,10 +862,12 @@ impl Editor {
         view.top_line = line.saturating_sub(rows.saturating_sub(1) / 2);
     }
 
-    /// Scroll the focused view to its cursor, in its current area. Motions
-    /// that depend on the view (`H`, `M`, `L`) run this first, because the
-    /// view otherwise scrolls only before the next frame.
+    /// Give the focused view its area and scroll it to its cursor, as the
+    /// next frame does. Keys that depend on the screen (`H`, `M`, `L`, `gj`,
+    /// `<C-w>l`) run this first: several keys can run before a frame, and
+    /// the key before can change the layout or the cursor.
     pub fn scroll_focused(&mut self) {
+        self.place_views();
         let show_hints = self.inlay_hints_active();
         if let Some(view) = self.views.get_mut(&self.focus)
             && let Some(doc) = self.docs.get(&view.doc)
