@@ -27,6 +27,7 @@ use crate::core::line_ending::{self, LineEnding};
 use crate::core::position::clamp_normal;
 use crate::editor::editorconfig;
 use crate::editor::git::{self, DiffKind};
+use crate::editor::inlay::VisualLine;
 use crate::editor::language;
 use crate::editor::lsp_state::{Diagnostic, DocLsp, InlayHint, LspChange};
 use crate::editor::recovery::Recovery;
@@ -274,6 +275,17 @@ impl Document {
         } else {
             fallback.max(1)
         }
+    }
+
+    /// Line `line` as the screen shows it, with the inlay hints if
+    /// `show_hints` is true (`Editor::inlay_hints_active`).
+    pub fn visual_line(&self, line: usize, options: &Options, show_hints: bool) -> VisualLine<'_> {
+        let hints = if show_hints {
+            self.inlay_hints.as_slice()
+        } else {
+            &[]
+        };
+        VisualLine::new(&self.text, line, hints, self.effective_tab_width(options))
     }
 
     /// Effective indent width for this document (`indent_size` when set in

@@ -21,10 +21,8 @@ use crate::core::selection::{Span, selection_spans};
 use crate::core::width::char_width;
 use crate::editor::Editor;
 use crate::editor::document::Document;
-use crate::editor::inlay::{
-    LinePiece, hints_on_line, line_layout, visual_col_at, visual_line_width, visual_spans,
-};
-use crate::editor::lsp_state::{InlayHint, Severity};
+use crate::editor::inlay::{LinePiece, VisualLine};
+use crate::editor::lsp_state::Severity;
 use crate::editor::mode::Mode;
 use crate::editor::view::View;
 
@@ -56,7 +54,6 @@ pub fn render(
         cursor_line: doc.text.char_to_line(primary),
         bracket_pair,
         focused,
-        show_inlay: editor.inlay_hints_active(),
     };
     let cursor = if opts.soft_wrap && body.w > 0 {
         render_wrapped(&ctx, surface, primary)
@@ -86,16 +83,11 @@ struct ViewCtx<'a> {
     /// Matching bracket positions `(cursor, partner)` when `match_brackets` is on.
     bracket_pair: Option<(usize, usize)>,
     focused: bool,
-    show_inlay: bool,
 }
 
 impl<'a> ViewCtx<'a> {
-    fn line_hints(&self, line: usize) -> &'a [InlayHint] {
-        if self.show_inlay {
-            hints_on_line(self.text, line, &self.doc.inlay_hints)
-        } else {
-            &[]
-        }
+    fn visual_line(&self, line: usize) -> VisualLine<'a> {
+        self.editor.visual_line(self.doc, line)
     }
 }
 
@@ -118,12 +110,11 @@ impl Segment {
 
 /// Draw lines with `soft_wrap` on and return the primary cursor screen cell.
 fn render_wrapped(ctx: &ViewCtx<'_>, surface: &mut Surface, primary: usize) -> Option<(u16, u16)> {
-    let tab = ctx.doc.effective_tab_width(&ctx.editor.config.options);
     let body_w = usize::from(ctx.body.w).max(1);
     let last = last_line(ctx.text);
     let at = char_to_pos(ctx.text, primary);
     let p_line = at.line;
-    let p_col = visual_col_at(ctx.text, p_line, at.col, ctx.line_hints(p_line), tab);
+    let p_col = ctx.visual_line(p_line).col_of(at.col);
     let (mut screen_row, mut line, mut cursor) = (0u16, ctx.view.top_line, None);
     while screen_row < ctx.text_area.h {
         if line > last {
@@ -138,7 +129,7 @@ fn render_wrapped(ctx: &ViewCtx<'_>, surface: &mut Surface, primary: usize) -> O
             screen_row += 1;
             continue;
         }
-        let line_w = visual_line_width(ctx.text, line, ctx.line_hints(line), tab);
+        let line_w = ctx.visual_line(line).width();
         for sub in 0..line_w.max(1).div_ceil(body_w) {
             if screen_row >= ctx.text_area.h {
                 break;
@@ -282,8 +273,7 @@ fn draw_inline_diagnostic(
     let Some(diag) = worst else {
         return;
     };
-    let tab = ctx.doc.effective_tab_width(&ctx.editor.config.options);
-    let end_col = visual_line_width(ctx.text, line, ctx.line_hints(line), tab) + 2;
+    let end_col = ctx.visual_line(line).width() + 2;
     let Some(dx) = end_col.checked_sub(start_col) else {
         return;
     };
@@ -481,13 +471,12 @@ fn style_span(
     left: usize,
     style: Style,
 ) {
-    let tab = ctx.doc.effective_tab_width(&ctx.editor.config.options);
     let line = ctx.text.char_to_line(start);
     let line_start = ctx.text.line_to_char(line);
     let line_len = line_len_no_eol(ctx.text, line);
     let s = (start - line_start).min(line_len);
     let e = (end - line_start).min(line_len);
-    for (vis_from, vis_to) in visual_spans(ctx.text, line, s, e, ctx.line_hints(line), tab) {
+    for (vis_from, vis_to) in ctx.visual_line(line).spans(s, e) {
         let from = vis_from.max(left) - left;
         let to = vis_to.saturating_sub(left).min(usize::from(row.w));
         if to > from {
@@ -609,31 +598,23 @@ fn draw_line(
 /// Build real-text and virtual inlay-hint segments for `line`.
 fn line_segments(ctx: &ViewCtx<'_>, line: usize) -> Vec<Segment> {
     let line_start = ctx.text.line_to_char(line);
-    let line_hints = ctx.line_hints(line);
-    if line_hints.is_empty() {
-        return vec![Segment {
-            text: line_text(ctx.text, line),
-            style: Style::new(),
-            is_virtual: false,
-        }];
+    let visual = ctx.visual_line(line);
+    if !visual.has_hints() {
+        return vec![Segment::real(line_text(ctx.text, line), Style::new())];
     }
     let hint_style = ctx.editor.config.theme.inlay_hint;
-    let tab = ctx.doc.effective_tab_width(&ctx.editor.config.options);
-    line_layout(ctx.text, line, line_hints, tab)
+    visual
+        .pieces()
         .into_iter()
         .map(|piece| match piece {
             LinePiece::Text {
                 char_start,
                 char_end,
                 ..
-            } => Segment {
-                text: ctx
-                    .text
-                    .slice(line_start + char_start..line_start + char_end)
-                    .to_string(),
-                style: Style::new(),
-                is_virtual: false,
-            },
+            } => {
+                let run = line_start + char_start..line_start + char_end;
+                Segment::real(ctx.text.slice(run).to_string(), Style::new())
+            }
             LinePiece::Hint { text, .. } => Segment {
                 text,
                 style: hint_style,
@@ -739,10 +720,9 @@ fn cell_text(c: char, w: usize, show_ws: bool, ws_style: Style) -> (String, Styl
 
 /// The screen cell of the primary cursor, if it is inside `body`.
 fn cursor_cell(ctx: &ViewCtx<'_>) -> Option<(u16, u16)> {
-    let tab = ctx.doc.effective_tab_width(&ctx.editor.config.options);
     let at = char_to_pos(ctx.text, ctx.view.cursors.primary().pos);
     let line = at.line;
-    let col = visual_col_at(ctx.text, line, at.col, ctx.line_hints(line), tab);
+    let col = ctx.visual_line(line).col_of(at.col);
     let row = line.checked_sub(ctx.view.top_line)?;
     let x = col.checked_sub(ctx.view.left_col)?;
     if row >= usize::from(ctx.body.h) || x >= usize::from(ctx.body.w) {

@@ -32,6 +32,7 @@ use crate::core::rect::Rect;
 use crate::core::search::Pattern;
 use crate::core::surround::Delimiters;
 use document::{DocId, Document};
+use inlay::VisualLine;
 pub use jumplist::Jump;
 use layout::{Dir, Layout};
 use message::{CmdLine, Level, Message};
@@ -828,25 +829,10 @@ impl Editor {
             self.center_focused();
         }
         self.update_sign_columns();
-        let opts = self.config.options.clone();
-        let show_inlay = self.inlay_hints_active();
+        let show_hints = self.inlay_hints_active();
         for view in self.views.values_mut() {
             if let Some(doc) = self.docs.get(&view.doc) {
-                let gutter = View::gutter_width_for(doc, &opts);
-                let tab = doc.effective_tab_width(&opts);
-                let hints = if show_inlay {
-                    doc.inlay_hints.as_slice()
-                } else {
-                    &[]
-                };
-                view.scroll_to_cursor_inlay(
-                    &doc.text,
-                    hints,
-                    opts.scrolloff,
-                    tab,
-                    gutter,
-                    opts.soft_wrap,
-                );
+                view.scroll_to_cursor(doc, &self.config.options, show_hints);
             }
         }
     }
@@ -875,24 +861,18 @@ impl Editor {
     /// that depend on the view (`H`, `M`, `L`) run this first, because the
     /// view otherwise scrolls only before the next frame.
     pub fn scroll_focused(&mut self) {
-        let opts = self.config.options.clone();
-        let show_inlay = self.inlay_hints_active();
-        let (view, doc) = self.current_mut();
-        let gutter = View::gutter_width_for(doc, &opts);
-        let tab = doc.effective_tab_width(&opts);
-        let hints = if show_inlay {
-            doc.inlay_hints.as_slice()
-        } else {
-            &[]
-        };
-        view.scroll_to_cursor_inlay(
-            &doc.text,
-            hints,
-            opts.scrolloff,
-            tab,
-            gutter,
-            opts.soft_wrap,
-        );
+        let show_hints = self.inlay_hints_active();
+        if let Some(view) = self.views.get_mut(&self.focus)
+            && let Some(doc) = self.docs.get(&view.doc)
+        {
+            view.scroll_to_cursor(doc, &self.config.options, show_hints);
+        }
+    }
+
+    /// Line `line` of `doc` as the screen shows it, with the inlay hints if
+    /// they are visible now.
+    pub fn visual_line<'a>(&self, doc: &'a Document, line: usize) -> VisualLine<'a> {
+        doc.visual_line(line, &self.config.options, self.inlay_hints_active())
     }
 
     /// Effective tab width for `doc`: `.editorconfig`, buffer-local override,

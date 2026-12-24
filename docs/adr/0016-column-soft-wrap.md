@@ -30,7 +30,7 @@ Close pull request #7 without merging. The branch stays on the remote for refere
 
 - A long word can split in the middle. A wrapped row of indented code does not keep the indent.
 - `render_wrapped`, `vertical_screen` (`gj`/`gk`), `app::mouse::text_pos` and
-  `View::scroll_to_cursor_opts` keep one simple rule: row `n` starts at display column `n * width`.
+  `View::scroll_to_cursor` keep one simple rule: row `n` starts at display column `n * width`.
   No shared layout module is needed.
 - There are no `linebreak`, `breakindent` or `wrap_indicator` options.
 - To add word-boundary wrap later, start from commit `71dc1ad`. Make it an option that is off by

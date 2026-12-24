@@ -311,11 +311,12 @@ state. An explicit `:set inlayhints` or `:set noinlayhints` clears the temporary
 - **Stale replies and refresh:** `src/app/lsp_inlay.rs:on_inlay_hints` drops replies for an older
   document version, an older request id, or when hints were hidden. `workspace/inlayHint/refresh`
   invalidates the cache and triggers an immediate refresh.
-- **Layout and column math:** `src/editor/inlay.rs:line_layout` interleaves real text and virtual
-  hints in one pass. `src/ui/editor_view.rs`, `src/editor/view.rs` and `src/app/mouse.rs` all use
-  `visual_col_at`, `visual_line_width`, `visual_spans` and `char_col_at_visual` so cursors,
-  syntax colors, selections, search highlights, horizontal scrolling, soft-wrap and mouse clicks
-  stay aligned with real text. Hints use `Theme::inlay_hint` (`ui.virtual.inlay-hint`).
+- **Layout and column math:** `VisualLine` (`src/editor/inlay.rs`) is one line with the hints that
+  are shown now. `VisualLine::pieces` interleaves real text and virtual hints in one pass.
+  `src/ui/editor_view.rs`, `src/editor/view.rs` and `src/app/mouse.rs` all use its methods `col_of`,
+  `width`, `spans` and `char_at`, so cursors, syntax colors, selections, search highlights,
+  horizontal scrolling, soft-wrap and mouse clicks stay aligned with real text. Hints use
+  `Theme::inlay_hint` (`ui.virtual.inlay-hint`).
 
 ### A real server
 

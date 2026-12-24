@@ -54,12 +54,19 @@ pub fn display_col(text: &Rope, line: usize, char_col: usize, tab_width: usize) 
 /// start char of that grapheme. If it is past the end of the line, the
 /// result is the line length.
 pub fn char_col_at_display(text: &Rope, line: usize, target_col: usize, tab_width: usize) -> usize {
-    let mut col = 0;
+    chars_before_col(&line_text(text, line), 0, target_col, tab_width)
+}
+
+/// The number of chars in `s` before the grapheme that covers `target_col`,
+/// if `s` starts at display column `start_col`. All of the chars if `s` ends
+/// before `target_col`.
+pub fn chars_before_col(s: &str, start_col: usize, target_col: usize, tab_width: usize) -> usize {
+    let mut col = start_col;
     let mut chars = 0;
-    for g in line_text(text, line).graphemes(true) {
+    for g in s.graphemes(true) {
         col += grapheme_width(g, tab_width, col);
         if col > target_col {
-            return chars;
+            break;
         }
         chars += g.chars().count();
     }
