@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 
-use super::pickers::{jump_to_line_col, split_for};
+use super::pickers::{open_at, split_for};
 use crate::editor::Editor;
 use crate::job::{self, Job, Sink, Waker};
 use crate::ui::picker::{Open, PickerItem, PreviewTarget};
@@ -63,10 +63,7 @@ impl PickerItem for FileItem {
 
     fn on_accept(&self, ed: &mut Editor, how: Open) {
         split_for(ed, how);
-        ed.with_jump(|ed| match ed.open_path(&self.path) {
-            Ok(_) => jump_to_line_col(ed, 0, 0),
-            Err(err) => ed.set_error(err),
-        });
+        ed.with_jump(|ed| open_at(ed, &self.path, 0, 0));
     }
 }
 
