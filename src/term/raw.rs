@@ -113,19 +113,8 @@ pub fn install_panic_hook(rescue: impl Fn() -> String + Send + Sync + 'static) {
     }));
 }
 
-/// Give the terminal back to the shell: restore the screen and the saved
-/// settings. `resume` undoes this.
-///
-/// # Errors
-///
-/// Never in this version; the signature leaves room for a failed write.
-pub fn suspend() -> io::Result<()> {
-    restore_terminal();
-    Ok(())
-}
-
-/// Take the terminal again after `suspend`: raw mode, the alternate screen
-/// and bracketed paste.
+/// Take the terminal again after `restore_terminal` gave it to the shell:
+/// raw mode, the alternate screen and bracketed paste.
 ///
 /// # Errors
 ///

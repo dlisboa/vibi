@@ -20,7 +20,7 @@
 use std::io::{self, Write};
 use std::time::{Duration, Instant};
 
-use super::sys;
+use super::{escape, sys};
 use crate::ui::theme::Rgb;
 
 /// The longest wait for the replies.
@@ -33,7 +33,8 @@ pub fn query_background() -> Option<Rgb> {
         return parse_hex(&hex);
     }
     let mut out = io::stdout();
-    out.write_all(b"\x1b]11;?\x1b\\\x1b[c").ok()?;
+    out.write_all(escape::QUERY_BACKGROUND.as_bytes()).ok()?;
+    out.write_all(b"\x1b[c").ok()?;
     out.flush().ok()?;
     let reply = read_reply();
     parse_background_reply(&reply)
