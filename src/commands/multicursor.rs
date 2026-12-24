@@ -103,12 +103,15 @@ fn select_word(editor: &mut Editor) {
 /// last selection.
 fn add_next_match(editor: &mut Editor) {
     if editor.multi_pattern.is_none() {
-        let (view, doc) = editor.current();
+        let (view, doc) = editor.current_mut();
         let (start, end) = view.cursors.primary().range();
-        let text = doc
-            .text
-            .slice(start..end.min(doc.text.len_chars()))
-            .to_string();
+        let mut end = end.min(doc.text.len_chars());
+        // A match cannot have a line break: `v$` selects its line without it.
+        if end > start + 1 && doc.text.char(end - 1) == '\n' {
+            end -= 1;
+            *view.cursors.primary_mut() = Cursor::selecting(start, end);
+        }
+        let text = doc.text.slice(start..end).to_string();
         editor.multi_pattern = Pattern::literal(&text).ok();
     }
     let from = editor

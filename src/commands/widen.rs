@@ -1,8 +1,9 @@
 //! Widen and narrow the selection: `<C-9>` and `<C-0>`.
 //!
 //! `<C-9>` asks the ladder (`core::widen::TextObjectLadder`) for the next
-//! larger range at each cursor, and enters charwise visual mode. Each
-//! cursor has its own stack of the ranges it passed through, in
+//! larger range at each cursor, and enters charwise visual mode, or
+//! linewise for lines up to the end of the text (`VisualKind::of_range`).
+//! Each cursor has its own stack of the ranges it passed through, in
 //! `View::widen`. `<C-0>` finds the stack whose top is the cursor's
 //! selection, pops it, and selects the range below. Below the first step
 //! is the empty range of normal mode: `<C-0>` there leaves visual mode.
@@ -79,10 +80,13 @@ fn step(editor: &mut Editor, out: bool) {
     view.widen.stacks = next_stacks;
     view.cursors.normalize();
     let any_selection = view.cursors.iter().any(|c| c.anchor.is_some());
-    editor.mode = if any_selection {
-        Mode::Visual(VisualKind::Char)
-    } else {
+    let (start, end) = view.cursors.primary().range();
+    editor.mode = if !any_selection {
         Mode::Normal
+    } else if view.cursors.len() == 1 {
+        Mode::Visual(VisualKind::of_range(&doc.text, start, end))
+    } else {
+        Mode::Visual(VisualKind::Char)
     };
 }
 

@@ -14,7 +14,7 @@
 
 use super::App;
 use crate::commands::scroll::scroll_lines;
-use crate::core::position::{clamp_normal, last_line};
+use crate::core::position::{clamp_normal, clamp_visual, last_line};
 use crate::editor::Editor;
 use crate::editor::mode::{Mode, VisualKind};
 use crate::editor::view::{View, ViewId};
@@ -105,7 +105,7 @@ impl<B: Backend> App<B> {
         let doc = &self.editor.docs[&view.doc];
         let cursor = view.cursors.primary_mut();
         cursor.anchor = Some(start.pos);
-        cursor.pos = clamp_normal(&doc.text, pos);
+        cursor.pos = clamp_visual(&doc.text, pos);
         cursor.want_col = None;
     }
 }

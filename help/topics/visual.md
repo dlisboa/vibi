@@ -6,8 +6,9 @@
 |gv|      the last selection again
 
 Motions move the cursor and grow the selection; text objects set it
-(`vip`); |v_o| goes to the other end. An operator acts on the selection at
-once:
+(`vip`); |v_o| goes to the other end. The cursor can go one place past the
+last char, to the line break: `v$d` deletes the line break too, `v$hd`
+does not. An operator acts on the selection at once:
 
 |v_d| delete   |v_c| change   |v_y| yank   |v_p| paste over
 |v_u| lower    |v_U| upper    |v_~| toggle case   |v_r| replace chars

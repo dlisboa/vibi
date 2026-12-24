@@ -225,7 +225,7 @@ prompt is open.
 |---|---|
 | Down on text | Focus the window. One cursor at the cell. Ends a visual mode. |
 | Down on a gutter or status line | Focus the window only. |
-| Drag | Visual mode from the Down cell to the cell under the pointer. Not in insert mode. |
+| Drag | Visual mode from the Down cell to the cell under the pointer. After the end of a line, the selection takes [the line break](vi-grammar.md#the-line-break). Not in insert mode. |
 | Wheel | Scroll the window under the pointer by 3 lines. The focus stays. |
 
 `mouse::text_pos` maps a cell to a char index: it adds `top_line` and `left_col`, and with `wrap`

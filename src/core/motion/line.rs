@@ -7,8 +7,7 @@ use crate::core::chars::is_blank;
 use crate::core::cursor::Cursor;
 use crate::core::grapheme::{next_grapheme, prev_grapheme};
 use crate::core::position::{
-    clamp_normal, first_non_blank, last_line, line_bounds, line_end_char, line_len_no_eol,
-    visible_line,
+    first_non_blank, last_line, line_bounds, line_end_char, line_len_no_eol, visible_line,
 };
 use crate::core::width::{char_col_at_display, display_col};
 
@@ -35,8 +34,9 @@ pub fn vertical(
     cursor: &Cursor,
     n: usize,
     down: bool,
-    tab: usize,
+    ctx: &MotionCtx<'_>,
 ) -> Option<MotionResult> {
+    let tab = ctx.tab_width;
     let pos = cursor.pos.min(text.len_chars());
     let line = visible_line(text, pos);
     let target = if down {
@@ -52,7 +52,7 @@ pub fn vertical(
         .unwrap_or_else(|| display_col(text, line, pos - text.line_to_char(line), tab));
     let col = char_col_at_display(text, target, want, tab);
     Some(MotionResult {
-        pos: clamp_normal(text, text.line_to_char(target) + col),
+        pos: ctx.clamp(text, text.line_to_char(target) + col),
         kind: MotionKind::Linewise,
         want_col: Some(want),
     })
@@ -70,7 +70,7 @@ pub fn vertical_screen(
     let tab = ctx.tab_width;
     let view = ctx.view.unwrap_or_default();
     if !view.soft_wrap || view.body_width == 0 {
-        return vertical(text, cursor, n, down, tab);
+        return vertical(text, cursor, n, down, ctx);
     }
     let w = view.body_width;
     let pos = cursor.pos.min(text.len_chars());
@@ -85,7 +85,7 @@ pub fn vertical_screen(
     };
     let target_col = char_col_at_display(text, line, sub * w + x, tab);
     Some(MotionResult {
-        pos: clamp_normal(text, text.line_to_char(line) + target_col),
+        pos: ctx.clamp(text, text.line_to_char(line) + target_col),
         kind: MotionKind::Exclusive,
         want_col: Some(x),
     })
@@ -128,12 +128,13 @@ pub fn first_non_blank_of(text: &Rope, pos: usize) -> usize {
     first_non_blank(text, text.char_to_line(pos))
 }
 
-/// `$`: the last char of the line `n - 1` lines below. Sets `want_col` to
-/// `usize::MAX`, so that `j` and `k` then go to the end of each line.
-pub fn line_end(text: &Rope, pos: usize, n: usize) -> MotionResult {
+/// `$`: the last char of the line `n - 1` lines below, or its line ending in
+/// a visual mode. Sets `want_col` to `usize::MAX`, so that `j` and `k` then
+/// go to the end of each line.
+pub fn line_end(text: &Rope, pos: usize, n: usize, ctx: &MotionCtx<'_>) -> MotionResult {
     let line = line_below(text, pos, n - 1);
     MotionResult {
-        pos: clamp_normal(text, line_end_char(text, line)),
+        pos: ctx.clamp(text, line_end_char(text, line)),
         kind: MotionKind::Inclusive,
         want_col: Some(usize::MAX),
     }

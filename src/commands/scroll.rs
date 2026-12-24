@@ -10,6 +10,7 @@ use crate::command;
 use crate::core::motion::{Motion, MotionCtx, apply_motion};
 use crate::core::position::last_line;
 use crate::editor::Editor;
+use crate::editor::mode::Mode;
 use crate::editor::view::{ViewId, limit_scrolloff};
 
 command!(
@@ -130,7 +131,10 @@ fn move_cursor_lines(editor: &mut Editor, n: usize, down: bool) {
     if n == 0 {
         return;
     }
-    let ctx = MotionCtx::with_tab_width(editor.doc_tab_width(editor.current().1));
+    let ctx = MotionCtx {
+        visual: matches!(editor.mode, Mode::Visual(_)),
+        ..MotionCtx::with_tab_width(editor.doc_tab_width(editor.current().1))
+    };
     let (view, doc) = editor.current_mut();
     let cursor = view.cursors.primary_mut();
     let motion = if down { Motion::Down } else { Motion::Up };
