@@ -76,9 +76,10 @@ impl Compositor {
         self.layers.push(layer);
     }
 
-    /// Remove each layer with this name.
-    pub fn remove(&mut self, name: &str) {
-        self.layers.retain(|l| l.name() != name);
+    /// Add a layer on top, in place of the layers with the same name.
+    pub fn replace(&mut self, layer: impl Component + 'static) {
+        self.layers.retain(|l| l.name() != layer.name());
+        self.push(Box::new(layer));
     }
 
     /// Remove the layers that are stale (`Component::is_stale`).

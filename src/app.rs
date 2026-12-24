@@ -99,8 +99,9 @@ pub struct App<B: Backend> {
     pub lsp: Option<lsp::LspState>,
     /// The language server set-up that `run` does after the first frame.
     deferred_lsp: Option<lsp::DeferredLsp>,
-    /// The cursor cell of the last frame, where popups open.
-    last_cursor: Option<(u16, u16)>,
+    /// The cursor cell of the last frame, where popups open. `(0, 0)` if
+    /// that frame had no cursor.
+    last_cursor: (u16, u16),
     /// `<C-x>` in insert mode: the next key picks a completion.
     insert_ctrl_x: bool,
     /// The event channel, for the worker threads of the pickers. Without
@@ -137,7 +138,7 @@ impl<B: Backend> App<B> {
             spinner_since: std::time::Instant::now(),
             lsp: None,
             deferred_lsp: None,
-            last_cursor: None,
+            last_cursor: (0, 0),
             insert_ctrl_x: false,
             events: None,
             file_lister: file_list::FileLister::default(),
@@ -487,7 +488,7 @@ impl<B: Backend> App<B> {
         self.sync_inlay_hints();
         let mut frame = Surface::new(Rect::new(0, 0, w, h));
         let cursor = render(&self.editor, &mut frame);
-        self.last_cursor = cursor.pos;
+        self.last_cursor = cursor.pos.unwrap_or((0, 0));
         self.layers.render(frame.area, &mut frame, &self.editor);
         self.backend.draw(&frame, &self.prev, cursor)?;
         self.prev = frame;

@@ -178,9 +178,7 @@ impl<B: Backend> App<B> {
             // Live grep: the picker searches again for each change of its query.
             let wake = self.waker();
             let search = move |query: &str| grep_job(&cwd, query, wake.clone());
-            self.layers.remove("picker");
-            self.layers
-                .push(Box::new(Picker::live("grep", &pattern, search)));
+            self.layers.replace(Picker::live("grep", &pattern, search));
             return;
         }
         if request == PickerRequest::UndoTree {
@@ -188,8 +186,7 @@ impl<B: Backend> App<B> {
         }
         if request == PickerRequest::Files {
             let job = file_job(&self.file_lister, &cwd, self.waker());
-            self.layers.remove("picker");
-            self.layers.push(Box::new(Picker::with_job("files", job)));
+            self.layers.replace(Picker::with_job("files", job));
             return;
         }
         let (title, items) = match request {
@@ -208,8 +205,7 @@ impl<B: Backend> App<B> {
             self.editor.set_info(format!("No {title} found"));
             return;
         }
-        self.layers.remove("picker");
-        self.layers.push(Box::new(Picker::new(title, items)));
+        self.layers.replace(Picker::new(title, items));
     }
 
     /// `:undo`: open the undo tree of the focused document. The ages in
@@ -222,8 +218,7 @@ impl<B: Backend> App<B> {
         }
         let now = self.clock.now();
         if let Some(tree) = UndoTree::new(&self.editor, doc, now, jump_to_revision) {
-            self.layers.remove("undo-tree");
-            self.layers.push(Box::new(tree));
+            self.layers.replace(tree);
         }
     }
 
@@ -252,8 +247,7 @@ impl<B: Backend> App<B> {
                 }
             })
             .collect();
-        self.layers.remove("picker");
-        self.layers.push(Box::new(Picker::new(title, entries)));
+        self.layers.replace(Picker::new(title, entries));
     }
 
     /// A waker for the background jobs of the layers: it sends `Event::Job` on

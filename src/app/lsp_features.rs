@@ -393,11 +393,12 @@ impl<B: Backend> App<B> {
         if text.is_empty() {
             return self.editor.set_info("No information");
         }
-        self.layers.remove("hover");
-        self.layers.push(Box::new(Hover::new(
-            &text,
-            self.last_cursor.unwrap_or((0, 0)),
-        )));
+        self.show_hover(&text);
+    }
+
+    /// Show Markdown `text` in the hover popup at the cursor.
+    fn show_hover(&mut self, text: &str) {
+        self.layers.replace(Hover::new(text, self.last_cursor));
     }
 
     fn on_workspace_edit(&mut self, result: &Json, enc: Encoding) {
@@ -423,7 +424,7 @@ impl<B: Backend> App<B> {
         self.layers.push(Box::new(ActionMenu::new(
             MenuKind::CodeActions,
             titles,
-            self.last_cursor.unwrap_or((0, 0)),
+            self.last_cursor,
         )));
     }
 
@@ -492,9 +493,8 @@ impl<B: Backend> App<B> {
         if let Some(lsp) = self.lsp.as_mut() {
             lsp.completion = Some(CompletionSession { server, items });
         }
-        self.layers.remove("menu");
-        let menu = ActionMenu::completion(start, entries, self.last_cursor.unwrap_or((0, 0)));
-        self.layers.push(Box::new(menu));
+        self.layers
+            .replace(ActionMenu::completion(start, entries, self.last_cursor));
         self.layers.prune(&self.editor);
     }
 
@@ -540,12 +540,7 @@ impl<B: Backend> App<B> {
         };
         self.editor.set_info(label.to_string());
         if let Some(doc) = sig.and_then(documentation) {
-            let md = format!("```\n{label}\n```\n\n{doc}");
-            self.layers.remove("hover");
-            self.layers.push(Box::new(Hover::new(
-                &md,
-                self.last_cursor.unwrap_or((0, 0)),
-            )));
+            self.show_hover(&format!("```\n{label}\n```\n\n{doc}"));
         }
     }
 

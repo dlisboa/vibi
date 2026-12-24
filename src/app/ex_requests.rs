@@ -134,8 +134,7 @@ impl<B: Backend> App<B> {
     fn run_shell_popup(&mut self, command: &str) {
         let cwd = self.editor.project_root();
         let job = super::shell_job::shell_job(command, &cwd, self.waker());
-        self.layers.remove("shell-output");
-        self.layers.push(Box::new(ShellOutput::new(command, job)));
+        self.layers.replace(ShellOutput::new(command, job));
     }
 
     fn cursor_to_line(&mut self, line: usize) {
