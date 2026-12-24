@@ -84,17 +84,13 @@ impl FakeLsp {
         let mut input = BufReader::new(input);
         while let Ok(msg) = read_message(&mut input) {
             lock(&self.inner.log).push(msg.clone());
-            let method = msg
-                .get("method")
-                .and_then(Json::as_str)
-                .unwrap_or("")
-                .to_string();
+            let method = msg.get_str("method").unwrap_or("");
             if method == "exit" {
                 return;
             }
             if let Some(id) = msg.get("id") {
-                let params = msg.get("params").cloned().unwrap_or(Json::Null);
-                let result = self.answer(&method, &params);
+                let params = msg.get("params").unwrap_or(&Json::Null);
+                let result = self.answer(method, params);
                 self.send(&response(id, result));
             }
         }
@@ -133,14 +129,14 @@ impl FakeLsp {
     pub fn methods(&self) -> Vec<String> {
         let log = lock(&self.inner.log);
         log.iter()
-            .filter_map(|m| m.get("method")?.as_str().map(str::to_string))
+            .filter_map(|m| m.get_str("method").map(str::to_string))
             .collect()
     }
 
     /// The messages of `method`.
     pub fn messages(&self, method: &str) -> Vec<Json> {
         let log = lock(&self.inner.log);
-        let is = |m: &&Json| m.get("method").and_then(Json::as_str) == Some(method);
+        let is = |m: &&Json| m.get_str("method") == Some(method);
         log.iter().filter(is).cloned().collect()
     }
 
