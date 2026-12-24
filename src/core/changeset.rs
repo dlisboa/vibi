@@ -341,15 +341,10 @@ impl ChangeSet {
                 }
                 Op::Insert(s) => {
                     let len = s.chars().count();
-                    if pos == old {
-                        match (assoc, offset) {
-                            (Assoc::After, _) => {}
-                            (Assoc::LineStart | Assoc::InLine, Some(offset)) => {
-                                return new + offset.min(len);
-                            }
-                            (Assoc::LineStart, None) => return new + last_line_start(s),
-                            (Assoc::Before | Assoc::InLine, _) => return new,
-                        }
+                    if pos == old
+                        && let Some(place) = place_in(s, len, assoc, offset)
+                    {
+                        return new + place;
                     }
                     new += len;
                 }
@@ -359,10 +354,20 @@ impl ChangeSet {
     }
 }
 
-/// The char index after the last line break of `text`, or 0 without one.
-fn last_line_start(text: &str) -> usize {
-    text.rfind('\n')
-        .map_or(0, |byte| text[..=byte].chars().count())
+/// The place in `text`, an insert of `len` chars, of a position at that
+/// insert. `offset` is the distance of the position from the start of the
+/// text that the insert replaces, if there is one. `None` means after the
+/// insert.
+fn place_in(text: &str, len: usize, assoc: Assoc, offset: Option<usize>) -> Option<usize> {
+    match (assoc, offset) {
+        (Assoc::After, _) => None,
+        (Assoc::LineStart | Assoc::InLine, Some(offset)) => Some(offset.min(len)),
+        (Assoc::LineStart, None) => {
+            let line_start = text.rfind('\n').map_or(0, |byte| byte + 1);
+            Some(text[..line_start].chars().count())
+        }
+        (Assoc::Before | Assoc::InLine, _) => Some(0),
+    }
 }
 
 #[cfg(test)]
