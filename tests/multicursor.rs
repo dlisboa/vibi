@@ -176,6 +176,35 @@ fn replace_and_toggle_case_at_each_cursor() {
 }
 
 #[test]
+fn cursors_whose_edits_touch_stay_apart() {
+    assert_eq!(markup_after("|a|ab", "rx"), "|x|xb");
+    assert_eq!(markup_after("|a|a|ab", "~"), "A|A|A|b");
+    assert_eq!(markup_after("|aab\n", "v<C-n>rx"), "|x|xb\n");
+    assert_eq!(text_after("|aab\n", "v<C-n>rxiZ<Esc>"), "ZxZxb\n");
+    assert_eq!(text_after("|aab\naab\n", "v<C-n>rxx"), "b\naab\n");
+    assert_eq!(markup_after("|aab", "v<C-n>s)"), "|(a)|(a)b");
+    assert_eq!(markup_after("(|a)(|b)", "cs)]"), "|[a]|[b]");
+    assert_eq!(markup_after("(|a)(|b)", "ds)"), "|a|b");
+    // The new text has another length than the old one.
+    assert_eq!(markup_after("|yz\naab", "yejv<C-n>p"), "yz\ny|zy|zb");
+    // Both lines go below the line of the two cursors.
+    assert_eq!(markup_after("|x |y", "yyp"), "x y\n|x y\n|x y");
+}
+
+#[test]
+fn cursors_whose_text_is_deleted_between_them_become_one() {
+    assert_eq!(markup_after("|a|ab", "x"), "|b");
+    assert_eq!(markup_after("|aab", "v<C-n>cq<Esc>"), "|qb");
+}
+
+#[test]
+fn visual_replace_at_each_cursor() {
+    assert_eq!(markup_after("|foo x foo", "<C-n><C-n>r-"), "|--- x |---");
+    assert_eq!(markup_after("|ab\nx\n|cd\n", "Vr-"), "|--\nx\n|--\n");
+    assert_eq!(text_after("|foo x foo", "<C-n><C-n>r-u"), "foo x foo");
+}
+
+#[test]
 fn replace_and_toggle_case_drop_a_count_that_overlaps() {
     assert_eq!(text_after("|a|b|cd", "2rx"), "xxxx");
     assert_eq!(markup_after("|a|bcd", "3rx"), "xx|xd");

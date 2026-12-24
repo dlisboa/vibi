@@ -61,7 +61,7 @@ fn paste_over(editor: &mut Editor, ranges: &OpRanges, yank: &Yank, count: usize)
         edits.push(Edit::replace(range.start..range.end, new));
         offsets.push(offset);
     }
-    let starts = doc.apply_edits_and_map(edits, &mut view.cursors, &ranges.starts());
+    let starts = doc.apply_edits(edits, &mut view.cursors);
     let whole_lines = yank.linewise || old.linewise;
     let cursor_at = |(start, offset): (&usize, &usize)| {
         if whole_lines {
@@ -117,10 +117,9 @@ fn paste_over_block(editor: &mut Editor, rows: &[Span], yank: &Yank, count: usiz
     let mut edits: Vec<Edit> = edits.collect();
     let pos = if yank.linewise {
         let (lines, offset) = paste_lines_edit(&doc.text, last.start, &new, true);
-        let at = lines.start;
         edits.push(lines);
-        let at = doc.apply_edits_and_map(edits, &mut view.cursors, &[at])[0];
-        first_non_blank_at(&doc.text, at + offset)
+        let starts = doc.apply_edits(edits, &mut view.cursors);
+        first_non_blank_at(&doc.text, starts[rows.len()] + offset)
     } else {
         doc.apply_edits(edits, &mut view.cursors);
         first.start + new.chars().count().saturating_sub(1)

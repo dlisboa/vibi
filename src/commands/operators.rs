@@ -25,7 +25,7 @@ use ropey::Rope;
 
 use super::Operator;
 use crate::core::case::{Case, change_case};
-use crate::core::changeset::Edit;
+use crate::core::changeset::{Assoc, ChangeSet, Edit};
 use crate::core::cursor::{Cursor, Cursors};
 use crate::core::indent::{IndentOp, indent_edit};
 use crate::core::motion::{Motion, MotionCtx, apply_motion};
@@ -213,7 +213,14 @@ fn clamped_starts(text: &Rope, ranges: &OpRanges) -> Vec<usize> {
 fn delete(editor: &mut Editor, ranges: &OpRanges) {
     let (view, doc) = editor.current_mut();
     let edits = delete_edits(&doc.text, &ranges.list);
-    let starts = doc.apply_edits_and_map(edits, &mut view.cursors, &ranges.starts());
+    let cs = ChangeSet::from_edits(doc.text.len_chars(), edits);
+    // Not the starts of the edits: one edit can delete several ranges.
+    let starts = ranges.starts();
+    let starts: Vec<usize> = starts
+        .iter()
+        .map(|&s| cs.map_pos(s, Assoc::Before))
+        .collect();
+    doc.apply(cs, &mut view.cursors);
     let cursor_of = |(range, &start): (&OpRange, &usize)| {
         if range.linewise {
             super::first_non_blank_at(&doc.text, start)
@@ -251,13 +258,9 @@ fn delete_edit(text: &Rope, range: OpRange) -> Edit {
 fn change(editor: &mut Editor, ranges: &OpRanges) {
     let (view, doc) = editor.current_mut();
     doc.history.begin_session(&view.cursors);
-    let edits: Vec<Edit> = ranges
-        .list
-        .iter()
-        .map(|r| change_edit(&doc.text, *r))
-        .collect();
-    let starts: Vec<usize> = edits.iter().map(|edit| edit.start).collect();
-    let positions = doc.apply_edits_and_map(edits, &mut view.cursors, &starts);
+    let edits = ranges.list.iter().map(|r| change_edit(&doc.text, *r));
+    let edits: Vec<Edit> = edits.collect();
+    let positions = doc.apply_edits(edits, &mut view.cursors);
     place_cursors(view, &positions, ranges.primary);
     editor.mode = Mode::Insert;
 }

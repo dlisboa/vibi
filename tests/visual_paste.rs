@@ -57,6 +57,8 @@ fn each_cursor_replaces_its_own_selection() {
     case("|foo\nx\n|bar\ny\n", "yiwjVp", "foo\n|foo\nbar\n|bar\n");
     case("|foo\nx\n|bar\ny\n", "yiwjvp", "foo\nfo|o\nbar\nba|r\n");
     case("|a x\n|b y\n", "yiwwvp", "a |a\nb |b\n");
+    // The yank of one cursor goes to all of them. The lines touch.
+    case("|foo\nx\ny\n", "yiwj<A-j>Vp", "foo\n|foo\n|foo\n");
 }
 
 #[test]

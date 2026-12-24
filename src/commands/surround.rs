@@ -142,21 +142,25 @@ fn replace_with(editor: &mut Editor, found: Vec<Delimiters>, c: char) {
 fn replace(editor: &mut Editor, found: &[Delimiters], (open, close): &(String, String)) {
     let mut edits = Vec::new();
     for d in found {
-        edits.push(Edit::replace(d.open.clone(), open));
-        edits.push(Edit::replace(d.close.clone(), close));
+        edits.push((Edit::replace(d.open.clone(), open), true));
+        edits.push((Edit::replace(d.close.clone(), close), false));
     }
     // With nested pairs, an inner pair is between the two edits of the outer
     // one. The sort is stable, so edits at one position keep their order.
-    edits.sort_by_key(|edit| edit.start);
+    edits.sort_by_key(|(edit, _)| edit.start);
+    let (edits, is_open): (Vec<Edit>, Vec<bool>) = edits.into_iter().unzip();
     let (view, doc) = editor.current_mut();
     let keep = if view.cursors.len() == 1 {
         1
     } else {
         found.len()
     };
-    let starts: Vec<usize> = found.iter().take(keep).map(|d| d.open.start).collect();
-    let starts = doc.apply_edits_and_map(edits, &mut view.cursors, &starts);
-    let clamped: Vec<usize> = starts.iter().map(|&s| clamp_normal(&doc.text, s)).collect();
+    let starts = doc.apply_edits(edits, &mut view.cursors);
+    let opens = starts.iter().zip(is_open).filter(|(_, open)| *open);
+    let clamped: Vec<usize> = opens
+        .take(keep)
+        .map(|(&start, _)| clamp_normal(&doc.text, start))
+        .collect();
     view.cursors = Cursors::from_positions(&clamped, 0);
 }
 

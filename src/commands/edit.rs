@@ -414,8 +414,7 @@ fn edit_each(
         editor.failed = true;
         return;
     }
-    let starts: Vec<usize> = edits.iter().map(|edit| edit.start).collect();
-    let starts = doc.apply_edits_and_map(edits, &mut view.cursors, &starts);
+    let starts = doc.apply_edits(edits, &mut view.cursors);
     let positions: Vec<usize> = starts
         .iter()
         .zip(offsets)

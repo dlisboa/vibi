@@ -112,12 +112,7 @@ command!(
     "Replace each char of the selection with the typed char",
     |cx| {
         if let Some(c) = cx.char_arg {
-            let (_, spans) = take_selection(cx.editor);
-            let top = spans.first().map_or(0, |s| s.start);
-            edit_spans(cx.editor, &spans, |old| {
-                Some(old.chars().map(|o| if o == '\n' { o } else { c }).collect())
-            });
-            set_cursor(cx.editor, top);
+            replace_chars(cx.editor, c);
         }
     }
 );
@@ -332,8 +327,36 @@ fn edit_spans(
             text: f(&doc.text.slice(s.start..s.end).to_string()),
         })
         .collect();
-    let starts: Vec<usize> = spans.iter().map(|s| s.start).collect();
-    doc.apply_edits_and_map(edits, &mut view.cursors, &starts)
+    doc.apply_edits(edits, &mut view.cursors)
+}
+
+/// Visual `r`: put `c` in the place of each char of the selections, but not
+/// of the line breaks. Each cursor goes to the start of its selection. A
+/// block has one cursor, which goes to the first line.
+fn replace_chars(editor: &mut Editor, c: char) {
+    let block = editor.mode == Mode::Visual(VisualKind::Block);
+    let (spans, primary) = if block {
+        (take_selection(editor).1, 0)
+    } else {
+        let ranges = selection_ranges(editor).without_overlaps();
+        exit(editor);
+        let spans = ranges.list.iter().map(|r| Span {
+            start: r.start,
+            end: r.end,
+        });
+        (spans.collect(), ranges.primary)
+    };
+    let mut starts = edit_spans(editor, &spans, |old| {
+        Some(old.chars().map(|o| if o == '\n' { o } else { c }).collect())
+    });
+    if block {
+        starts.truncate(1);
+    }
+    let (view, doc) = editor.current_mut();
+    let positions: Vec<usize> = starts.iter().map(|&s| clamp_normal(&doc.text, s)).collect();
+    if !positions.is_empty() {
+        view.cursors = Cursors::from_positions(&positions, primary);
+    }
 }
 
 /// Where block `A` inserts on each line: after the block, or at the end of a

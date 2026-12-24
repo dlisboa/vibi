@@ -18,7 +18,7 @@ use ropey::Rope;
 
 use crate::config::filetypes::Filetypes;
 use crate::config::options::Options;
-use crate::core::changeset::{Assoc, ChangeSet, Edit};
+use crate::core::changeset::{Assoc, ChangeSet, Edit, new_starts};
 use crate::core::cursor::Cursors;
 use crate::core::editorconfig::{self as core_ec, Charset, EditorConfig};
 use crate::core::history::History;
@@ -200,24 +200,18 @@ impl Document {
     }
 
     /// Apply `edits` as one change, as `apply` does. The edits must be
-    /// sorted and must not overlap (`ChangeSet::from_edits`).
-    pub fn apply_edits(&mut self, edits: impl IntoIterator<Item = Edit>, cursors: &mut Cursors) {
-        self.apply(ChangeSet::from_edits(self.text.len_chars(), edits), cursors);
-    }
-
-    /// Apply `edits` as `apply_edits` does. Return where each of `positions`
-    /// is after the change: at an insert, before the new text.
-    pub fn apply_edits_and_map(
+    /// sorted and must not overlap (`ChangeSet::from_edits`). Return where
+    /// each edit starts in the new text. Edits that touch keep a start of
+    /// their own (`changeset::new_starts`).
+    pub fn apply_edits(
         &mut self,
         edits: impl IntoIterator<Item = Edit>,
         cursors: &mut Cursors,
-        positions: &[usize],
     ) -> Vec<usize> {
-        let cs = ChangeSet::from_edits(self.text.len_chars(), edits);
-        let map = |&pos: &usize| cs.map_pos(pos, Assoc::Before);
-        let mapped = positions.iter().map(map).collect();
-        self.apply(cs, cursors);
-        mapped
+        let edits: Vec<Edit> = edits.into_iter().collect();
+        let starts = new_starts(&edits);
+        self.apply(ChangeSet::from_edits(self.text.len_chars(), edits), cursors);
+        starts
     }
 
     /// Map the marks, the last selection and the tracked positions through

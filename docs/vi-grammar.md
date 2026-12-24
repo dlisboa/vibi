@@ -467,7 +467,7 @@ line and start insert mode. Insert mode types at each cursor (see §4), so the t
 lines while you type. `<Esc>` keeps only the top cursor. The whole insert is one undo step.
 
 Block `c` deletes the block first, then does the same with one cursor where the block was on each
-line. `edit_spans` returns these positions, mapped through the delete: each line starts earlier by the
+line. `edit_spans` returns these positions in the new text: each line starts earlier by the
 chars that the delete took from the lines above. The delete and the insert are one undo step.
 
 A short line can have no text in the block. The commands differ there:

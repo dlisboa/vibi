@@ -75,6 +75,27 @@ impl Edit {
     }
 }
 
+/// Where each of `edits` starts in the new text. The edits must be sorted
+/// and must not overlap, as for `ChangeSet::from_edits`.
+///
+/// A `ChangeSet` cannot give this. Two edits that touch are one delete and
+/// one insert there, so `map_pos` puts their starts at the same place:
+///
+/// ```text
+/// aab    replace 0..1 with x, 1..2 with x    starts 0 and 1
+/// xxb    Delete 2, Insert "xx", Retain 1     map_pos: 0 and 0
+/// ```
+pub fn new_starts(edits: &[Edit]) -> Vec<usize> {
+    let (mut inserted, mut deleted) = (0, 0);
+    let new_start = |edit: &Edit| {
+        let start = edit.start + inserted - deleted;
+        inserted += edit.text.as_ref().map_or(0, |text| text.chars().count());
+        deleted += edit.end - edit.start;
+        start
+    };
+    edits.iter().map(new_start).collect()
+}
+
 /// Which side of an insert a position goes to, when the insert is at that
 /// exact position.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -392,6 +413,20 @@ mod tests {
         ];
         let cs = ChangeSet::from_edits(6, edits);
         assert_eq!(applied("abcdef", &cs), "XbcYYd");
+    }
+
+    #[test]
+    fn new_starts_of_edits_that_touch() {
+        let same_len = [edit(0, 1, Some("x")), edit(1, 2, Some("x"))];
+        assert_eq!(new_starts(&same_len), vec![0, 1]);
+        let longer = [
+            edit(0, 1, Some("xé")),
+            edit(1, 1, Some("(")),
+            edit(1, 3, None),
+        ];
+        assert_eq!(new_starts(&longer), vec![0, 2, 3]);
+        let deletes = [edit(2, 4, None), edit(4, 5, None), edit(7, 7, Some("y"))];
+        assert_eq!(new_starts(&deletes), vec![2, 2, 4]);
     }
 
     #[test]
