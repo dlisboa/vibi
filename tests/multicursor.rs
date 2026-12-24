@@ -10,6 +10,13 @@ fn text_after(before: &str, keys: &str) -> String {
     h.text()
 }
 
+#[track_caller]
+fn markup_after(before: &str, keys: &str) -> String {
+    let mut h = Harness::new(before);
+    h.keys(keys);
+    h.markup()
+}
+
 fn cursor_count(h: &Harness) -> usize {
     h.app.editor.current().0.cursors.len()
 }
@@ -81,6 +88,32 @@ fn overlapping_selections_merge() {
 #[test]
 fn yank_paste_per_cursor() {
     assert_eq!(text_after("|one\n|two", "yiw$p"), "oneone\ntwotwo");
+}
+
+#[test]
+fn paste_lines_at_each_cursor_without_a_final_line_break() {
+    assert_eq!(markup_after("|a\n|b", "yyp"), "a\n|a\nb\n|b");
+    assert_eq!(markup_after("|a\n|b", "yyP"), "|a\na\n|b\nb");
+    assert_eq!(text_after("|a\n|b", "yy2p"), "a\na\na\nb\nb\nb");
+    assert_eq!(text_after("|a\n|b\n", "yyp"), "a\na\nb\nb\n");
+    assert_eq!(text_after("|a\n|b", "Vyp"), "a\na\nb\nb");
+}
+
+#[test]
+fn paste_the_line_of_one_cursor_at_several() {
+    assert_eq!(text_after("|a\nb", "yy<A-j>p"), "a\na\nb\na");
+    assert_eq!(text_after("|x |y", "yyp"), "x y\nx y\nx y");
+}
+
+#[test]
+fn a_yank_of_lines_at_several_cursors_ends_with_a_line_break() {
+    let mut h = Harness::new("|a\n|b");
+    h.keys("yy");
+    let yank = h.app.editor.registers.get(None).expect("a yank");
+    assert_eq!((yank.text.as_str(), yank.linewise), ("a\nb\n", true));
+    assert_eq!(yank.parts, ["a\n", "b\n"]);
+    h.keys("<Esc>ggP");
+    assert_eq!(h.text(), "a\nb\na\nb");
 }
 
 #[test]

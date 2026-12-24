@@ -28,7 +28,9 @@ pub struct Yank {
     /// True if the text is whole lines: `p` then pastes it below the line.
     pub linewise: bool,
     /// One part per cursor, for a yank with several cursors. Empty for a
-    /// yank with one cursor. `text` is then the parts joined by `\n`.
+    /// yank with one cursor. `text` is the parts joined by `\n`. The parts
+    /// of a linewise yank end with `\n`, so there `text` joins them with
+    /// nothing between them.
     pub parts: Vec<String>,
 }
 

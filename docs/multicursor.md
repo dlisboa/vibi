@@ -54,12 +54,18 @@ cursors        ranges                      one changeset           cursors after
 
 ## Registers
 
-`Yank::parts` holds one string per cursor. `Yank::text` holds the parts joined with `\n`.
+`Yank::parts` holds one string per cursor. `Yank::text` holds the parts joined with `\n`. In a
+linewise yank each part already ends with `\n`, also for a last line without a line break, so
+`Yank::text` is the parts with nothing between them.
 
 | Cursors at paste | `parts.len()` | Result |
 |---|---|---|
 | N | N | Each cursor pastes its own part, in document order. |
 | N | other | Each cursor pastes `text`. |
+
+Whole lines go below or above the line of each cursor. If the last line has no line break,
+`paste_lines_edit` puts one before the pasted lines and takes the one after them away. One cursor
+uses the same function.
 
 ## Dot repeat
 

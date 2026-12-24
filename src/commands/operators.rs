@@ -157,10 +157,7 @@ fn yank_ranges(text: &Rope, ranges: &[OpRange]) -> Yank {
     if let [range] = ranges {
         return yank_text(text, *range);
     }
-    let parts: Vec<String> = ranges
-        .iter()
-        .map(|r| text.slice(r.start..r.end).to_string())
-        .collect();
+    let parts: Vec<String> = ranges.iter().map(|r| yank_text(text, *r).text).collect();
     let linewise = ranges.iter().all(|r| r.linewise);
     Yank {
         text: parts.join(if linewise { "" } else { "\n" }),

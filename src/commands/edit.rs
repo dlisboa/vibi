@@ -4,7 +4,7 @@
 //! `x` is `dl`, `D` is `d$`, `s` is `cl`.
 
 use super::operators::{operate, operate_lines};
-use super::{Context, Operator, cursor_to_line};
+use super::{Context, Operator, first_non_blank_at};
 use crate::command;
 use crate::core::case::{Case, change_case};
 use crate::core::changeset::Edit;
@@ -137,21 +137,28 @@ fn paste(cx: &mut Context, after: bool) {
 /// the first pasted line.
 fn paste_lines(editor: &mut Editor, s: &str, after: bool) {
     let (view, doc) = editor.current_mut();
-    let text = &doc.text;
-    let len = text.len_chars();
-    let line = visible_line(text, view.cursors.primary().pos);
-    let (at, new_line) = if after {
-        (next_line_start(text, line), line + 1)
-    } else {
-        (text.line_to_char(line), line)
-    };
-    let insert = if at == len && len > 0 && text.char(len - 1) != '\n' {
-        format!("\n{}", s.strip_suffix('\n').unwrap_or(s))
-    } else {
-        s.to_string()
-    };
-    doc.apply_edits([Edit::insert(at, insert)], &mut view.cursors);
-    cursor_to_line(view, &doc.text, new_line);
+    let (edit, offset) = paste_lines_edit(&doc.text, view.cursors.primary().pos, s, after);
+    let first_line = edit.start + offset;
+    doc.apply_edits([edit], &mut view.cursors);
+    let pos = first_non_blank_at(&doc.text, first_line);
+    *view.cursors.primary_mut() = Cursor::at(pos);
+}
+
+/// The edit that pastes the lines `s` below (`after`) or above the line of
+/// `pos`, and the offset of the first pasted line from the start of the
+/// edit. After a last line without a line break, the line break goes before
+/// `s`, so the text still ends without one.
+fn paste_lines_edit(text: &ropey::Rope, pos: usize, s: &str, after: bool) -> (Edit, usize) {
+    let line = visible_line(text, pos);
+    if !after {
+        return (Edit::insert(text.line_to_char(line), s), 0);
+    }
+    let at = next_line_start(text, line);
+    if at > 0 && text.char(at - 1) != '\n' {
+        let s = s.strip_suffix('\n').unwrap_or(s);
+        return (Edit::insert(at, format!("\n{s}")), 1);
+    }
+    (Edit::insert(at, s), 0)
 }
 
 /// `J` (or `gJ` if `raw`): join `count` lines at each cursor, 2 or more, in
@@ -419,13 +426,8 @@ fn paste_each(
         } else {
             &yank.text
         };
-        Some(paste_edit(
-            text,
-            pos,
-            part.repeat(count),
-            yank.linewise,
-            after,
-        ))
+        let s = part.repeat(count);
+        Some(paste_edit(text, pos, &s, yank.linewise, after))
     });
 }
 
@@ -435,24 +437,15 @@ fn paste_each(
 fn paste_edit(
     text: &ropey::Rope,
     pos: usize,
-    s: String,
+    s: &str,
     linewise: bool,
     after: bool,
 ) -> (Edit, usize) {
+    if linewise {
+        return paste_lines_edit(text, pos, s, after);
+    }
     let line = visible_line(text, pos);
-    let (at, offset) = if linewise {
-        let at = if after {
-            next_line_start(text, line)
-        } else {
-            text.line_to_char(line)
-        };
-        (at, 0)
-    } else {
-        let step = usize::from(after && line_len_no_eol(text, line) > 0);
-        (
-            (pos + step).min(line_end_char(text, line)),
-            s.chars().count().saturating_sub(1),
-        )
-    };
-    (Edit::insert(at, s), offset)
+    let step = usize::from(after && line_len_no_eol(text, line) > 0);
+    let at = (pos + step).min(line_end_char(text, line));
+    (Edit::insert(at, s), s.chars().count().saturating_sub(1))
 }
