@@ -12,8 +12,10 @@
 //! matches its stack. An edit clears all stacks: `View::widen` keeps the
 //! history revision of the document, and a new revision drops the stacks.
 
+use ropey::Rope;
+
 use crate::command;
-use crate::core::cursor::Cursor;
+use crate::core::cursor::{Cursor, Cursors};
 use crate::core::widen::{SelectionLadder, TextObjectLadder};
 use crate::editor::Editor;
 use crate::editor::mode::{Mode, VisualKind};
@@ -79,15 +81,21 @@ fn step(editor: &mut Editor, out: bool) {
     }
     view.widen.stacks = next_stacks;
     view.cursors.normalize();
-    let any_selection = view.cursors.iter().any(|c| c.anchor.is_some());
-    let (start, end) = view.cursors.primary().range();
-    editor.mode = if !any_selection {
-        Mode::Normal
-    } else if view.cursors.len() == 1 {
-        Mode::Visual(VisualKind::of_range(&doc.text, start, end))
+    editor.mode = mode_of(&view.cursors, &doc.text);
+}
+
+/// The mode for the ranges of `cursors`. Without a selection, it is normal
+/// mode. Only one selection can be linewise: all cursors share the mode.
+fn mode_of(cursors: &Cursors, text: &Rope) -> Mode {
+    if cursors.iter().all(|c| c.anchor.is_none()) {
+        return Mode::Normal;
+    }
+    let (start, end) = cursors.primary().range();
+    Mode::Visual(if cursors.len() == 1 {
+        VisualKind::of_range(text, start, end)
     } else {
-        Mode::Visual(VisualKind::Char)
-    };
+        VisualKind::Char
+    })
 }
 
 /// The cursor for a range: a selection, or a point cursor if it is empty.
