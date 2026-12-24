@@ -9,6 +9,7 @@ use ropey::Rope;
 
 use super::highlight::{StyledRange, style_at, styled_ranges};
 use super::menu::{Line, Span};
+use super::popup::wrap_words;
 use super::style::Style;
 use super::theme::Theme;
 use crate::core::position::line_text;
@@ -57,7 +58,7 @@ fn render_text(raw: &str, width: usize, theme: &Theme) -> Vec<Line> {
     let trimmed = raw.trim_start();
     if let Some(heading) = strip_heading(trimmed) {
         let style = theme.get("markup.heading").bold();
-        wrap_plain(heading, width)
+        wrap_words(heading, width)
             .into_iter()
             .map(|part| Line::new(vec![Span::new(part, style)]))
             .collect()
@@ -162,25 +163,6 @@ fn push_span(out: &mut Vec<Span>, text: &str, style: Style) {
     } else {
         out.push(Span::new(text, style));
     }
-}
-
-fn wrap_plain(text: &str, width: usize) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut cur = String::new();
-    for word in text.split_whitespace() {
-        let cur_len = cur.chars().count();
-        if cur_len > 0 && cur_len + 1 + word.chars().count() > width {
-            out.push(std::mem::take(&mut cur));
-        }
-        if !cur.is_empty() {
-            cur.push(' ');
-        }
-        cur.push_str(word);
-    }
-    if !cur.is_empty() {
-        out.push(cur);
-    }
-    out
 }
 
 /// Wrap styled spans into lines of at most `width` chars.

@@ -2,7 +2,8 @@
 //!
 //! `place` finds a rect for a box of a wanted size near an anchor and
 //! clamps it into the screen. `draw_box` draws the rounded border, the
-//! optional title and the background.
+//! optional title and the background. `wrap_words` breaks a text into
+//! lines that fit in a box.
 
 use super::style::Style;
 use super::surface::Surface;
@@ -103,4 +104,37 @@ pub fn draw_box(
         surface.set_str(rect.x + 2, rect.y, &format!(" {title} "), border, max_x);
     }
     rect.inner(1)
+}
+
+/// Wrap the words of `text` into lines of at most `width` chars. A longer
+/// word has a line of its own. Each run of white space becomes one space.
+pub fn wrap_words(text: &str, width: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut line = String::new();
+    for word in text.split_whitespace() {
+        let len = line.chars().count();
+        if len > 0 && len + 1 + word.chars().count() > width {
+            out.push(std::mem::take(&mut line));
+        }
+        if !line.is_empty() {
+            line.push(' ');
+        }
+        line.push_str(word);
+    }
+    if !line.is_empty() {
+        out.push(line);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wrap_words_breaks_between_words_only() {
+        assert_eq!(wrap_words("one  two\tthree", 7), ["one two", "three"]);
+        assert_eq!(wrap_words("a longword b", 4), ["a", "longword", "b"]);
+        assert_eq!(wrap_words("  ", 4), Vec::<String>::new());
+    }
 }

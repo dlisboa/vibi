@@ -8,7 +8,7 @@
 
 use super::compositor::{Component, EventResult};
 use super::list::VisibleRows;
-use super::popup::{Anchor, draw_box, pad_x, place};
+use super::popup::{Anchor, draw_box, pad_x, place, wrap_words};
 use super::style::Style;
 use super::surface::Surface;
 use super::theme::Theme;
@@ -223,28 +223,14 @@ fn doc_panel_layout(menu_rect: Rect, usable: Rect, doc: &str) -> Option<(Rect, V
     Some((Rect::new(x, y, box_w, box_h), wrapped))
 }
 
-/// Word-wrap `text` to lines of at most `width` chars.
+/// Word-wrap `text` to lines of at most `width` chars. An empty line stays.
 fn wrap_doc(text: &str, width: usize) -> Vec<String> {
     let mut out = Vec::new();
-    for raw in text.lines() {
-        if raw.is_empty() {
+    for line in text.lines() {
+        if line.is_empty() {
             out.push(String::new());
-            continue;
-        }
-        let mut current = String::new();
-        for word in raw.split_whitespace() {
-            let cur_len = current.chars().count();
-            let word_len = word.chars().count();
-            if cur_len > 0 && cur_len + 1 + word_len > width {
-                out.push(std::mem::take(&mut current));
-            }
-            if !current.is_empty() {
-                current.push(' ');
-            }
-            current.push_str(word);
-        }
-        if !current.is_empty() {
-            out.push(current);
+        } else {
+            out.extend(wrap_words(line, width));
         }
     }
     out
