@@ -108,6 +108,26 @@ fn the_popup_keeps_its_share_of_a_very_wide_screen() {
 }
 
 #[test]
+fn a_popup_without_a_row_for_the_output_keeps_its_border() {
+    let mut h = Harness::with_size("|a\n", 40, 3);
+    h.keys(":sh seq 1 9<CR>");
+    // The box has two rows: the top border and the bottom border.
+    for keys in ["", "k", "<C-u>", "g", "<C-d>", "g"] {
+        h.keys(keys);
+        let screen = h.screen();
+        let last = screen.lines().last().expect("a row");
+        assert!(last.contains("╰──"), "after {keys:?}:\n{screen}");
+        assert!(!last.contains(['1', '9']), "after {keys:?}:\n{screen}");
+    }
+    // The scroll position is valid when the screen becomes higher.
+    h.app.backend_mut().resize(40, 8);
+    h.keys("");
+    assert_eq!(row_of(&h, "│ 1 "), row_of(&h, "exit 0") + 1);
+    h.keys("G");
+    assert!(h.screen().contains("│ 9 "), "{}", h.screen());
+}
+
+#[test]
 fn a_long_output_follows_the_end_and_scrolls() {
     let mut h = Harness::with_size("|a\n", 60, 20);
     h.keys(":sh seq 1 100<CR>");

@@ -74,6 +74,11 @@ impl Component for WhichKey {
             let (col, row) = (i / rows, i % rows);
             let x = inner.x + u16::try_from(col * (col_w + 2) + 1).unwrap_or(0);
             let y = inner.y + u16::try_from(row).unwrap_or(0);
+            // On a low screen, the box can have fewer rows than `grid` asks
+            // for, or only its border.
+            if y >= inner.bottom() {
+                continue;
+            }
             let end = x
                 .saturating_add(u16::try_from(col_w).unwrap_or(0))
                 .min(inner.right());

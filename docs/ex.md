@@ -176,7 +176,8 @@ The popup is modal, like `less`: it follows the end of the output, `j` `k` `<C-d
 scroll, and `<Esc>` `q` `<CR>` `<C-c>` close it. Closing drops the `Job`, which kills the shell.
 A grandchild process that the shell started can survive the kill; vibi does not use process groups.
 `Options::shell_popup` puts the popup in the middle (`Center`) or above the command line
-(`AboveCmdline`, full width, at most a third of the screen high).
+(`AboveCmdline`, full width, at most a third of the screen high). On a screen of 3 rows, the popup is
+only a border with its title: there is no row for the output.
 
 ## `:set`
 
