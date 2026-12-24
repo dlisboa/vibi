@@ -136,6 +136,14 @@ fn replace_and_toggle_case_at_each_cursor() {
 }
 
 #[test]
+fn replace_and_toggle_case_drop_a_count_that_overlaps() {
+    assert_eq!(text_after("|a|b|cd", "2rx"), "xxxx");
+    assert_eq!(markup_after("|a|bcd", "3rx"), "xx|xd");
+    assert_eq!(markup_after("|a|bcd", "2~"), "AB|cd");
+    assert_eq!(markup_after("|a|b\n|cd", "2rx"), "x|x\nx|x");
+}
+
+#[test]
 fn esc_collapses() {
     let mut h = Harness::new("|a\n|b");
     h.keys("<Esc>");

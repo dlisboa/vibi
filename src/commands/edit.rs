@@ -379,7 +379,8 @@ command!(
 
 /// Edits at each cursor for `p`/`P`, `r` and `~`, as one changeset. `edit`
 /// gets the text, the cursor index and its position, and returns the edit
-/// and the new cursor position as an offset from the start of the edit.
+/// and the new cursor position as an offset from the start of the edit. An
+/// edit that overlaps the one before it is dropped, with its cursor.
 fn edit_each(
     editor: &mut Editor,
     edit: impl Fn(&ropey::Rope, usize, usize) -> Option<(Edit, usize)>,
@@ -391,11 +392,18 @@ fn edit_each(
         let Some((edit, offset)) = edit(&doc.text, i, pos) else {
             continue;
         };
-        if i == view.cursors.primary_index() {
-            primary = edits.len();
+        // `3rx` at cursors that are close: as an operator does, keep the
+        // first of two edits that overlap.
+        if edits
+            .last()
+            .is_none_or(|last: &Edit| last.end <= edit.start)
+        {
+            edits.push(edit);
+            offsets.push(offset);
         }
-        edits.push(edit);
-        offsets.push(offset);
+        if i == view.cursors.primary_index() {
+            primary = edits.len() - 1;
+        }
     }
     if edits.is_empty() {
         editor.failed = true;
