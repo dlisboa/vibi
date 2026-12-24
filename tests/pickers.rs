@@ -373,3 +373,84 @@ fn space_slash_opens_a_live_grep_that_is_not_filtered() {
         "a new query searches again"
     );
 }
+
+const SOURCE: &str = "fn one() {}\n\nstruct Two { x: u8 }\n\nfn three() {}\n";
+
+/// A harness with `a.rs` (`SOURCE`) and then `b.rs` open, in a new
+/// directory. The focus is on `b.rs`.
+fn two_files(name: &str) -> Harness {
+    let dir = std::env::temp_dir().join(format!("vibi-pickers-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create the directory");
+    std::fs::write(dir.join("a.rs"), SOURCE).expect("write a.rs");
+    std::fs::write(dir.join("b.rs"), "// b\n").expect("write b.rs");
+    let mut h = Harness::with_size("|x\n", 200, 24);
+    for file in ["a.rs", "b.rs"] {
+        h.keys(&format!(":e {}<CR>", dir.join(file).display()));
+    }
+    h
+}
+
+fn name_and_pos(h: &Harness) -> (String, usize) {
+    let (view, doc) = h.app.editor.current();
+    (doc.display_name(), view.cursors.primary().pos)
+}
+
+#[test]
+fn symbols_picker_lists_functions_and_types_in_text_order() {
+    let mut h = two_files("symbols");
+    h.keys("<C-o><Space>s");
+    assert_eq!(name_and_pos(&h).0, "a.rs");
+    let screen = h.screen();
+    let at = |row: &str| {
+        screen
+            .find(row)
+            .unwrap_or_else(|| panic!("{row}: {screen}"))
+    };
+    let (one, two) = (at("1: fn one() {}"), at("3: struct Two { x: u8 }"));
+    assert!(one < two && two < at("5: fn three() {}"), "{screen}");
+    h.keys("three<CR>");
+    let three = SOURCE.find("fn three").expect("in the text");
+    assert_eq!(name_and_pos(&h), ("a.rs".into(), three));
+    h.keys("<C-o>");
+    assert_eq!(name_and_pos(&h), ("a.rs".into(), 0));
+}
+
+#[test]
+fn diagnostics_picker_opens_the_file_at_the_place() {
+    let mut h = two_files("diagnostics");
+    let start = SOURCE.find("Two").expect("in the text");
+    h.app
+        .editor
+        .docs
+        .values_mut()
+        .find(|d| d.display_name() == "a.rs")
+        .expect("a.rs is open")
+        .diagnostics
+        .push(Diagnostic {
+            range: (start, start + 3),
+            severity: Severity::Warning,
+            message: "never used\nsecond line".into(),
+            source: None,
+            code: None,
+        });
+    h.keys("<Space>d");
+    let screen = h.screen();
+    assert!(screen.contains("a.rs:3:8 [W] never used"), "{screen}");
+    assert!(!screen.contains("second line"), "{screen}");
+    h.keys("<CR>");
+    assert_eq!(name_and_pos(&h), ("a.rs".into(), start));
+    h.keys("<C-o>");
+    assert_eq!(name_and_pos(&h), ("b.rs".into(), 0));
+}
+
+#[test]
+fn buffers_picker_marks_a_modified_buffer_and_switches() {
+    let mut h = two_files("buffers");
+    h.keys("x<Space>b");
+    let screen = h.screen();
+    assert!(screen.contains("b.rs [+]"), "{screen}");
+    assert!(!screen.contains("a.rs [+]"), "{screen}");
+    h.keys("a.rs<CR>");
+    assert_eq!(name_and_pos(&h), ("a.rs".into(), 0));
+}
