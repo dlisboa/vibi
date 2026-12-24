@@ -434,11 +434,7 @@ impl Component for ActionMenu {
                 EventResult::Consumed
             }
             (KeyCode::Char(c @ '1'..='9'), Mods::NONE) if modal => {
-                let row = c
-                    .to_digit(10)
-                    .and_then(|d| usize::try_from(d).ok())
-                    .unwrap_or(1)
-                    - 1;
+                let row = ('1'..c).count();
                 visible
                     .get(row)
                     .map_or(EventResult::Consumed, |&item| self.pick(editor, item))

@@ -188,7 +188,6 @@ pub struct Picker<T: PickerItem> {
     hscroll: usize,
     /// The width of the list the last time it was drawn, to limit `hscroll`.
     list_width: Cell<u16>,
-    preview: bool,
     cache: RefCell<Option<CachedFile>>,
     /// The background job that sends items: a listing, or the search of
     /// a live picker (live grep), whose query is not a fuzzy filter.
@@ -207,7 +206,6 @@ impl<T: PickerItem> Picker<T> {
             selected: 0,
             hscroll: 0,
             list_width: Cell::new(0),
-            preview: true,
             cache: RefCell::new(None),
             source: None,
         }
@@ -235,13 +233,6 @@ impl<T: PickerItem> Picker<T> {
         picker.source = Some(Source::live(Box::new(search), query));
         picker.query = query.to_string();
         picker
-    }
-
-    /// Enable or disable the preview pane.
-    #[must_use]
-    pub fn with_preview(mut self, preview: bool) -> Self {
-        self.preview = preview;
-        self
     }
 
     /// The current filter query.
@@ -436,11 +427,7 @@ impl<T: PickerItem> Component for Picker<T> {
         }
         self.draw_prompt(surface, inner, theme);
         let body = Rect::new(inner.x, inner.y + 2, inner.w, inner.h - 2);
-        let (list, preview) = if self.preview {
-            split_preview(surface, body, 45, theme)
-        } else {
-            (body, None)
-        };
+        let (list, preview) = split_preview(surface, body, 45, theme);
         self.draw_list(surface, list, theme);
         if let Some(area) = preview {
             self.draw_preview(surface, area, theme, &editor.config.filetypes);
