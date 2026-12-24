@@ -12,14 +12,13 @@ use std::time::{Duration, Instant};
 
 use vibi::testing::pty::Pty;
 
-use crate::{cargo, root};
+use crate::{build_release, root};
 
 const RUNS: usize = 20;
 
 /// Build the release binary and print the table.
 pub fn run() -> Result<(), String> {
-    cargo(&["build", "--release", "--quiet", "-p", "vibi"])?;
-    let binary = root().join("target/release/vibi");
+    let binary = build_release()?;
     let size = fs::metadata(&binary).map_err(|e| e.to_string())?.len();
     // A Rust file, so that the time includes the parser and the highlight
     // query. VIBI_BACKGROUND skips the terminal query, which the test
