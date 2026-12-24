@@ -190,19 +190,8 @@ impl<B: Backend> App<B> {
             self.backend.set_mouse(mouse);
         }
         self.handle_picker_request();
-        if self.editor.show_start_screen {
-            let doc = self.editor.current().1;
-            if doc.text.len_chars() > 0
-                || doc.path.is_some()
-                || doc.is_modified()
-                || self.editor.views.len() > 1
-                || matches!(
-                    self.editor.mode,
-                    Mode::Insert | Mode::Replace | Mode::Visual(_)
-                )
-            {
-                self.editor.show_start_screen = false;
-            }
+        if self.editor.show_start_screen && work_started(&self.editor) {
+            self.editor.show_start_screen = false;
         }
         self.editor.sync_views();
         self.editor.stamp_history(self.clock.now());
@@ -505,14 +494,11 @@ impl<B: Backend> App<B> {
     /// terminal restore and the crash recovery.
     pub fn run(&mut self, events: &Receiver<Event>) -> io::Result<()> {
         self.render()?;
-        if crate::startup::is_on() {
-            let highlighted = self.editor.current().1.syntax.is_some();
-            crate::startup::ready(if highlighted {
-                "ready: first frame drawn with syntax colors, taking keys"
-            } else {
-                "ready: first frame drawn, taking keys"
-            });
-        }
+        crate::startup::ready(if self.editor.current().1.syntax.is_some() {
+            "ready: first frame drawn with syntax colors, taking keys"
+        } else {
+            "ready: first frame drawn, taking keys"
+        });
         crate::startup::write();
         // Start the language server only now: the editor takes keys first.
         if let Some(lsp::DeferredLsp(config, spawner, events)) = self.deferred_lsp.take() {
@@ -525,31 +511,34 @@ impl<B: Backend> App<B> {
             debug_panic != "1",
             "VIBI_DEBUG_PANIC is set: panic after the first frame"
         );
-        loop {
-            match self.next_event(events) {
-                Wait::Event(first) => {
-                    for event in std::iter::once(first).chain(events.try_iter()) {
-                        if event == Event::Resize {
-                            self.backend.refresh_size();
-                        }
-                        self.handle_event_for_run(event, &debug_panic);
-                    }
-                }
-                Wait::Timeout => self.tick(),
-                Wait::Closed => break,
-            }
-            if self.editor.should_quit {
-                break;
-            }
+        while self.handle_next_events(events, &debug_panic) {
             self.render()?;
         }
         recovery::clear();
         Ok(())
     }
 
+    /// Wait for an event, then handle it and all queued events. Return false
+    /// if vibi must end: `should_quit` is set, or no more events can come.
+    fn handle_next_events(&mut self, events: &Receiver<Event>, debug_panic: &str) -> bool {
+        match self.next_event(events) {
+            Wait::Event(first) => {
+                for event in std::iter::once(first).chain(events.try_iter()) {
+                    self.handle_event_for_run(event, debug_panic);
+                }
+            }
+            Wait::Timeout => self.tick(),
+            Wait::Closed => return false,
+        }
+        !self.editor.should_quit
+    }
+
     /// Handle one event of `run`, then copy the unsaved text for the panic
     /// hook. Panic if the event is the key `debug_panic`.
     fn handle_event_for_run(&mut self, event: Event, debug_panic: &str) {
+        if event == Event::Resize {
+            self.backend.refresh_size();
+        }
         if let Event::Key(key) = &event {
             assert!(
                 debug_panic.is_empty() || key.to_string() != debug_panic,
@@ -559,6 +548,16 @@ impl<B: Backend> App<B> {
         self.handle_event(event);
         recovery::snapshot(&self.editor);
     }
+}
+
+/// True if the user started to work, so the start screen must go away.
+fn work_started(editor: &Editor) -> bool {
+    let doc = editor.current().1;
+    doc.text.len_chars() > 0
+        || doc.path.is_some()
+        || doc.is_modified()
+        || editor.views.len() > 1
+        || matches!(editor.mode, Mode::Insert | Mode::Replace | Mode::Visual(_))
 }
 
 /// What `next_event` got.
