@@ -91,16 +91,6 @@ impl View {
             .fold(0u16, u16::saturating_add)
     }
 
-    /// The width of the gutter using default gutter layout and `number`.
-    pub fn gutter_width(doc: &Document, number: bool) -> u16 {
-        let signs = u16::from(!doc.diagnostics.is_empty() || doc.sign_column);
-        if !number {
-            return signs;
-        }
-        let digits = (last_line(&doc.text) + 1).to_string().len().max(3);
-        u16::try_from(digits + 1).unwrap_or(u16::MAX) + signs
-    }
-
     /// Scroll so that the primary cursor is visible, with `scrolloff`
     /// lines above and below it where the file allows.
     pub fn scroll_to_cursor(

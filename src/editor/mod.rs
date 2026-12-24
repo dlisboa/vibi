@@ -901,12 +901,6 @@ impl Editor {
         doc.effective_tab_width(&self.config.options)
     }
 
-    /// Effective indent width for `doc`: `.editorconfig` `indent_size`, else
-    /// [`Editor::doc_tab_width`].
-    pub fn doc_indent_width(&self, doc: &Document) -> usize {
-        doc.effective_indent_width(&self.config.options)
-    }
-
     /// Effective `expand_tab` for `doc`: `.editorconfig`, buffer-local
     /// override, per-language default, then `Options::expand_tab`.
     pub fn doc_expand_tab(&self, doc: &Document) -> bool {

@@ -128,11 +128,6 @@ impl Json {
         }
     }
 
-    /// True for `null`.
-    pub fn is_null(&self) -> bool {
-        *self == Json::Null
-    }
-
     /// Set `key` in an object: replace its value, or add it at the end.
     /// Does nothing if this is not an object.
     pub fn set(&mut self, key: &str, value: impl Into<Json>) {
