@@ -251,9 +251,11 @@ Code: `src/commands/cmdline.rs`.
 | Word | Matches |
 |---|---|
 | the first word | command names and readable aliases (`:vert<Tab>` → `vertical-split`) |
-| after `:e`, `:w`, `:sp`, `:vs`, `:r`, `:cd` | files and directories (`~` is the home directory; directories end with `/`) |
+| after `:e`, `:w`, `:sp`, `:vs`, `:r`, `:cd`, `:args` | files and directories (`~` is the home directory; directories end with `/`) |
 | after `:b`, `:bd` | the paths of open buffers |
 | after `:set` | option names |
+| after `:help` | help tags |
+| after `:filetype` | filetypes |
 
 ### The completion grid
 
@@ -281,8 +283,8 @@ Code: `src/commands/cmdline.rs`.
   wrap). `<Right>` and `<Left>` go to the column on the right or on the left, in the same row (in
   the last column, to its last cell). Any other key closes the grid. Without a grid, `<Up>` and
   `<Down>` are the history again.
-- **Title.** `commands`, `files`, `buffers`, `help tags` or `options`, and the number of the
-  selected match.
+- **Title.** `commands`, `files`, `buffers`, `help tags`, `options` or `filetypes`, and the number
+  of the selected match.
 - **Capital aliases.** `:Files`, `:Buffers`, `:Grep` and `:bNext` are there for the habit of Vim
   users. They are not in the grid unless you type a capital.
 
