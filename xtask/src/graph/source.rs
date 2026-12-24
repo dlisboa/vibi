@@ -142,14 +142,6 @@ impl Source {
         };
         let mut walker = Walker::default();
         walker.walk(tree.root_node(), &mut source, Owner::None);
-        let tests = source.tests.clone();
-        let is_test = |at: usize| tests.iter().any(|t| t.contains(&at));
-        for item in &mut source.items {
-            item.test = is_test(item.full.start);
-        }
-        for block in &mut source.impls {
-            block.test = block.self_name.as_ref().is_some_and(|n| is_test(n.start));
-        }
         Ok(source)
     }
 
@@ -210,6 +202,8 @@ struct Walker {
 }
 
 impl Walker {
+    /// Record the items of `node`. The test spans around a node are recorded
+    /// before the node, so `Source::in_test` is right for each new item.
     fn walk(&mut self, node: Node, source: &mut Source, owner: Owner) {
         if matches!(
             node.kind(),
@@ -226,10 +220,11 @@ impl Walker {
             }
             "impl_item" => {
                 let index = source.impls.len();
+                let self_name = node.child_by_field_name("type").and_then(type_name);
                 source.impls.push(Impl {
-                    self_name: node.child_by_field_name("type").and_then(type_name),
+                    test: self_name.as_ref().is_some_and(|n| source.in_test(n.start)),
+                    self_name,
                     trait_name: node.child_by_field_name("trait").and_then(type_name),
-                    test: false,
                 });
                 self.walk_children(node, source, Owner::Impl(index));
             }
@@ -279,7 +274,7 @@ impl Walker {
             body: span("body"),
             owner,
             mods: self.mods.clone(),
-            test: false,
+            test: source.in_test(node.start_byte()),
         });
         source.items.len() - 1
     }
