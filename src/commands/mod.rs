@@ -431,7 +431,7 @@ impl MotionInputs {
                 .search
                 .as_ref()
                 .map(|s| (s.pattern.clone(), s.forward)),
-            marks: doc.marks.iter().map(|(name, pos)| (*name, *pos)).collect(),
+            marks: doc.marks.iter().collect(),
             view: crate::core::motion::ViewInfo {
                 top: view.top_line,
                 height,

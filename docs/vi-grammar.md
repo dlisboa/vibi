@@ -458,7 +458,7 @@ them, `gv` does nothing. `:e!` keeps the line numbers. The selection also has th
 head: a block made with `$` still goes to the end of each line, and `j` goes on in the same column.
 
 The marks `<` and `>` are not a part of this. They are positions in the text, as the other marks
-(see §8).
+(see §8). They stay on the lines of the selection too, but a change in the line moves their column.
 
 ### Block insert with several cursors
 
@@ -595,13 +595,32 @@ batch of keys would use the old view.
 
 ### Marks
 
+Code: `src/editor/marks.rs`.
+
 `m{a-z}` and `m{A-Z}` set a mark in `Document::marks`. Every edit maps the marks
-(`Document::apply`), so a mark follows its text when lines are added above it. Special marks:
+(`Document::apply`) with `Change::map_mark`, so a mark stays on its line and at its text (see
+[rope.md](rope.md#marks-change)):
+
+| Edit | The mark |
+|---|---|
+| lines are added or deleted above (`O`, `P`, `dd`) | moves with its line |
+| its line is moved (`:m`) | moves with its line |
+| its text is replaced by a text of the same length (`VjU`, `r`, `~`) | keeps its place |
+| text is added before it in the line | stays at its text; in Vim, it keeps its column |
+| `:!` filters its line | stays on its line number |
+| its line is deleted | goes to the next line; in Vim, the mark is removed |
+| undo and redo | is again where it was at that revision (`editor::noted`) |
+
+A line break that is typed at the start of the line moves the whole line down, and the mark goes with
+it. In Vim, the mark stays on the new empty line.
+
+Special marks:
 
 | Mark | Set by |
 |---|---|
 | `'` (also `` ` ``) | `Editor::push_jump`, before each jump: `''` goes back |
 | `.` | `Document::apply`: the first changed position of the last change |
+| `<` `>` | `visual::exit`: the start and the end of the last selection |
 
 A missing mark gives `E20: Mark not set`, and an operator with it is cancelled.
 
@@ -628,7 +647,7 @@ If no document is open for a help entry, `<C-o>` renders the page again (`help::
 | New entry | It goes at the end; the entries after `jump_index` stay (vim, not `jumpoptions=stack`) |
 | Same line | If the last entry is on the same line of the same buffer, the new entry replaces it |
 | Size | `JUMPLIST_MAX` (100) entries; the oldest go first |
-| Edits | `Editor::sync_views` maps the positions through the change log of their document. An entry skips the changesets that were in the log when it was made (`Jump::logged`): one event can edit and then jump (`@q`) |
+| Edits | `Editor::sync_views` maps the positions through the change log of their document. With `Change::map_mark`, an entry stays on its line, as a mark does. An entry skips the changes that were in the log when it was made (`Jump::logged`): one event can edit and then jump (`@q`) |
 | First `<C-o>` | It records the current place, so that `<C-i>` can come back to it |
 | Other buffer | Go to the window that shows it; else show it in the focused window |
 | Deleted buffer | `<C-o>` and `<C-i>` skip the entry |

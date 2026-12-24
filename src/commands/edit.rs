@@ -126,10 +126,25 @@ fn paste(cx: &mut Context, after: bool) {
     }
 }
 
+/// The edit that adds the lines `s` below `line`, and the offset of the
+/// first new line from the start of the edit.
+///
+/// The edit is at the start of the next line, and not at the end of `line`:
+/// on an empty line these ends are one place, and a mark there would go
+/// down with the new lines. After a last line without a line break, the
+/// line break goes before `s`, so the text still ends without one.
+pub(super) fn lines_below(text: &ropey::Rope, line: usize, s: &str) -> (Edit, usize) {
+    let at = next_line_start(text, line);
+    if at > 0 && text.char(at - 1) == '\n' {
+        return (Edit::insert(at, s), 0);
+    }
+    let s = s.strip_suffix('\n').unwrap_or(s);
+    (Edit::insert(at, format!("\n{s}")), 1)
+}
+
 /// The edit that pastes the lines `s` below (`after`) or above the line of
 /// `pos`, and the offset of the first pasted line from the start of the
-/// edit. After a last line without a line break, the line break goes before
-/// `s`, so the text still ends without one.
+/// edit. In an empty text, the lines replace the one empty line.
 pub(super) fn paste_lines_edit(
     text: &ropey::Rope,
     pos: usize,
@@ -137,15 +152,10 @@ pub(super) fn paste_lines_edit(
     after: bool,
 ) -> (Edit, usize) {
     let line = visible_line(text, pos);
-    if !after {
-        return (Edit::insert(text.line_to_char(line), s), 0);
+    if after && text.len_chars() > 0 {
+        return lines_below(text, line, s);
     }
-    let at = next_line_start(text, line);
-    if at > 0 && text.char(at - 1) != '\n' {
-        let s = s.strip_suffix('\n').unwrap_or(s);
-        return (Edit::insert(at, format!("\n{s}")), 1);
-    }
-    (Edit::insert(at, s), 0)
+    (Edit::insert(text.line_to_char(line), s), 0)
 }
 
 /// `J` (or `gJ` if `raw`): join `count` lines at each cursor, 2 or more, in

@@ -71,11 +71,10 @@ impl<B: Backend> App<B> {
     fn run_global(&mut self, command: &str) {
         let (view, doc) = self.editor.current_mut();
         doc.history.begin_step(&view.cursors);
-        let count = doc.tracked.len();
-        for i in 0..count {
-            let Some(pos) = self.editor.current().1.tracked.get(i).copied() else {
-                break;
-            };
+        // Take each line from the list before its command runs. Each edit
+        // maps the whole list.
+        doc.tracked.reverse();
+        while let Some(pos) = self.editor.current_mut().1.tracked.pop() {
             let text = &self.editor.current().1.text;
             self.cursor_to_line(text.char_to_line(pos.min(text.len_chars())));
             if !command.is_empty() {

@@ -73,10 +73,11 @@ until the next `<C-w>=`.
 ## Several views of one document
 
 The focused view maps its own cursors when it changes the text (`Document::apply`). The other views
-of the same document must map theirs too. Each document logs its changesets in
+of the same document must map theirs too. Each document logs its changes in
 `Document::change_log`, also those of undo and redo (`Document::undo`, `Document::redo`, which also
 map the marks). After each event, `Editor::sync_views` maps the cursors of every other view through
-the log and clears it.
+the log and clears it. Such a cursor stays on its line and at its text, as a mark does
+(`Change::map_mark`).
 
 ## Buffers stay loaded
 

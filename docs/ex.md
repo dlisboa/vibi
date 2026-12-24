@@ -144,7 +144,9 @@ current file, in single quotes, and `\%` is a literal `%`. `{filepath}` is the s
 `src/commands/ex/shell.rs` does this for `:!`, `:r !` and `:sh`, before the shell runs. A `{` that
 does not start one of these names stays (`{a,b}`, `${HOME}`), and `\{` is a literal `{`. With no
 file, `%` is empty and a named variable gives `E499`. A filter that exits with an error does
-not change the buffer; its stderr is the message (`E485`). A filter is one undo step.
+not change the buffer; its stderr is the message (`E485`). A filter is one undo step. Line N of the
+output replaces line N of the input (`filter_edits`), so a mark stays on its line number. The
+output always ends with a line break, also if `cmd` does not print one.
 
 `:!cmd` needs the terminal. The backend decides (`Backend::interactive`):
 

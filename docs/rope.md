@@ -173,11 +173,42 @@ notification. The cursors that did not make an edit still move to the correct pl
 - **In a deleted range**, the position moves to the end of that range. Then it maps as a position
   at the gap.
 - **At an insert**, `Assoc` selects the side. `Assoc::Before` stays before the new text, and
-  `Assoc::After` goes after it. A cursor that types uses `After`. A mark uses `Before`.
+  `Assoc::After` goes after it. A cursor that types uses `After`.
 
-`Assoc::LineStart` is for the start of a line. The last selection (`gv`) uses it. An insert at the
-start of the line moves it only if the new text has a line break (`O`, `P`), and then to the char
-after the last one. In a replaced text (`VjU`), it keeps its distance from the start of that text.
+Two more values of `Assoc` are for a position that stays on its line and at its text. In a replaced
+text (`VjU`, `r`), such a position keeps its distance from the start of that text, and a position
+after that text stays after it. They differ only at an insert:
+
+- `Assoc::LineStart` is for the start of a line. If the new text has a line break (`O`, `P`), the
+  position goes to the char after the last one, else it stays before the new text.
+- `Assoc::InLine` is for a position after the start of a line. It stays before the new text.
+
+### Marks: `Change`
+
+A `ChangeSet` does not know if a position is at the start of a line, and it does not know that `:m`
+moves lines: the ops are a delete and an insert. `core::change::Change` keeps the changeset with
+these two facts, and `Change::map_mark` is the one rule for each position that must stay on its line
+and at its text:
+
+| Position | Where it is mapped |
+|---|---|
+| the marks (`editor::marks`), the lines of `:g` (`Document::tracked`) | `Document::apply`, undo, redo |
+| the entries of the jump list, the cursors of the other windows | `Editor::sync_views`, after each event |
+
+```text
+ab␊cd␊      a mark on the `c`: 3
+ab␊X␊cd␊    `O` inserts "X␊" at 3, the start of a line: the mark goes to 5
+AB␊CD␊      `VjU` replaces 0..6: the distance is 3, so the mark stays at 3
+cd␊ab␊      `:2m0` moves 3..6 to 0: the mark goes to 0
+```
+
+An edit must thus change only the lines that it is about. `:%!sort` replaces each line with the
+line of the same number, and not the whole text at once: each mark stays on its line number. A new
+line below an empty line goes to the start of the next line (`edit::lines_below`), because the start
+and the end of an empty line are the same place.
+
+A map through a delete and then through its undo loses the place. `editor::noted` keeps the marks and
+the last selection of each revision, and undo and redo restore them.
 
 ### Canonical form
 
@@ -199,6 +230,7 @@ With this form, equal edits give equal changesets, and tests can compare changes
 | build: `identity`, `from_edits`, `insert`, `delete`, `replace`; `Edit` has the last three, too | `src/core/changeset.rs` |
 | use: `apply`, `invert`, `map_pos`, `is_empty` | `src/core/changeset.rs` |
 | canonical form: `push`, `merge_or_push` | `src/core/changeset.rs` |
+| marks: `Change`, `map_mark`, `move_lines` | `src/core/change.rs` |
 | history: steps, the undo tree, undo, redo and `jump` | `src/core/history.rs` |
 | the full path from a key to a changeset | [walkthroughs/edit-key.md](walkthroughs/edit-key.md) (Task 1.9) |
 

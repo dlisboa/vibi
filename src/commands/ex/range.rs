@@ -15,12 +15,11 @@
 //! `split` finds where the range text ends (a pattern can hold any char),
 //! and `evaluate` turns the text into lines.
 
-use std::collections::BTreeMap;
-
 use ropey::Rope;
 
 use crate::core::position::last_line;
 use crate::core::search::{Pattern, find};
+use crate::editor::marks::Marks;
 
 /// Lines `start..=end`, counted from 0.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,7 +48,7 @@ pub struct RangeCtx<'a> {
     /// The cursor line.
     pub line: usize,
     /// The marks of the document.
-    pub marks: &'a BTreeMap<char, usize>,
+    pub marks: &'a Marks,
     /// The last search, for `//` with an empty pattern.
     pub last_search: Option<&'a Pattern>,
 }
@@ -153,9 +152,9 @@ fn base(rest: &mut &str, ctx: &RangeCtx<'_>, current: usize) -> Result<usize, St
         Some('$') => last_line(ctx.text),
         Some('\'') => {
             let name = chars.next().ok_or("E20: Mark not set")?;
-            let pos = ctx.marks.get(&name).ok_or("E20: Mark not set")?;
+            let pos = ctx.marks.get(name).ok_or("E20: Mark not set")?;
             *rest = &rest[1 + name.len_utf8()..];
-            return Ok(ctx.text.char_to_line((*pos).min(ctx.text.len_chars())));
+            return Ok(ctx.text.char_to_line(pos.min(ctx.text.len_chars())));
         }
         Some(delim @ ('/' | '?')) => return pattern_line(rest, ctx, current, delim),
         _ => return Ok(current),
@@ -200,7 +199,8 @@ mod tests {
 
     fn eval(range: &str, text: &str, line: usize) -> Result<Option<(usize, usize)>, String> {
         let text = Rope::from_str(text);
-        let marks = BTreeMap::from([('a', 2)]);
+        let mut marks = Marks::default();
+        marks.set('a', 2);
         let ctx = RangeCtx {
             text: &text,
             line,

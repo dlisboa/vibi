@@ -1,6 +1,6 @@
 //! Marks and the jumplist: `m{a-z}`, `<C-o>`, `<C-i>`.
 //!
-//! Marks are stored in the document (`Document::marks`), so that every
+//! Marks are stored in the document (`editor::marks`), so that every
 //! edit maps them (see `Document::apply`). `'x` and `` `x `` are motions
 //! (`Motion::Mark`). The special marks are `'` (the position before the
 //! last jump, set by `Editor::push_jump`) and `.` (the last change).
@@ -28,7 +28,7 @@ command!(
     |cx| {
         if let Some(name) = cx.char_arg.filter(char::is_ascii_alphabetic) {
             let (view, doc) = cx.editor.current_mut();
-            doc.marks.insert(name, view.cursors.primary().pos);
+            doc.marks.set(name, view.cursors.primary().pos);
         }
     }
 );

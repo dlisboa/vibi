@@ -19,7 +19,10 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 use super::{ExArgs, ExCommand};
+use ropey::Rope;
+
 use crate::commands::cursor_to_line;
+use crate::commands::edit::lines_below;
 use crate::core::changeset::Edit;
 use crate::core::position::{last_line, line_end_char, next_line_start};
 use crate::editor::{Editor, ExRequest, root};
@@ -180,8 +183,7 @@ fn filter(editor: &mut Editor, first: usize, last: usize, command: &str) -> Resu
     let start = text.line_to_char(first);
     let end = next_line_start(text, last);
     let mut input = text.slice(start..end).to_string();
-    let had_newline = input.ends_with('\n');
-    if !had_newline {
+    if !input.ends_with('\n') {
         input.push('\n');
     }
     let out = capture(command, Some(&input))?;
@@ -193,14 +195,42 @@ fn filter(editor: &mut Editor, first: usize, last: usize, command: &str) -> Resu
         };
         return Err(format!("E485: {reason}"));
     }
-    let mut output = out.stdout;
-    if !had_newline && output.ends_with('\n') {
-        output.pop();
-    }
     let (view, doc) = editor.current_mut();
-    doc.apply_edits([Edit::replace(start..end, output)], &mut view.cursors);
+    let edits = filter_edits(&doc.text, first, last, &out.stdout);
+    doc.apply_edits(edits, &mut view.cursors);
     cursor_to_line(view, &doc.text, first);
     Ok(())
+}
+
+/// The edits that replace lines `first..=last` with the lines of `output`.
+///
+/// Line N of the output replaces line N of the input, so that a mark stays
+/// on its line number, as in vi. The last pair also takes the lines that
+/// only the input has. The lines that only the output has go below it.
+fn filter_edits(text: &Rope, first: usize, last: usize, output: &str) -> Vec<Edit> {
+    if output.is_empty() {
+        return vec![Edit::delete(
+            text.line_to_char(first)..next_line_start(text, last),
+        )];
+    }
+    let new: Vec<&str> = output
+        .strip_suffix('\n')
+        .unwrap_or(output)
+        .split('\n')
+        .collect();
+    let last_pair = (first + new.len() - 1).min(last);
+    let (pairs, more) = new.split_at(last_pair - first + 1);
+    let mut edits: Vec<Edit> = (first..)
+        .zip(pairs)
+        .map(|(line, new)| {
+            let end = if line == last_pair { last } else { line };
+            Edit::replace(text.line_to_char(line)..line_end_char(text, end), *new)
+        })
+        .collect();
+    if !more.is_empty() {
+        edits.push(lines_below(text, last, &(more.join("\n") + "\n")).0);
+    }
+    edits
 }
 
 /// `:r file` or `:r !cmd`: insert below the range end (or the cursor line).
@@ -234,9 +264,9 @@ fn insert_below(editor: &mut Editor, line: usize, content: &str) {
     let (view, doc) = editor.current_mut();
     let text = &doc.text;
     let line = line.min(last_line(text));
-    let eol = line_end_char(text, line);
     let body = content.strip_suffix('\n').unwrap_or(content);
-    doc.apply_edits([Edit::insert(eol, format!("\n{body}"))], &mut view.cursors);
+    let (edit, _) = lines_below(text, line, &format!("{body}\n"));
+    doc.apply_edits([edit], &mut view.cursors);
     cursor_to_line(view, &doc.text, line + 1);
 }
 

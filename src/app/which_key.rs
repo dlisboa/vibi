@@ -105,7 +105,7 @@ impl<B: Backend> App<B> {
             .marks
             .iter()
             .map(|(name, pos)| {
-                let line = doc.text.char_to_line((*pos).min(doc.text.len_chars()));
+                let line = doc.text.char_to_line(pos.min(doc.text.len_chars()));
                 (
                     format!("'{name}"),
                     format!(
