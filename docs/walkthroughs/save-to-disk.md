@@ -43,8 +43,8 @@ shows the command line, and the cursor shape is a bar.
 
 In command-line mode, `src/app.rs:command_key` sends each key to
 `src/commands/cmdline.rs:handle_key`. `w` is a plain char, so it is inserted at the cursor of the
-line. `<CR>` returns `Outcome::Submit(':', "w")`. `command_key` sets the mode back to `Normal` and
-calls `src/commands/ex/mod.rs:execute`.
+line. `<CR>` returns `Outcome::Submit(':', "w")`. `leave_cmdline` sets the mode back to `Normal`,
+and `submit_cmdline` calls `src/commands/ex/mod.rs:execute` through `App::run_ex`.
 
 ### 3. Parse and find the command
 

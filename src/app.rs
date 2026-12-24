@@ -36,7 +36,7 @@ use crate::editor::lsp_state::LspRequest;
 use crate::editor::mode::Mode;
 use crate::editor::recovery;
 use crate::event::{Event, spawn_input_thread};
-use crate::input::key::{KeyCode, KeyEvent};
+use crate::input::key::{KeyCode, KeyEvent, Mods};
 use crate::input::keymap::{Action, Lookup};
 use crate::input::notation::parse_keys;
 use crate::input::pending::{Pending, Resolution, Resolved, Step};
@@ -50,10 +50,6 @@ use crate::ui::theme::Rgb;
 
 /// The editor, a backend and the state between keys.
 #[derive(Debug)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "independent flags of the key state machine"
-)]
 pub struct App<B: Backend> {
     /// The editor state.
     pub editor: Editor,
@@ -73,8 +69,8 @@ pub struct App<B: Backend> {
     last_macro: Option<char>,
     /// How many macros are playing now (a macro can call a macro).
     macro_depth: usize,
-    /// `<C-r>` in insert mode: the next key names a register to insert.
-    insert_register: bool,
+    /// The key of insert mode that waits for the next key.
+    insert_prefix: Option<InsertPrefix>,
     /// `<C-o>` in insert mode: run one normal command, then insert again.
     one_normal_command: bool,
     /// For incremental search: the cursors, top line and left column
@@ -99,13 +95,20 @@ pub struct App<B: Backend> {
     /// The cursor cell of the last frame, where popups open. `(0, 0)` if
     /// that frame had no cursor.
     last_cursor: (u16, u16),
-    /// `<C-x>` in insert mode: the next key picks a completion.
-    insert_ctrl_x: bool,
     /// The event channel, for the worker threads of the pickers. Without
     /// it (the harness, `--headless`), `settle` polls the jobs.
     events: Option<Sender<Event>>,
     /// Lists the files for the file picker. Tests put a fake here.
     pub file_lister: file_list::FileLister,
+}
+
+/// A key of insert mode that needs one more key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InsertPrefix {
+    /// `<C-r>`: the next key names a register to insert.
+    Register,
+    /// `<C-x>`: the next key picks a completion.
+    Completion,
 }
 
 impl<B: Backend> App<B> {
@@ -124,7 +127,7 @@ impl<B: Backend> App<B> {
             replaying: false,
             last_macro: None,
             macro_depth: 0,
-            insert_register: false,
+            insert_prefix: None,
             one_normal_command: false,
             search_origin: None,
             layers: Compositor::default(),
@@ -136,7 +139,6 @@ impl<B: Backend> App<B> {
             lsp: None,
             deferred_lsp: None,
             last_cursor: (0, 0),
-            insert_ctrl_x: false,
             events: None,
             file_lister: file_list::FileLister::default(),
         }
@@ -393,27 +395,30 @@ impl<B: Backend> App<B> {
     /// `<C-x><C-o>`) or leave insert mode for one command (`<C-o>`), and
     /// the key after them. Return true if `key` was one of them.
     fn insert_prefix_key(&mut self, key: KeyEvent) -> bool {
-        let ctrl = |c| KeyEvent::new(KeyCode::Char(c), crate::input::key::Mods::CTRL);
-        if std::mem::take(&mut self.insert_register) {
-            let text = key
-                .plain_char()
-                .and_then(|c| self.editor.registers.get(Some(c)));
-            if let Some(yank) = text {
-                insert::insert_text(&mut self.editor, &yank.text);
+        let ctrl = match key.code {
+            KeyCode::Char(c) if key.mods == Mods::CTRL => Some(c),
+            _ => None,
+        };
+        match (self.insert_prefix.take(), ctrl) {
+            (Some(InsertPrefix::Register), _) => {
+                let text = key
+                    .plain_char()
+                    .and_then(|c| self.editor.registers.get(Some(c)));
+                if let Some(yank) = text {
+                    insert::insert_text(&mut self.editor, &yank.text);
+                }
             }
-        } else if std::mem::take(&mut self.insert_ctrl_x) {
-            if key == ctrl('o') {
+            (Some(InsertPrefix::Completion), Some('o')) => {
                 self.editor.lsp_request(LspRequest::Completion);
             }
-        } else if key == ctrl('r') {
-            self.insert_register = true;
-        } else if key == ctrl('x') {
-            self.insert_ctrl_x = true;
-        } else if key == ctrl('o') {
-            self.one_normal_command = true;
-            self.editor.mode = Mode::Normal;
-        } else {
-            return false;
+            (Some(InsertPrefix::Completion), _) => {}
+            (None, Some('r')) => self.insert_prefix = Some(InsertPrefix::Register),
+            (None, Some('x')) => self.insert_prefix = Some(InsertPrefix::Completion),
+            (None, Some('o')) => {
+                self.one_normal_command = true;
+                self.editor.mode = Mode::Normal;
+            }
+            (None, _) => return false,
         }
         true
     }
@@ -421,43 +426,55 @@ impl<B: Backend> App<B> {
     /// A key in command-line mode edits the line, or runs it on `<CR>`.
     fn command_key(&mut self, key: KeyEvent) {
         match cmdline::handle_key(&mut self.editor, key) {
-            cmdline::Outcome::Continue => {
-                let line = &self.editor.cmdline;
-                let (prefix, text) = (line.prefix, line.text.clone());
-                if let (Some((cursors, _, _)), '/' | '?') = (&self.search_origin, prefix) {
-                    let origin = cursors.primary().pos;
-                    search::preview(&mut self.editor, &text, prefix == '/', origin);
-                } else if prefix == ':' {
-                    let view = self.editor.current().0;
-                    let top = view.top_line;
-                    let h = usize::from(view.text_area().h).max(1);
-                    self.editor.sub_preview =
-                        commands::ex::substitute::preview_edits(&self.editor, &text, top..top + h);
-                }
-            }
+            cmdline::Outcome::Continue => self.preview_cmdline(),
             cmdline::Outcome::Cancel => {
-                self.editor.mode = Mode::Normal;
-                self.editor.sub_preview.clear();
-                self.editor.surround_request = None;
+                self.leave_cmdline();
                 self.search_wait = (None, None);
-                self.restore_search_origin();
+                self.editor.surround_request = None;
             }
             cmdline::Outcome::Submit(prefix, text) => {
-                self.editor.mode = Mode::Normal;
-                self.editor.sub_preview.clear();
-                self.restore_search_origin();
-                let (operator, count) = std::mem::take(&mut self.search_wait);
-                match prefix {
-                    '/' | '?' => {
-                        search::submit(&mut self.editor, &text, prefix == '/', operator, count);
-                    }
-                    '<' => surround::submit_tag(&mut self.editor, &text),
-                    'r' => self.editor.lsp_request(LspRequest::Rename(text)),
-                    _ => {
-                        self.editor.registers.last_cmdline.clone_from(&text);
-                        self.run_ex(&text);
-                    }
-                }
+                self.leave_cmdline();
+                self.submit_cmdline(prefix, text);
+            }
+        }
+    }
+
+    /// Show the result of the typed line: the match of `/` and `?`, or the
+    /// edits of `:s` on the screen lines.
+    fn preview_cmdline(&mut self) {
+        let line = &self.editor.cmdline;
+        let (prefix, text) = (line.prefix, line.text.clone());
+        if let (Some((cursors, _, _)), '/' | '?') = (&self.search_origin, prefix) {
+            let origin = cursors.primary().pos;
+            search::preview(&mut self.editor, &text, prefix == '/', origin);
+        } else if prefix == ':' {
+            let view = self.editor.current().0;
+            let top = view.top_line;
+            let h = usize::from(view.text_area().h).max(1);
+            self.editor.sub_preview =
+                commands::ex::substitute::preview_edits(&self.editor, &text, top..top + h);
+        }
+    }
+
+    /// Go back to normal mode and undo the preview.
+    fn leave_cmdline(&mut self) {
+        self.editor.mode = Mode::Normal;
+        self.editor.sub_preview.clear();
+        self.restore_search_origin();
+    }
+
+    /// Run the line `text` that the user typed after `prefix`.
+    fn submit_cmdline(&mut self, prefix: char, text: String) {
+        let (operator, count) = std::mem::take(&mut self.search_wait);
+        match prefix {
+            '/' | '?' => {
+                search::submit(&mut self.editor, &text, prefix == '/', operator, count);
+            }
+            '<' => surround::submit_tag(&mut self.editor, &text),
+            'r' => self.editor.lsp_request(LspRequest::Rename(text)),
+            _ => {
+                self.editor.registers.last_cmdline.clone_from(&text);
+                self.run_ex(&text);
             }
         }
     }
