@@ -115,12 +115,7 @@ fn draw_cell(
     index: usize,
     theme: &Theme,
 ) {
-    let selected = index == comp.index;
-    let style = if selected {
-        theme.popup_selected
-    } else {
-        theme.popup
-    };
+    let style = theme.popup_row(index == comp.index);
     let clip = Rect::new(cell.x, cell.y, cell.w.min(right.saturating_sub(cell.x)), 1);
     surface.fill(clip, style);
     let label = cut(&comp.items[index].text, Completion::MAX_LABEL);

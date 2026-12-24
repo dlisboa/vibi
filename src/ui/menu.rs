@@ -7,6 +7,7 @@
 //! completion all build on `Menu<T>`.
 
 use super::compositor::{Component, EventResult};
+use super::list::VisibleRows;
 use super::popup::{Anchor, draw_box, pad_x, place};
 use super::style::Style;
 use super::surface::Surface;
@@ -128,11 +129,6 @@ impl<T: MenuItem> Menu<T> {
         self.selected = index.min(self.items.len().saturating_sub(1));
     }
 
-    /// The currently selected item, if any.
-    pub fn selected_item(&self) -> Option<&T> {
-        self.items.get(self.selected)
-    }
-
     /// Draw the menu at `anchor` inside `screen`, plus the doc panel if present.
     pub fn render(&self, anchor: Anchor, screen: Rect, surface: &mut Surface, theme: &Theme) {
         if self.items.is_empty() {
@@ -143,20 +139,17 @@ impl<T: MenuItem> Menu<T> {
         if inner.is_empty() {
             return;
         }
-        let vis = usize::from(inner.h);
-        let scroll = clamp_scroll(0, self.selected, self.items.len(), vis);
-        let has_bar = self.items.len() > vis && inner.w > 2;
-        let row_w = inner.w - u16::from(has_bar);
-        self.draw_rows(
-            surface,
-            Rect::new(inner.x, inner.y, row_w, inner.h),
-            scroll,
-            theme,
-        );
-        if has_bar {
-            draw_scrollbar(surface, inner, scroll, self.items.len(), theme.popup_border);
+        let rows = VisibleRows::new(inner, self.items.len(), 0, self.selected);
+        for (i, cells) in rows.iter() {
+            let style = theme.popup_row(i == self.selected);
+            surface.fill(cells, style);
+            let text = pad_x(cells, 1);
+            self.items[i]
+                .label()
+                .draw(surface, text.x, text.y, style, text.right());
         }
-        if let Some(doc) = self.selected_item().and_then(MenuItem::doc)
+        rows.draw_scrollbar(surface, theme);
+        if let Some(doc) = self.items[self.selected].doc()
             && !doc.trim().is_empty()
         {
             draw_doc_panel(surface, rect, screen, &doc, theme);
@@ -176,54 +169,6 @@ impl<T: MenuItem> Menu<T> {
         let w = u16::try_from(content_w + 2).unwrap_or(u16::MAX);
         let h = u16::try_from(rows + 2).unwrap_or(u16::MAX);
         place(anchor, w, h, screen)
-    }
-
-    fn draw_rows(&self, surface: &mut Surface, area: Rect, scroll: usize, theme: &Theme) {
-        let padded = pad_x(area, 1);
-        for row in 0..usize::from(area.h) {
-            let idx = scroll + row;
-            let Some(item) = self.items.get(idx) else {
-                break;
-            };
-            let y = area.y + u16::try_from(row).unwrap_or(0);
-            let style = if idx == self.selected {
-                theme.popup_selected
-            } else {
-                theme.popup
-            };
-            surface.fill(Rect::new(area.x, y, area.w, 1), style);
-            item.label()
-                .draw(surface, padded.x, y, style, padded.right());
-        }
-    }
-}
-
-/// Keep `scroll` valid for the actual inner height (which may shrink on a tiny
-/// terminal).
-fn clamp_scroll(scroll: usize, selected: usize, total: usize, vis: usize) -> usize {
-    let vis = vis.max(1);
-    let mut s = scroll.min(total.saturating_sub(vis));
-    if selected < s {
-        s = selected;
-    } else if selected >= s + vis {
-        s = selected + 1 - vis;
-    }
-    s
-}
-
-/// Draw a `▐` scrollbar thumb on the last column of `inner`.
-fn draw_scrollbar(surface: &mut Surface, inner: Rect, scroll: usize, total: usize, style: Style) {
-    let vis = usize::from(inner.h);
-    if total <= vis || vis == 0 {
-        return;
-    }
-    let thumb_len = (vis * vis / total).max(1).min(vis);
-    let max_scroll = total - vis;
-    let thumb_top = scroll * (vis - thumb_len) / max_scroll;
-    let x = inner.right() - 1;
-    for row in thumb_top..thumb_top + thumb_len {
-        let y = inner.y + u16::try_from(row).unwrap_or(0);
-        surface.set_str(x, y, "▐", style, inner.right());
     }
 }
 

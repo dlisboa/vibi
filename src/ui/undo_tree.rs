@@ -26,7 +26,7 @@ use std::time::Instant;
 use ropey::Rope;
 
 use super::compositor::{Component, EventResult};
-use super::picker::{draw_scrollbar, keep_visible};
+use super::list::VisibleRows;
 use super::popup::{Anchor, draw_box, pad_x, place};
 use super::surface::Surface;
 use super::theme::Theme;
@@ -115,27 +115,18 @@ impl UndoTree {
     }
 
     fn draw_list(&self, surface: &mut Surface, area: Rect, theme: &Theme) {
-        let vis = usize::from(area.h);
         let selected_row = self.nodes.get(self.selected).copied().unwrap_or(0);
-        let scroll = keep_visible(self.scroll.get(), selected_row, self.rows.len(), vis);
-        self.scroll.set(scroll);
-        let has_bar = self.rows.len() > vis && area.w > 2;
-        let list = Rect::new(area.x, area.y, area.w - u16::from(has_bar), area.h);
-        let padded = pad_x(list, 1);
-        for (i, (row, label)) in self.rows.iter().enumerate().skip(scroll).take(vis) {
-            let y = area.y + u16::try_from(i - scroll).unwrap_or(0);
-            let style = if i == selected_row {
-                theme.popup_selected
-            } else {
-                theme.popup
-            };
-            surface.fill(Rect::new(list.x, y, list.w, 1), style);
-            let x = surface.set_str(padded.x, y, &row.graph, style, padded.right());
-            surface.set_str(x, y, label, style, padded.right());
+        let rows = VisibleRows::new(area, self.rows.len(), self.scroll.get(), selected_row);
+        self.scroll.set(rows.scroll);
+        for (i, cells) in rows.iter() {
+            let (row, label) = &self.rows[i];
+            let style = theme.popup_row(i == selected_row);
+            surface.fill(cells, style);
+            let text = pad_x(cells, 1);
+            let x = surface.set_str(text.x, text.y, &row.graph, style, text.right());
+            surface.set_str(x, text.y, label, style, text.right());
         }
-        if has_bar {
-            draw_scrollbar(surface, area, scroll, self.rows.len(), theme.popup_border);
-        }
+        rows.draw_scrollbar(surface, theme);
     }
 
     fn draw_preview(&self, surface: &mut Surface, area: Rect, editor: &Editor) {

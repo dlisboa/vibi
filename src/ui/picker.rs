@@ -23,6 +23,7 @@ use std::time::Instant;
 use ropey::Rope;
 
 use super::compositor::{Component, EventResult};
+use super::list::VisibleRows;
 pub use super::picker_matches::MAX_ROWS;
 use super::picker_matches::Matches;
 pub use super::picker_source::DEBOUNCE;
@@ -289,38 +290,24 @@ impl<T: PickerItem> Picker<T> {
     }
 
     fn draw_list(&self, surface: &mut Surface, area: Rect, theme: &Theme) {
-        let vis = usize::from(area.h);
-        if vis == 0 {
-            return;
-        }
-        let rows = self.matches.rows();
-        let scroll = keep_visible(0, self.selected, rows.len(), vis);
-        let has_bar = rows.len() > vis && area.w > 2;
-        let list_w = area.w - u16::from(has_bar);
-        self.list_width.set(list_w);
-        let padded = pad_x(Rect::new(area.x, area.y, list_w, area.h), 1);
+        let best = self.matches.rows();
+        let rows = VisibleRows::new(area, best.len(), 0, self.selected);
+        self.list_width.set(rows.rect.w);
         let match_style = Style {
             fg: theme.which_key_key.fg,
             ..Style::new()
         }
         .bold();
-        for row in 0..vis {
-            let Some(&(idx, _, ref matched)) = rows.get(scroll + row) else {
-                break;
-            };
-            let y = area.y + u16::try_from(row).unwrap_or(0);
+        for (row, cells) in rows.iter() {
+            let (idx, _, ref matched) = best[row];
             let item = &self.items[idx];
-            let selected = scroll + row == self.selected;
-            let mut base = if selected {
-                theme.popup_selected
-            } else {
-                theme.popup
-            };
+            let selected = row == self.selected;
+            let mut base = theme.popup_row(selected);
             // A diagnostic row has the color of its severity: red, yellow or cyan.
             if let Some(color) = item.severity().map(|s| severity_color(theme, s)) {
                 base = base.patch(color);
             }
-            surface.fill(Rect::new(area.x, y, list_w, 1), base);
+            surface.fill(cells, base);
             // Muted like a comment. On the selected row the comment color
             // has little contrast with the blue background: dim the row
             // color instead.
@@ -336,22 +323,21 @@ impl<T: PickerItem> Picker<T> {
                 len: item.muted_len(),
                 style: muted_style,
             };
+            let text = pad_x(cells, 1);
             draw_matched_text(
                 surface,
-                padded.x,
-                y,
+                text.x,
+                text.y,
                 &item.text(),
                 self.hscroll,
                 matched,
                 base,
                 base.patch(match_style),
                 &muted,
-                padded.right(),
+                text.right(),
             );
         }
-        if has_bar {
-            draw_scrollbar(surface, area, scroll, rows.len(), theme.popup_border);
-        }
+        rows.draw_scrollbar(surface, theme);
     }
 
     fn draw_preview(&self, surface: &mut Surface, area: Rect, theme: &Theme, rules: &Filetypes) {
@@ -550,16 +536,6 @@ impl<T: PickerItem> Component for Picker<T> {
     }
 }
 
-pub(super) fn keep_visible(scroll: usize, selected: usize, total: usize, vis: usize) -> usize {
-    let mut s = scroll.min(total.saturating_sub(vis));
-    if selected < s {
-        s = selected;
-    } else if selected >= s + vis {
-        s = selected + 1 - vis;
-    }
-    s
-}
-
 /// The location part of a row: its length in chars and its style.
 struct Muted {
     len: usize,
@@ -615,26 +591,6 @@ fn severity_color(theme: &Theme, severity: Severity) -> Style {
     Style {
         fg: from.fg,
         ..Style::new()
-    }
-}
-
-pub(super) fn draw_scrollbar(
-    surface: &mut Surface,
-    area: Rect,
-    scroll: usize,
-    total: usize,
-    style: Style,
-) {
-    let vis = usize::from(area.h);
-    if total <= vis || vis == 0 {
-        return;
-    }
-    let thumb_len = (vis * vis / total).max(1).min(vis);
-    let thumb_top = scroll * (vis - thumb_len) / (total - vis);
-    let x = area.right() - 1;
-    for row in thumb_top..thumb_top + thumb_len {
-        let y = area.y + u16::try_from(row).unwrap_or(0);
-        surface.set_str(x, y, "▐", style, area.right());
     }
 }
 

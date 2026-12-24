@@ -9,6 +9,7 @@ pub mod editor_view;
 pub mod error_box;
 pub mod gutter;
 pub mod hover;
+mod list;
 pub mod markdown;
 pub mod menu;
 pub mod picker;

@@ -153,6 +153,9 @@ The `:sh` output popup (`src/ui/shell_output.rs`) is a layer too; see [ex.md](ex
 or the center) and clamps it into the screen above the status line. `popup::draw_box` draws the
 background, a rounded border (`╭╮╰╯─│`) and an optional title.
 
+`list::VisibleRows` (`src/ui/list.rs`) finds the rows of a long list that fit in its area, with the
+selected row in view, and draws the `▐` scrollbar. The menu, the picker and the undo tree use it.
+
 ## Menus and command-line completion
 
 Code: `src/ui/menu.rs`, `src/ui/cmdline.rs`.
