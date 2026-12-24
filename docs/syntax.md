@@ -129,7 +129,7 @@ default of the language (`Options::language_indent`), for all parts of the file.
 The syntax text objects and `]f` search the object queries of all layers. `<C-9>` takes the
 smallest larger node of all layers, so it grows through the script and then into the page.
 
-The picker preview has no document. `load_preview` calls `detect` with the same rules
+The picker preview has no document. `CachedFile::load` calls `detect` with the same rules
 (`Config::filetypes`), so the preview and the buffer agree.
 
 vibi sets the language when a file opens (also a new file and `:e` on the current file), and when

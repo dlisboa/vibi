@@ -105,6 +105,79 @@ struct CachedFile {
     syntax: Option<Syntax>,
 }
 
+impl CachedFile {
+    /// Read the file at `path` for the preview. The preview has no document,
+    /// so it finds the language with `detect` and the filetype `rules`, as
+    /// `Document::open` does.
+    fn load(path: &Path, rules: &Filetypes) -> Option<Self> {
+        let content = fs::read_to_string(path).ok()?;
+        let text = Rope::from_str(&content);
+        let lang = detect(rules, path, content.lines().next().unwrap_or(""));
+        let syntax = lang.and_then(|l| Syntax::parse(&text, l));
+        Some(Self {
+            path: path.to_path_buf(),
+            text,
+            syntax,
+        })
+    }
+
+    /// Draw the lines around the line `target`, which has the background of
+    /// a current line.
+    fn draw(&self, surface: &mut Surface, area: Rect, target: usize, theme: &Theme) {
+        let total = self.text.len_lines().max(1);
+        let vis = usize::from(area.h);
+        let top = target
+            .saturating_sub(vis / 3)
+            .min(total.saturating_sub(vis));
+        let highlights = styled_ranges(self.syntax.as_ref(), &self.text, top..top + vis, theme);
+        // Line numbers on the left, if the pane is wide enough.
+        let gutter_w = u16::try_from(total.to_string().len() + 1).unwrap_or(0);
+        let gutter_w = if area.w > gutter_w + 10 { gutter_w } else { 0 };
+        let digits = usize::from(gutter_w.saturating_sub(1));
+        for (line, y) in (top..total).zip(area.y..area.bottom()) {
+            let (base, number_style) = if line == target {
+                let base = theme.popup.patch(theme.popup_cursorline);
+                (base, theme.gutter_current)
+            } else {
+                (theme.popup, theme.gutter)
+            };
+            let row = Rect::new(area.x, y, area.w, 1);
+            surface.fill(row, base);
+            let (gutter, text) = row.split_left(gutter_w);
+            let number = format!("{:>digits$}", line + 1);
+            let number_style = base.patch(number_style);
+            surface.set_str(gutter.x, y, &number, number_style, gutter.right());
+            self.draw_line(surface, text, line, &highlights, base);
+        }
+    }
+
+    /// Draw the text of `line` in `row`. A tab is four spaces.
+    fn draw_line(
+        &self,
+        surface: &mut Surface,
+        row: Rect,
+        line: usize,
+        highlights: &[StyledRange],
+        base: Style,
+    ) {
+        let start = self.text.line_to_char(line);
+        let chars = self.text.line(line).chars().take_while(|&c| c != '\n');
+        let mut x = row.x;
+        for (offset, c) in chars.enumerate() {
+            if x >= row.right() {
+                break;
+            }
+            let style = base.patch(style_at(highlights, start + offset));
+            let shown = if c == '\t' {
+                "    ".to_string()
+            } else {
+                c.to_string()
+            };
+            x = surface.set_str(x, row.y, &shown, style, row.right());
+        }
+    }
+}
+
 /// Fuzzy picker modal component.
 #[derive(Debug)]
 pub struct Picker<T: PickerItem> {
@@ -290,51 +363,46 @@ impl<T: PickerItem> Picker<T> {
         let best = self.matches.rows();
         let rows = VisibleRows::new(area, best.len(), 0, self.selected);
         self.list_width.set(rows.rect.w);
-        let match_style = Style {
-            fg: theme.which_key_key.fg,
-            ..Style::new()
-        }
-        .bold();
-        for (row, cells) in rows.iter() {
-            let Row { item, hits, .. } = &best[row];
-            let item = &self.items[*item];
-            let selected = row == self.selected;
-            let mut base = theme.popup_row(selected);
-            // A diagnostic row has the color of its severity: red, yellow or cyan.
-            if let Some(color) = item.severity().map(|s| severity_color(theme, s)) {
-                base = base.patch(color);
-            }
-            surface.fill(cells, base);
-            // Muted like a comment. On the selected row the comment color
-            // has little contrast with the blue background: dim the row
-            // color instead.
-            let muted_style = if selected {
-                base.add(Modifiers::DIM)
-            } else {
-                base.patch(Style {
-                    fg: theme.get("comment").fg,
-                    ..Style::new()
-                })
-            };
-            let muted = Muted {
-                len: item.muted_len(),
-                style: muted_style,
-            };
-            let text = pad_x(cells, 1);
-            draw_matched_text(
-                surface,
-                text.x,
-                text.y,
-                &item.text(),
-                self.hscroll,
-                hits,
-                base,
-                base.patch(match_style),
-                &muted,
-                text.right(),
-            );
+        for (i, cells) in rows.iter() {
+            self.draw_row(surface, cells, &best[i], i == self.selected, theme);
         }
         rows.draw_scrollbar(surface, theme);
+    }
+
+    /// Draw the text of a row, with the matched chars in bold.
+    fn draw_row(
+        &self,
+        surface: &mut Surface,
+        cells: Rect,
+        row: &Row,
+        selected: bool,
+        theme: &Theme,
+    ) {
+        let item = &self.items[row.item];
+        let mut base = theme.popup_row(selected);
+        // A diagnostic row has the color of its severity: red, yellow or cyan.
+        if let Some(severity) = item.severity() {
+            base = base.patch(severity_color(theme, severity));
+        }
+        surface.fill(cells, base);
+        let hit = base.patch(theme.which_key_key.only_fg().bold());
+        let muted = muted_style(base, selected, theme);
+        let muted_len = item.muted_len();
+        let area = pad_x(cells, 1);
+        let mut x = area.x;
+        for (i, c) in item.text().chars().enumerate().skip(self.hscroll) {
+            if x >= area.right() {
+                break;
+            }
+            let style = if row.hits.binary_search(&i).is_ok() {
+                hit
+            } else if i < muted_len {
+                muted
+            } else {
+                base
+            };
+            x = surface.set_str(x, area.y, &c.to_string(), style, area.right());
+        }
     }
 
     fn draw_preview(&self, surface: &mut Surface, area: Rect, theme: &Theme, rules: &Filetypes) {
@@ -342,77 +410,22 @@ impl<T: PickerItem> Picker<T> {
         let Some(target) = selected.and_then(PickerItem::preview) else {
             return;
         };
-        let padded = pad_x(area, 1);
+        let area = pad_x(area, 1);
         match target {
             PreviewTarget::Text(text) => {
-                for (i, line) in text.lines().enumerate().take(usize::from(padded.h)) {
-                    let y = padded.y + u16::try_from(i).unwrap_or(0);
-                    surface.set_str(padded.x, y, line, theme.popup, padded.right());
+                for (y, line) in (area.y..area.bottom()).zip(text.lines()) {
+                    surface.set_str(area.x, y, line, theme.popup, area.right());
                 }
             }
             PreviewTarget::File { path, line } => {
-                self.draw_file_preview(surface, padded, &path, line, theme, rules);
+                let mut cache = self.cache.borrow_mut();
+                if cache.as_ref().is_none_or(|file| file.path != path) {
+                    *cache = CachedFile::load(&path, rules);
+                }
+                if let Some(file) = cache.as_ref() {
+                    file.draw(surface, area, line, theme);
+                }
             }
-        }
-    }
-
-    fn draw_file_preview(
-        &self,
-        surface: &mut Surface,
-        area: Rect,
-        path: &Path,
-        target_line: usize,
-        theme: &Theme,
-        rules: &Filetypes,
-    ) {
-        let mut cache = self.cache.borrow_mut();
-        let needs_load = cache.as_ref().is_none_or(|c| c.path != path);
-        if needs_load {
-            *cache = load_preview(path, rules);
-        }
-        let Some(cached) = cache.as_ref() else {
-            return;
-        };
-        let total = cached.text.len_lines().max(1);
-        let vis = usize::from(area.h);
-        let top = target_line
-            .saturating_sub(vis / 3)
-            .min(total.saturating_sub(vis));
-        let highlights = styled_ranges(cached.syntax.as_ref(), &cached.text, top..top + vis, theme);
-        // Line numbers on the left, if the pane is wide enough.
-        let digits = total.to_string().len();
-        let gutter_w = u16::try_from(digits + 1).unwrap_or(0);
-        let gutter_w = if area.w > gutter_w + 10 { gutter_w } else { 0 };
-        let digits = usize::from(gutter_w.saturating_sub(1));
-        let text_area = Rect::new(area.x + gutter_w, area.y, area.w - gutter_w, area.h);
-        for row in 0..vis {
-            let line = top + row;
-            if line >= total {
-                break;
-            }
-            let y = area.y + u16::try_from(row).unwrap_or(0);
-            let row_base = if line == target_line {
-                theme.popup.patch(theme.popup_cursorline)
-            } else {
-                theme.popup
-            };
-            surface.fill(Rect::new(area.x, y, area.w, 1), row_base);
-            let number_style = if line == target_line {
-                row_base.patch(theme.gutter_current)
-            } else {
-                row_base.patch(theme.gutter)
-            };
-            let number = format!("{:>digits$}", line + 1);
-            surface.set_str(area.x, y, &number, number_style, text_area.x);
-            draw_preview_line(
-                surface,
-                &cached.text,
-                line,
-                &highlights,
-                text_area,
-                y,
-                row_base,
-            );
         }
     }
 }
@@ -447,53 +460,38 @@ impl<T: PickerItem> Component for Picker<T> {
 
     fn handle_key(&mut self, key: KeyEvent, editor: &mut Editor) -> EventResult {
         match (key.code, key.mods) {
-            (KeyCode::Esc, _) => EventResult::Close { pass_on: false },
+            (KeyCode::Esc, _) => return EventResult::Close { pass_on: false },
+            (KeyCode::Enter, _) => return self.accept(editor, Open::Current),
+            (KeyCode::Char('s'), Mods::CTRL) => return self.accept(editor, Open::Split),
+            (KeyCode::Char('v'), Mods::CTRL) => return self.accept(editor, Open::VSplit),
             (KeyCode::Char('c'), Mods::CTRL) => {
                 if let Some(source) = &mut self.source {
                     source.stop();
                 }
-                EventResult::Consumed
             }
-            (KeyCode::Enter, _) => self.accept(editor, Open::Current),
-            (KeyCode::Char('s'), Mods::CTRL) => self.accept(editor, Open::Split),
-            (KeyCode::Char('v'), Mods::CTRL) => self.accept(editor, Open::VSplit),
-            (KeyCode::Down, _) | (KeyCode::Char('n'), Mods::CTRL) => {
-                self.step(true);
-                EventResult::Consumed
-            }
-            (KeyCode::Up, _) | (KeyCode::Char('p'), Mods::CTRL) => {
-                self.step(false);
-                EventResult::Consumed
-            }
-            (KeyCode::Right, _) => {
-                self.scroll_x(HSTEP);
-                EventResult::Consumed
-            }
-            (KeyCode::Left, _) => {
-                self.scroll_x(-HSTEP);
-                EventResult::Consumed
-            }
+            (KeyCode::Down, _) | (KeyCode::Char('n'), Mods::CTRL) => self.step(true),
+            (KeyCode::Up, _) | (KeyCode::Char('p'), Mods::CTRL) => self.step(false),
+            (KeyCode::Right, _) => self.scroll_x(HSTEP),
+            (KeyCode::Left, _) => self.scroll_x(-HSTEP),
             (KeyCode::Backspace, _) => {
                 if self.query.pop().is_some() {
                     self.query_changed(false);
                 }
-                EventResult::Consumed
             }
             (KeyCode::Char('u'), Mods::CTRL) => {
                 if !self.query.is_empty() {
                     self.query.clear();
                     self.query_changed(false);
                 }
-                EventResult::Consumed
             }
             _ => {
                 if let Some(c) = key.plain_char() {
                     self.query.push(c);
                     self.query_changed(true);
                 }
-                EventResult::Consumed
             }
         }
+        EventResult::Consumed
     }
 
     fn name(&self) -> &'static str {
@@ -526,48 +524,14 @@ impl<T: PickerItem> Component for Picker<T> {
     }
 }
 
-/// The location part of a row: its length in chars and its style.
-struct Muted {
-    len: usize,
-    style: Style,
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "row drawing needs surface, coordinates, text, highlight indices and styles"
-)]
-fn draw_matched_text(
-    surface: &mut Surface,
-    mut x: u16,
-    y: u16,
-    text: &str,
-    skip: usize,
-    matched: &[usize],
-    base: Style,
-    hit_style: Style,
-    muted: &Muted,
-    max_x: u16,
-) {
-    let mut mi = 0;
-    for (ci, ch) in text.chars().enumerate().skip(skip) {
-        if x >= max_x {
-            break;
-        }
-        while matched.get(mi).is_some_and(|&m| m < ci) {
-            mi += 1;
-        }
-        let is_hit = matched.get(mi) == Some(&ci);
-        if is_hit {
-            mi += 1;
-        }
-        let style = if is_hit {
-            hit_style
-        } else if ci < muted.len {
-            muted.style
-        } else {
-            base
-        };
-        x = surface.set_str(x, y, &ch.to_string(), style, max_x);
+/// The style of the muted part of a row, muted like a comment. On the
+/// selected row the comment color has little contrast with the blue
+/// background: dim the row color instead.
+fn muted_style(row: Style, selected: bool, theme: &Theme) -> Style {
+    if selected {
+        row.add(Modifiers::DIM)
+    } else {
+        row.patch(theme.get("comment").only_fg())
     }
 }
 
@@ -578,53 +542,5 @@ fn severity_color(theme: &Theme, severity: Severity) -> Style {
         Severity::Warning => theme.diagnostic_warning,
         Severity::Info | Severity::Hint => theme.message_info,
     };
-    Style {
-        fg: from.fg,
-        ..Style::new()
-    }
-}
-
-/// Read the file at `path` for the preview. The preview has no document,
-/// so it finds the language with `detect` and the filetype `rules`, as
-/// `Document::open` does.
-fn load_preview(path: &Path, rules: &Filetypes) -> Option<CachedFile> {
-    let content = fs::read_to_string(path).ok()?;
-    let text = Rope::from_str(&content);
-    let lang = detect(rules, path, content.lines().next().unwrap_or(""));
-    let syntax = lang.and_then(|l| Syntax::parse(&text, l));
-    Some(CachedFile {
-        path: path.to_path_buf(),
-        text,
-        syntax,
-    })
-}
-
-fn draw_preview_line(
-    surface: &mut Surface,
-    text: &Rope,
-    line: usize,
-    highlights: &[StyledRange],
-    area: Rect,
-    y: u16,
-    base: Style,
-) {
-    let start = text.line_to_char(line);
-    let mut x = area.x;
-    for (offset, ch) in text
-        .line(line)
-        .chars()
-        .take_while(|&c| c != '\n')
-        .enumerate()
-    {
-        if x >= area.right() {
-            break;
-        }
-        let syn = style_at(highlights, start + offset);
-        let shown = if ch == '\t' {
-            "    ".to_string()
-        } else {
-            ch.to_string()
-        };
-        x = surface.set_str(x, y, &shown, base.patch(syn), area.right());
-    }
+    from.only_fg()
 }
