@@ -59,6 +59,84 @@ fn gv_reselects() {
 }
 
 #[test]
+fn gv_after_the_selected_line_becomes_shorter() {
+    let text = "foo\n|xxxxxxbar\n";
+    case(text, "$V<Esc>:%s/x//g<CR>gvS)", "foo\n|(bar)\n");
+    let text = "foo\n|xxxxxxbar\nbaz\nqux\n";
+    case(text, "$V<Esc>:s/x//g<CR>gvd", "foo\n|baz\nqux\n");
+    case("|foo bar\nxx\n", "wve<Esc>0xgvd", "oo b|xx\n");
+}
+
+#[test]
+fn gv_follows_its_lines() {
+    let text = "foo\n|bar\nbaz\nqux\n";
+    case(text, "V<Esc>ggddgvd", "|baz\nqux\n");
+    case(text, "V<Esc>ggOnew<Esc>gvd", "new\nfoo\n|baz\nqux\n");
+    case(text, "V<Esc>Onew<Esc>gvd", "foo\nnew\n|baz\nqux\n");
+    case(text, "V<Esc>kyypgvd", "foo\nfoo\n|baz\nqux\n");
+    case(text, "V<Esc>kJgvd", "|baz\nqux\n");
+    case(text, "V<Esc>ddgvd", "foo\n|qux\n");
+    case(text, "V<Esc>I  <Esc>gvd", "foo\n|baz\nqux\n");
+    case(text, "lvj<Esc>ggOab<CR>c<Esc>gvd", "ab\nc\nfoo\nb|z\nqux\n");
+    case(text, "<C-v>jl<Esc>ggOnew<Esc>gvd", "new\nfoo\n|r\nz\nqux\n");
+}
+
+#[test]
+fn gv_keeps_its_columns() {
+    let text = "foo\n|bar\nbaz\nqux\n";
+    case(text, "lv<Esc>Iab<Esc>gvd", "foo\na|bar\nbaz\nqux\n");
+    case(text, "lv<Esc>>>gvd", "foo\n\t|ar\nbaz\nqux\n");
+    case(text, "lvj<Esc>kJgvd", "foo\nb|z\nqux\n");
+}
+
+#[test]
+fn gv_of_deleted_lines_at_the_end() {
+    case("a\nbcd\n|xyz\n", "V<Esc>ddgv", "a\n|bcd\n");
+    case("a\nbcd\n|xyz", "V<Esc>ddgv", "a\n|bcd");
+    case("a\n|bcd\nxyz\n", "Vj<Esc>jddgvd", "|a\n");
+    case("|ab\n", "V<Esc>ddgv<Esc>", "|");
+}
+
+#[test]
+fn gv_after_an_operator_on_the_selection() {
+    let text = "foo\n|bar\nbaz\nqux\n";
+    case(text, "VjUgvd", "foo\n|qux\n");
+    case(text, "Vj>gvd", "foo\n|qux\n");
+    case(text, "Vdgvd", "foo\n|qux\n");
+    case("|foo bar", "viwUgvd", "| bar");
+    case("{\n|ab\n}\n", "vi{<Esc>gvd", "{\n|}\n");
+}
+
+#[test]
+fn gv_after_undo_and_redo() {
+    let text = "foo\n|bar\nbaz\nqux\n";
+    case(text, "Vjdugvd", "foo\n|qux\n");
+    case(text, "VjduggOnew<Esc>gvd", "new\nfoo\n|qux\n");
+    case(text, "VjdggOnew<Esc>uugvd", "foo\n|qux\n");
+    case(text, "V<Esc>ggddu<C-r>gvd", "|baz\nqux\n");
+    case(text, "ggddV<Esc>ugvd", "foo\n|baz\nqux\n");
+    case(text, "Vj<Esc>ggxjdduggxgvd", "o\n|qux\n");
+}
+
+#[test]
+fn gv_of_a_selection_in_an_open_undo_step() {
+    let text = "|foo\nbar\nbaz\nqux\nend\n";
+    case(text, ":g/a/normal Vd<CR>gvd", "foo\n|end\n");
+    case(
+        text,
+        "Onew<CR><C-o>V<Esc><Esc>gvd",
+        "new\n|foo\nbar\nbaz\nqux\nend\n",
+    );
+}
+
+#[test]
+fn gv_belongs_to_its_buffer() {
+    let mut h = Harness::new("|foo\nbar\n");
+    h.keys("Vj<Esc>:enew<CR>ione<CR>two<Esc>gvx");
+    assert_eq!(h.text(), "one\ntw\n");
+}
+
+#[test]
 fn visual_change_and_replace() {
     case("|foo bar", "vecX<Esc>", "|X bar");
     case("|abc", "vlrx", "|xxc");

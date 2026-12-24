@@ -13,6 +13,7 @@ pub mod indent;
 pub mod inlay;
 pub mod jumplist;
 pub mod language;
+pub mod last_visual;
 pub mod layout;
 pub mod lsp_state;
 pub mod message;
@@ -62,17 +63,6 @@ pub struct SearchState {
     pub pattern: Pattern,
     /// True for `/`, false for `?`.
     pub forward: bool,
-}
-
-/// The last visual selection, for `gv`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LastVisual {
-    /// The visual mode.
-    pub kind: mode::VisualKind,
-    /// The anchor.
-    pub anchor: usize,
-    /// The head.
-    pub head: usize,
 }
 
 /// The last `:s`, for `:s`, `:&`, `:&&` and `&`.
@@ -257,8 +247,6 @@ pub struct Editor {
     /// The chars that replace mode overwrote, for `<BS>`. `None` for a char
     /// that replace mode added after the end of the line.
     pub replace_stack: Vec<Option<char>>,
-    /// The last visual selection, for `gv`.
-    pub last_visual: Option<LastVisual>,
     /// The pattern of `<C-n>`, for the next match.
     pub multi_pattern: Option<Pattern>,
     /// The last `:s`, for repeats.
@@ -346,7 +334,6 @@ impl Editor {
             jump_index: 0,
             last_insert_pos: None,
             replace_stack: Vec::new(),
-            last_visual: None,
             multi_pattern: None,
             last_substitute: None,
             last_replacement: None,
@@ -612,6 +599,10 @@ impl Editor {
             .ok_or("E32: No file name")?;
         let (mut doc, message) = self.read_doc(id, &path)?;
         let old = self.docs.get_mut(&id);
+        doc.last_visual = old.as_ref().and_then(|d| {
+            let last = d.last_visual.as_ref()?;
+            Some(last.reloaded(&d.text, &doc.text))
+        });
         let changed = old.as_ref().map(|d| d.language()) != Some(doc.language());
         doc.root = old.as_ref().and_then(|d| d.root.clone());
         // A buffer that is not modifiable for a reason other than the

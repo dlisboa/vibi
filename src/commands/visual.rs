@@ -23,9 +23,10 @@ use crate::core::position::{clamp_normal, line_end_char};
 use crate::core::selection::{Span, VisualKind, block_columns, selection_spans};
 use crate::core::textobject::TextObject;
 use crate::core::width::char_col_at_display;
+use crate::editor::Editor;
+use crate::editor::last_visual::LastVisual;
 use crate::editor::mode::Mode;
 use crate::editor::register::{Yank, YankKind};
-use crate::editor::{Editor, LastVisual};
 
 command!(visual_char, "Start or end charwise visual mode (v)", |cx| {
     toggle(cx.editor, VisualKind::Char);
@@ -64,11 +65,12 @@ command!(
     reselect,
     "Select the last visual selection again (gv)",
     |cx| {
-        if let Some(last) = cx.editor.last_visual {
-            let (view, doc) = cx.editor.current_mut();
-            let len = doc.text.len_chars();
-            view.cursors = Cursors::single(last.head.min(len));
-            view.cursors.primary_mut().anchor = Some(last.anchor.min(len));
+        let (view, doc) = cx.editor.current_mut();
+        if let Some(last) = &doc.last_visual
+            && let Some(cursor) = last.cursor(&doc.text)
+        {
+            view.cursors = Cursors::single(0);
+            *view.cursors.primary_mut() = cursor;
             cx.editor.mode = Mode::Visual(last.kind);
         }
     }
@@ -183,16 +185,12 @@ fn toggle(editor: &mut Editor, kind: VisualKind) {
 /// `>` to its start and end, and clear the anchors.
 pub fn exit(editor: &mut Editor) {
     if let Mode::Visual(kind) = editor.mode {
-        let cursor = *editor.current().0.cursors.primary();
+        let (view, doc) = editor.current_mut();
+        let cursor = view.cursors.primary();
+        doc.last_visual = Some(LastVisual::new(kind, cursor, &doc.text));
         let anchor = cursor.anchor.unwrap_or(cursor.pos);
-        editor.last_visual = Some(LastVisual {
-            kind,
-            anchor,
-            head: cursor.pos,
-        });
-        let marks = &mut editor.current_mut().1.marks;
-        marks.insert('<', anchor.min(cursor.pos));
-        marks.insert('>', anchor.max(cursor.pos));
+        doc.marks.insert('<', anchor.min(cursor.pos));
+        doc.marks.insert('>', anchor.max(cursor.pos));
     }
     for cursor in editor.current_mut().0.cursors.iter_mut() {
         cursor.anchor = None;

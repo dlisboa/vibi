@@ -247,6 +247,18 @@ fn edit_bang_reloads() {
 }
 
 #[test]
+fn edit_bang_keeps_the_selection_for_gv() {
+    let dir = tmp("reload_gv");
+    let path = dir.join("a.txt");
+    fs::write(&path, "foo\nbar\nbaz\nqux\n").expect("write");
+    let mut h = open(&path);
+    h.keys("jV<Esc>:e!<CR>ixx<Esc>ugvd");
+    assert_eq!(h.text(), "foo\nbaz\nqux\n");
+    h.keys("ggVj<Esc>ggdd:e!<CR>gvd");
+    assert_eq!(h.text(), "bar\nbaz\nqux\n");
+}
+
+#[test]
 fn edit_directory_and_bad_utf8_are_errors() {
     let dir = tmp("errors");
     let mut h = Harness::new("|keep");

@@ -417,6 +417,19 @@ Char and line selections run the operator with `operators::run_operator`, so `d`
 the same rules as with a motion (for example, a linewise delete of the last line also deletes the
 line break before it). A block operator edits all spans in one changeset.
 
+### The last selection (`gv`)
+
+Code: `src/editor/last_visual.rs`.
+
+The end of a visual mode stores the selection of the primary cursor in `Document::last_visual`. Each
+buffer thus has its own. As in Vim, an end of the selection is a line and a column. The line follows
+the edits above it, and an undo restores it. The column does not change. If the line is now shorter,
+the end is at the end of the line. If all the lines of the selection are deleted and no line follows
+them, `gv` does nothing. `:e!` keeps the line numbers.
+
+The marks `<` and `>` are not a part of this. They are positions in the text, as the other marks
+(see §8).
+
 ### Block insert with several cursors
 
 Block `I` and `A` do not wait for `<Esc>` to copy the text, as Vim does. They put one cursor on each

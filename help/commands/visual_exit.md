@@ -3,4 +3,4 @@
 `<Esc>`
 
 Leave visual mode. The marks `<` and `>` keep the start and the end of the
-selection, for |gv| and the range `'<,'>`.
+selection, for the range `'<,'>`. |gv| selects the same text again.

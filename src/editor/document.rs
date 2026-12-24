@@ -28,6 +28,7 @@ use crate::editor::editorconfig;
 use crate::editor::git::{self, DiffKind};
 use crate::editor::inlay::VisualLine;
 use crate::editor::language;
+use crate::editor::last_visual::LastVisual;
 use crate::editor::lsp_state::{Diagnostic, DocLsp, InlayHint, LspChange};
 use crate::editor::recovery::Recovery;
 use crate::syntax::Syntax;
@@ -75,6 +76,8 @@ pub struct Document {
     /// `'` (before the last jump) and `.` (the last change). Every edit
     /// maps them, so they follow their text.
     pub marks: BTreeMap<char, usize>,
+    /// The last visual selection, for `gv`. Every edit maps it.
+    pub last_visual: Option<LastVisual>,
     /// Positions that commands follow through edits, for example the lines
     /// that `:g` marks. Every edit maps them, as it maps the marks.
     pub tracked: Vec<usize>,
@@ -143,6 +146,7 @@ impl Document {
             line_ending,
             mtime: None,
             marks: BTreeMap::new(),
+            last_visual: None,
             tracked: Vec::new(),
             change_log: Vec::new(),
             diagnostics: Vec::new(),
@@ -170,6 +174,9 @@ impl Document {
         let own_step = !self.history.is_open();
         if own_step {
             self.history.begin_step(cursors);
+        }
+        if let Some(last) = &mut self.last_visual {
+            last.note(&self.history);
         }
         let inverse = cs.invert(&self.text);
         if let Some(lsp) = &mut self.lsp {
@@ -213,11 +220,14 @@ impl Document {
         mapped
     }
 
-    /// Map the marks and tracked positions through `cs`, and log it for
-    /// the other views.
+    /// Map the marks, the last selection and the tracked positions through
+    /// `cs`, and log it for the other views.
     fn map_positions(&mut self, cs: &ChangeSet) {
         for pos in self.marks.values_mut().chain(self.tracked.iter_mut()) {
             *pos = cs.map_pos(*pos, Assoc::Before);
+        }
+        if let Some(last) = &mut self.last_visual {
+            last.map(cs);
         }
         for diag in &mut self.diagnostics {
             let start = cs.map_pos(diag.range.0, Assoc::After);
@@ -389,9 +399,15 @@ impl Document {
         &mut self,
         go: impl FnOnce(&mut History, &mut Rope) -> Option<(Cursors, Vec<ChangeSet>)>,
     ) -> Option<Cursors> {
+        if let Some(last) = &mut self.last_visual {
+            last.note(&self.history);
+        }
         let (cursors, applied) = go(&mut self.history, &mut self.text)?;
         for cs in &applied {
             self.map_positions(cs);
+        }
+        if let Some(last) = &mut self.last_visual {
+            last.restore(&self.history);
         }
         self.note_full_change();
         Some(cursors)
