@@ -85,13 +85,13 @@ fn start_screen_shows_over_the_empty_buffer_and_survives_a_colon() {
     h.app.editor.show_start_screen = true;
     h.app.render().expect("render");
     let screen = h.screen();
-    assert!(screen.contains("vibi 1.0.0"), "{screen}");
+    assert!(screen.contains("vibi 1.1.0"), "{screen}");
     assert_eq!(screen.lines().next().map(str::trim), Some("1"), "{screen}");
     assert!(screen.contains("\n~"), "tilde rows behind it: {screen}");
     h.keys(":");
-    assert!(h.screen().contains("vibi 1.0.0"), "`:` keeps the screen");
+    assert!(h.screen().contains("vibi 1.1.0"), "`:` keeps the screen");
     h.keys("<Esc>");
-    assert!(h.screen().contains("vibi 1.0.0"));
+    assert!(h.screen().contains("vibi 1.1.0"));
     h.keys("ia<Esc>");
-    assert!(!h.screen().contains("vibi 1.0.0"), "an edit removes it");
+    assert!(!h.screen().contains("vibi 1.1.0"), "an edit removes it");
 }

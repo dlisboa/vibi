@@ -123,7 +123,7 @@ cargo xtask check   # format check, clippy -D warnings, all tests, docs up to da
 
 ## Status
 
-**v1.0.0.** The full vi command set, ex commands and windows, surround, multiple cursors, the LSP
+**v1.1.0.** The full vi command set, ex commands and windows, surround, multiple cursors, the LSP
 client, tree-sitter highlighting, pickers, themes and the which-key popup are in. Known limits
 are in [docs/known-issues.md](docs/known-issues.md), and the numbers are in
 [docs/benchmarks.md](docs/benchmarks.md).

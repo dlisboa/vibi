@@ -4,7 +4,7 @@ cursor: Some((4, 0)) Block
 ~
 ~
 ~
-~                          vibi 1.0.0
+~                          vibi 1.1.0
 ~
 ~                <Space>f  Find files
 ~                <Space>/  Search across files
