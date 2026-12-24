@@ -285,7 +285,8 @@ The examples use `abc def` with the cursor on `b`:
 `s` is not the vi substitute key. It is the surround operator (`saw)`, see [surround.md](surround.md)); use `cl` to substitute.
 
 Other edit commands: `r{c}` (replace count chars, fails if the line is too short), `p` and `P`
-(paste after or before; whole lines go below or above the line), `J` (join with one space; no
+(paste after or before; whole lines go below or above the line; after a paste of chars, the cursor
+is on the last char, or on the first one if the text has a line break), `J` (join with one space; no
 space before `)`, after a space, or if one of the two lines is empty), `u` and `<C-r>` (undo and redo, with a
 count).
 
@@ -637,6 +638,7 @@ Code: `src/editor/marks.rs`.
 
 | Edit | The mark |
 |---|---|
+| `:e!` reads the file again | keeps its line number and column |
 | lines are added or deleted above (`O`, `P`, `dd`) | moves with its line |
 | its line is moved (`:m`) | moves with its line |
 | its text is replaced by a text of the same length (`VjU`, `r`, `~`) | keeps its place |

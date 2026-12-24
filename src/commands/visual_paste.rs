@@ -16,7 +16,7 @@
 
 use ropey::Rope;
 
-use super::edit::paste_lines_edit;
+use super::edit::{cursor_after_chars, paste_lines_edit};
 use super::first_non_blank_at;
 use super::operators::{place_cursors, yank_ranges};
 use super::visual::{block_yank, exit, selected_rows, selection_ranges, set_cursor};
@@ -50,7 +50,7 @@ command!(
 );
 
 /// Replace each range of chars or lines with `count` copies of the yank.
-/// The cursors go to the last new char, or to the first new line.
+/// The cursors go as after `p`, or to the first new line.
 fn paste_over(editor: &mut Editor, ranges: &OpRanges, yank: &Yank, count: usize) {
     let (view, doc) = editor.current_mut();
     let old = yank_ranges(&doc.text, &ranges.list);
@@ -84,8 +84,8 @@ fn new_text(text: &Rope, range: OpRange, s: &str, linewise: bool, count: usize) 
     }
     if !range.linewise {
         let new = s.repeat(count);
-        let last = new.chars().count().saturating_sub(1);
-        return (new, last);
+        let offset = cursor_after_chars(&new);
+        return (new, offset);
     }
     let line_break = if linewise { "" } else { "\n" };
     let mut new = format!("{s}{line_break}").repeat(count);

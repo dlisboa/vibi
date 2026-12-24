@@ -245,3 +245,16 @@ fn j_on_an_empty_line_adds_no_space() {
     case("|\n  foo", "J", "|foo");
     case("a\n|\nfoo", "J", "a\n|foo");
 }
+
+#[test]
+fn a_paste_of_chars_on_several_lines_puts_the_cursor_on_the_first() {
+    case("|ab\ncd\nef\n", "vjyGp", "ab\ncd\ne|ab\ncf\n");
+    case("|ab\ncd\nef\n", "vjyGP", "ab\ncd\n|ab\ncef\n");
+    case("|ab\ncd\nef\n", "vjyG2p", "ab\ncd\ne|ab\ncab\ncf\n");
+    case("|abc\n", "vly$p", "abca|b\n");
+}
+
+#[test]
+fn a_visual_paste_of_chars_on_several_lines_puts_the_cursor_on_the_first() {
+    case("|ab\ncd\nef\n", "vjyGvp", "ab\ncd\n|ab\ncf\n");
+}

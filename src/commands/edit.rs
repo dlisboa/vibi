@@ -449,8 +449,8 @@ fn paste_each(
 }
 
 /// The edit that pastes `s` at `pos` (`p` if `after`, else `P`), and the
-/// offset of the cursor after it from the start of the edit: the last
-/// pasted char, or the start of a linewise paste.
+/// offset of the cursor after it from the start of the edit: the start of a
+/// linewise paste, else `cursor_after_chars`.
 fn paste_edit(
     text: &ropey::Rope,
     pos: usize,
@@ -464,5 +464,14 @@ fn paste_edit(
     let line = visible_line(text, pos);
     let step = usize::from(after && line_len_no_eol(text, line) > 0);
     let at = (pos + step).min(line_end_char(text, line));
-    (Edit::insert(at, s), s.chars().count().saturating_sub(1))
+    (Edit::insert(at, s), cursor_after_chars(s))
+}
+
+/// Where the cursor goes in the pasted chars `s`: the last char, or the
+/// first one if `s` has a line break, as in vi.
+pub(super) fn cursor_after_chars(s: &str) -> usize {
+    if s.contains('\n') {
+        return 0;
+    }
+    s.chars().count().saturating_sub(1)
 }
