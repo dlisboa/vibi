@@ -14,8 +14,8 @@
 use ropey::Rope;
 
 use super::App;
-use super::lsp::encoding;
-use super::lsp_edits::{apply_text_edits, apply_workspace_edit};
+
+use super::lsp_edits::{apply_completion, apply_text_edits, apply_workspace_edit};
 use crate::commands::lsp::jump_to_item;
 use crate::commands::operators::{reflow_range, reindent_lines};
 use crate::core::chars::is_word;
@@ -116,7 +116,7 @@ impl<B: Backend> App<B> {
         let state = doc.lsp.as_ref().filter(|s| s.version > 0)?;
         let server = ServerId(state.server);
         let uri = lsp.open.get(&doc.id)?.1.clone();
-        let enc = encoding(&lsp.registry, server);
+        let enc = lsp.registry.encoding(server);
         let pos = view.cursors.primary().pos.min(doc.text.len_chars());
         Some(Target {
             server,
@@ -313,6 +313,13 @@ impl<B: Backend> App<B> {
         ("textDocument/formatting", params)
     }
 
+    /// The position encoding of `server`.
+    fn encoding(&self, server: ServerId) -> Encoding {
+        self.lsp
+            .as_ref()
+            .map_or_default(|l| l.registry.encoding(server))
+    }
+
     /// Act on the reply to a request of kind `pending.kind`.
     pub(super) fn on_reply(
         &mut self,
@@ -334,10 +341,7 @@ impl<B: Backend> App<B> {
                 return self.editor.set_error(format!("Language server: {message}"));
             }
         };
-        let enc = self
-            .lsp
-            .as_ref()
-            .map_or_else(Encoding::default, |l| encoding(&l.registry, server));
+        let enc = self.encoding(server);
         match pending.kind {
             RequestKind::Goto(goto) => self.on_locations(&result, enc, goto.noun()),
             RequestKind::References => self.on_locations(&result, enc, "reference"),
@@ -463,10 +467,7 @@ impl<B: Backend> App<B> {
 
     /// Apply the edit of a code action, then run its command.
     fn run_code_action(&mut self, server: ServerId, action: &Json) {
-        let enc = self
-            .lsp
-            .as_ref()
-            .map_or_else(Encoding::default, |l| encoding(&l.registry, server));
+        let enc = self.encoding(server);
         if let Some(edit) = action.get("edit") {
             self.on_workspace_edit(edit, enc);
         }
@@ -543,11 +544,8 @@ impl<B: Backend> App<B> {
         let Some(item) = session.items.get(index) else {
             return;
         };
-        let enc = self
-            .lsp
-            .as_ref()
-            .map_or_else(Encoding::default, |l| encoding(&l.registry, session.server));
-        super::lsp_edits::apply_completion(&mut self.editor, item, enc);
+        let enc = self.encoding(session.server);
+        apply_completion(&mut self.editor, item, enc);
     }
 
     fn on_signature(&mut self, result: &Json) {

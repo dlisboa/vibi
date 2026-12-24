@@ -180,6 +180,11 @@ impl Registry {
         self.servers.iter_mut().find(|s| s.id == id)
     }
 
+    /// The position encoding of server `id`.
+    pub fn encoding(&self, id: ServerId) -> Encoding {
+        self.server(id).map_or_default(|s| s.encoding)
+    }
+
     /// All servers, also the stopped ones.
     pub fn servers(&self) -> &[Server] {
         &self.servers

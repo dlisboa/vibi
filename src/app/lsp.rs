@@ -191,7 +191,7 @@ impl<B: Backend> App<B> {
         else {
             return;
         };
-        let enc = encoding(&lsp.registry, id);
+        let enc = lsp.registry.encoding(id);
         if let Some(doc) = self.editor.docs.get_mut(&doc_id) {
             doc.diagnostics = diagnostics_from(params, &doc.text, enc);
         }
@@ -343,13 +343,6 @@ fn close_doc(lsp: &mut LspState, id: DocId) {
             obj! { "textDocument" => doc_id(&uri) },
         );
     }
-}
-
-/// The position encoding of server `id`.
-pub fn encoding(registry: &Registry, id: ServerId) -> Encoding {
-    registry
-        .server(id)
-        .map_or_else(Encoding::default, |s| s.encoding)
 }
 
 /// Sync one document. See the module doc.

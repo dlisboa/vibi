@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, Instant};
 
 use super::App;
-use super::lsp::encoding;
+
 use super::lsp_features::{PendingRequest, RequestKind};
 use crate::core::position::last_line;
 use crate::editor::document::DocId;
@@ -216,7 +216,7 @@ impl<B: Backend> App<B> {
     fn send_inlay_hint_request(&mut self, doc_id: DocId, key: InlayKey) {
         let Some((server, uri, enc)) = self.lsp.as_ref().and_then(|lsp| {
             let (server, uri) = lsp.open.get(&doc_id)?;
-            Some((*server, uri.clone(), encoding(&lsp.registry, *server)))
+            Some((*server, uri.clone(), lsp.registry.encoding(*server)))
         }) else {
             return;
         };
