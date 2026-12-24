@@ -174,8 +174,8 @@ with the name `x` if the line is blank, and parses the copy from the old tree. I
 layer at the cursor. The document does not change. If the answer is column 0 and no multi-line
 statement ends there, vibi uses the bracket rules: the text can be an indented fragment.
 
-To add a language, write its query, add it to `languages::indent_source` and add a test to
-`tests/syntax_indent.rs`.
+To add a language, write its query, add it as `indents` to the entry of the language in
+`languages::LANGUAGES` and add a test to `tests/syntax_indent.rs`.
 
 ## Set the filetype
 
