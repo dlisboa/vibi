@@ -72,6 +72,19 @@ fn multi_dd_adjacent_lines() {
 }
 
 #[test]
+fn multi_dd_of_the_last_lines_without_a_final_line_break() {
+    assert_eq!(markup_after("a\n|b\n|c", "dd"), "|a");
+    assert_eq!(markup_after("a\n|b\n|c", "Vd"), "|a");
+    assert_eq!(markup_after("|a\n|b\n|c", "dd"), "|");
+    assert_eq!(markup_after("|a\nb\n|c\n|d", "dd"), "|b");
+    assert_eq!(markup_after("a\n|b\nc\n|d", "dd"), "a\n|c");
+    assert_eq!(markup_after("a\n|b\nc\n|d\ne", "dj"), "|a");
+    assert_eq!(markup_after("|日\n|e\u{301}", "dd"), "|");
+    assert_eq!(text_after("a\n|b\n|c", "ddu"), "a\nb\nc");
+    assert_eq!(text_after("a\n|b\n|c", "ddp"), "a\nb\nc");
+}
+
+#[test]
 fn multi_undo_is_one_step() {
     assert_eq!(text_after("|a b\n|c d", "dwu"), "a b\nc d");
 }

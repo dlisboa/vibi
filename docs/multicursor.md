@@ -46,6 +46,8 @@ cursors        ranges                      one changeset           cursors after
 - One cursor is a list of one range. The code is the same for one and for several ranges. The module
   doc of `operators.rs` lists the few differences.
 - `OpRanges::without_overlaps` sorts the ranges and drops a range that overlaps the range before it.
+- `d` joins whole lines that touch into one edit (`delete_edits`). A delete of the last line also
+  deletes the line break before it, and that line break can be in the range of the cursor above.
 - `!` (filter) and `gq` act on the primary range only. A shell command per cursor is not useful.
 - Visual `d c y ~ u U` use the selection of each cursor (`visual::selection_ranges`). Block
   selections keep their own path (`block_operator`).

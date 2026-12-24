@@ -210,11 +210,7 @@ fn clamped_starts(text: &Rope, ranges: &OpRanges) -> Vec<usize> {
 /// `d`: delete the ranges.
 fn delete(editor: &mut Editor, ranges: &OpRanges) {
     let (view, doc) = editor.current_mut();
-    let edits: Vec<Edit> = ranges
-        .list
-        .iter()
-        .map(|r| delete_edit(&doc.text, *r))
-        .collect();
+    let edits = delete_edits(&doc.text, &ranges.list);
     let starts = doc.apply_edits_and_map(edits, &mut view.cursors, &ranges.starts());
     let cursor_of = |(range, &start): (&OpRange, &usize)| {
         if range.linewise {
@@ -225,6 +221,18 @@ fn delete(editor: &mut Editor, ranges: &OpRanges) {
     };
     let positions: Vec<usize> = ranges.list.iter().zip(&starts).map(cursor_of).collect();
     place_cursors(view, &positions, ranges.primary);
+}
+
+/// The edits of `d`. Whole lines that touch are one edit: the line break
+/// that `delete_edit` adds before the last line can be in the range before.
+fn delete_edits(text: &Rope, ranges: &[OpRange]) -> Vec<Edit> {
+    ranges
+        .chunk_by(|a, b| a.linewise && b.linewise && a.end == b.start)
+        .map(|run| {
+            let end = run[run.len() - 1].end;
+            delete_edit(text, OpRange { end, ..run[0] })
+        })
+        .collect()
 }
 
 /// The edit of `d`. A linewise delete of the last line also deletes the
