@@ -547,7 +547,10 @@ impl Editor {
         if let Some(id) = self
             .docs
             .values()
-            .find(|d| d.path.as_deref() == Some(path))
+            .find(|d| {
+                let own = d.path.as_deref();
+                own.is_some_and(|own| arglist::same_file(own, path))
+            })
             .map(|d| d.id)
         {
             self.show_doc(id);

@@ -560,7 +560,7 @@ impl Document {
             .map(Path::to_path_buf)
             .or_else(|| self.path.clone())
             .ok_or("E32: No file name")?;
-        let own_file = self.path.as_deref() == Some(target.as_path());
+        let own_file = self.is_own_file(&target);
         if own_file && !force && self.changed_on_disk(&target) {
             return Err(
                 "WARNING: The file has been changed since reading it!!! (add ! to override)"
@@ -604,7 +604,7 @@ impl Document {
                 self.editorconfig = ec.clone();
             }
         }
-        if self.path.as_deref() == Some(target) {
+        if self.is_own_file(target) {
             if ec.trim_trailing_whitespace == Some(true) {
                 self.trim_trailing_in_place(cursors);
             }
@@ -619,6 +619,12 @@ impl Document {
             self.refresh_git_branch();
             self.refresh_diff();
         }
+    }
+
+    /// True if `path` names the file of this buffer, relative or not.
+    fn is_own_file(&self, path: &Path) -> bool {
+        let own = self.path.as_deref();
+        own.is_some_and(|own| super::arglist::same_file(own, path))
     }
 
     fn trim_trailing_in_place(&mut self, cursors: Option<&mut Cursors>) {

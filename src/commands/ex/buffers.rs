@@ -211,8 +211,10 @@ fn cd(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
         "" => PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/".to_string())),
         arg => PathBuf::from(arg),
     };
+    let before = std::env::current_dir().map_err(|e| e.to_string())?;
     std::env::set_current_dir(&target)
         .map_err(|e| format!("E344: Can't find directory {}: {e}", target.display()))?;
+    editor.anchor_paths(&before);
     pwd(editor, args)
 }
 
