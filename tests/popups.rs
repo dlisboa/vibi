@@ -95,9 +95,7 @@ fn menu_scrolls_draws_scrollbar_and_doc_panel() {
         })
         .collect();
     let mut menu = Menu::new(items).with_max_rows(4);
-    for _ in 0..6 {
-        menu.select_next();
-    }
+    menu.set_selected(6);
     let screen = Rect::new(0, 0, 72, 16);
     let mut surface = Surface::new(screen);
     let theme = themes::dark();

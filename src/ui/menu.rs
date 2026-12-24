@@ -103,8 +103,6 @@ pub trait MenuItem: std::fmt::Debug {
 pub struct Menu<T: MenuItem> {
     items: Vec<T>,
     selected: usize,
-    scroll: usize,
-    title: String,
     max_rows: usize,
 }
 
@@ -114,17 +112,8 @@ impl<T: MenuItem> Menu<T> {
         Self {
             items,
             selected: 0,
-            scroll: 0,
-            title: String::new(),
             max_rows: DEFAULT_MAX_ROWS,
         }
-    }
-
-    /// Set the title shown in the top border.
-    #[must_use]
-    pub fn with_title(mut self, title: impl Into<String>) -> Self {
-        self.title = title.into();
-        self
     }
 
     /// Set the maximum number of visible item rows.
@@ -134,49 +123,14 @@ impl<T: MenuItem> Menu<T> {
         self
     }
 
-    /// The index of the selected item.
-    pub fn selected(&self) -> usize {
-        self.selected
-    }
-
-    /// Set the selected item index and keep it inside the visible window.
+    /// Select the item at `index`, or the last item.
     pub fn set_selected(&mut self, index: usize) {
-        if self.items.is_empty() {
-            self.selected = 0;
-            self.scroll = 0;
-            return;
-        }
-        self.selected = index.min(self.items.len() - 1);
-        self.keep_selected_visible(self.max_rows);
-    }
-
-    /// Move selection to the next item, wrapping around.
-    pub fn select_next(&mut self) {
-        if !self.items.is_empty() {
-            self.set_selected((self.selected + 1) % self.items.len());
-        }
-    }
-
-    /// Move selection to the previous item, wrapping around.
-    pub fn select_prev(&mut self) {
-        if !self.items.is_empty() {
-            let n = self.items.len();
-            self.set_selected((self.selected + n - 1) % n);
-        }
+        self.selected = index.min(self.items.len().saturating_sub(1));
     }
 
     /// The currently selected item, if any.
     pub fn selected_item(&self) -> Option<&T> {
         self.items.get(self.selected)
-    }
-
-    fn keep_selected_visible(&mut self, visible_rows: usize) {
-        let vis = visible_rows.max(1);
-        if self.selected < self.scroll {
-            self.scroll = self.selected;
-        } else if self.selected >= self.scroll + vis {
-            self.scroll = self.selected + 1 - vis;
-        }
     }
 
     /// Draw the menu at `anchor` inside `screen`, plus the doc panel if present.
@@ -185,12 +139,12 @@ impl<T: MenuItem> Menu<T> {
             return;
         }
         let rect = self.box_rect(anchor, screen);
-        let inner = draw_box(surface, rect, &self.title, theme.popup_border, theme.popup);
+        let inner = draw_box(surface, rect, "", theme.popup_border, theme.popup);
         if inner.is_empty() {
             return;
         }
         let vis = usize::from(inner.h);
-        let scroll = clamp_scroll(self.scroll, self.selected, self.items.len(), vis);
+        let scroll = clamp_scroll(0, self.selected, self.items.len(), vis);
         let has_bar = self.items.len() > vis && inner.w > 2;
         let row_w = inner.w - u16::from(has_bar);
         self.draw_rows(
@@ -218,13 +172,8 @@ impl<T: MenuItem> Menu<T> {
             .map(|i| i.label().width())
             .max()
             .unwrap_or(1);
-        let title_w = if self.title.is_empty() {
-            0
-        } else {
-            self.title.chars().count() + 4
-        };
         let content_w = label_w + 2 + usize::from(needs_bar);
-        let w = u16::try_from(content_w.max(title_w) + 2).unwrap_or(u16::MAX);
+        let w = u16::try_from(content_w + 2).unwrap_or(u16::MAX);
         let h = u16::try_from(rows + 2).unwrap_or(u16::MAX);
         place(anchor, w, h, screen)
     }
@@ -353,25 +302,6 @@ fn wrap_doc(text: &str, width: usize) -> Vec<String> {
         }
     }
     out
-}
-
-/// A plain menu item with text and optional doc.
-#[derive(Debug, Clone)]
-pub struct SimpleItem {
-    /// Display text.
-    pub text: String,
-    /// Optional documentation.
-    pub doc: Option<String>,
-}
-
-impl MenuItem for SimpleItem {
-    fn label(&self) -> Line {
-        Line::plain(&self.text)
-    }
-
-    fn doc(&self) -> Option<String> {
-        self.doc.clone()
-    }
 }
 
 /// One LSP completion entry with optional kind badge, detail and documentation.

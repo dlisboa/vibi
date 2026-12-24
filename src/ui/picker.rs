@@ -110,7 +110,6 @@ pub struct Picker<T: PickerItem> {
     query: String,
     matches: Matches,
     selected: usize,
-    scroll: usize,
     /// Columns that the list is scrolled to the right (`<Right>`).
     hscroll: usize,
     /// The width of the list the last time it was drawn, to limit `hscroll`.
@@ -132,7 +131,6 @@ impl<T: PickerItem> Picker<T> {
             query: String::new(),
             matches,
             selected: 0,
-            scroll: 0,
             hscroll: 0,
             list_width: Cell::new(0),
             preview: true,
@@ -205,7 +203,6 @@ impl<T: PickerItem> Picker<T> {
 
     fn reset_view(&mut self) {
         self.selected = 0;
-        self.scroll = 0;
         self.hscroll = 0;
     }
 
@@ -297,7 +294,7 @@ impl<T: PickerItem> Picker<T> {
             return;
         }
         let rows = self.matches.rows();
-        let scroll = keep_visible(self.scroll, self.selected, rows.len(), vis);
+        let scroll = keep_visible(0, self.selected, rows.len(), vis);
         let has_bar = rows.len() > vis && area.w > 2;
         let list_w = area.w - u16::from(has_bar);
         self.list_width.set(list_w);
