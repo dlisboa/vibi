@@ -135,6 +135,7 @@ fn edit(files: &Files) -> Result<(), String> {
     let mut editor = Editor::new(Config::load());
     editor.recovery_dir = vibi::editor::recovery::default_dir();
     editor.use_recent_store(vibi::editor::recent::default_store());
+    editor.registers.system_clipboard = true;
     vibi::app::run_in_terminal(open_files(editor, files)).map_err(|e| e.to_string())
 }
 

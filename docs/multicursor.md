@@ -62,6 +62,8 @@ cursors        ranges                      one changeset           cursors after
   too: there, a cursor has one range per line.
 - `r` and `~` follow the same rule with a count: `edit_each` drops an edit that overlaps the edit
   before it.
+- Visual `>` `<` `=` and `J` take the whole lines of each selection. Selections that share a line
+  become one range (`OpRanges::merged_lines`). `gq` takes the primary range only.
 - `J` joins at each cursor, top down, in one step. Cursors on lines that an earlier join already
   took are dropped.
 

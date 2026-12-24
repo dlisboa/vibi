@@ -166,3 +166,19 @@ fn the_cursor_of_another_window_stays_at_its_text() {
         "ab\nef\ngh\ncQd\n",
     );
 }
+
+#[test]
+fn a_reload_keeps_the_marks() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/test-tmp/marks-reload");
+    std::fs::create_dir_all(&dir).expect("create dir");
+    let file = dir.join("f.txt");
+    std::fs::write(&file, "one\ntwo\nthree\n").expect("write file");
+    let mut h = Harness::new("");
+    h.keys(&format!(":e {}<CR>jlmagg:e!<CR>`a", file.display()));
+    assert_eq!(h.markup(), "one\nt|wo\nthree\n");
+    // A mark below the end of the new text goes to its last line.
+    h.keys("Gmbgg");
+    std::fs::write(&file, "uno\n").expect("write file");
+    h.keys(":e!<CR>`b");
+    assert_eq!(h.markup(), "|uno\n");
+}

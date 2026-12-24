@@ -285,3 +285,25 @@ fn visual_selection_screen() {
     assert_eq!(cell(6, 1), theme_bg);
     assert_ne!(cell(4, 1), theme_bg);
 }
+
+#[test]
+fn a_selection_takes_the_whole_grapheme_cluster() {
+    for (keys, after) in [
+        ("vd", "xy"),
+        ("<C-v>d", "xy"),
+        ("vrz", "zxy"),
+        ("vyP", "e\u{301}e\u{301}xy"),
+    ] {
+        let mut h = Harness::new("|e\u{301}xy");
+        h.keys(keys);
+        assert_eq!(h.text(), after, "{keys}");
+    }
+}
+
+#[test]
+fn a_block_yank_keeps_the_lines_with_no_text_in_the_block() {
+    let mut h = Harness::new("|abc\n\nabc\n");
+    h.keys("<C-v>jjy");
+    let yank = h.app.editor.registers.get(None).expect("a yank");
+    assert_eq!(yank.text, "a\n\na");
+}

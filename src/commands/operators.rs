@@ -26,6 +26,7 @@ use super::Operator;
 use crate::core::case::{Case, change_case};
 use crate::core::changeset::{Assoc, ChangeSet, Edit};
 use crate::core::cursor::{Cursor, Cursors};
+use crate::core::grapheme::next_grapheme;
 use crate::core::indent::{IndentOp, indent_edit};
 use crate::core::motion::{Motion, MotionCtx, apply_motion};
 use crate::core::op_range::{OpRange, OpRanges, change_word_range, motion_range};
@@ -74,10 +75,10 @@ fn range_for(
         Motion::WordStart { big } if op == Operator::Change && on_word(text, cursor.pos) => {
             change_word_range(text, cursor, big, count, ctx)?
         }
-        _ => {
-            let result = apply_motion(text, cursor, motion, count, ctx)?;
-            motion_range(text, cursor.pos, motion, &result)?
-        }
+        _ => match apply_motion(text, cursor, motion, count, ctx) {
+            Some(result) => motion_range(text, cursor.pos, motion, &result)?,
+            None => last_char_range(text, cursor.pos, motion)?,
+        },
     };
     let whole_lines = matches!(
         op,
@@ -91,6 +92,20 @@ fn range_for(
         linewise: range.linewise || whole_lines,
         ..range
     })
+}
+
+/// The range of `e` or `E` that cannot move because no word follows: the
+/// char at `pos`, as vi does for `de`. `None` for another motion, or with
+/// no char at `pos`.
+fn last_char_range(text: &Rope, pos: usize, motion: Motion) -> Option<OpRange> {
+    let word_end = matches!(motion, Motion::WordEnd { .. });
+    let on_char = text.get_char(pos).is_some_and(|c| c != '\n');
+    if !word_end || !on_char {
+        return None;
+    }
+    let end = next_grapheme(text, pos);
+    let at_end = text.slice(end..).chars().all(char::is_whitespace);
+    at_end.then(|| OpRange::chars(pos, end))
 }
 
 /// True if the char at `pos` is not white space: there, `cw` acts like `ce`.
@@ -119,15 +134,23 @@ pub fn operate_object(
 }
 
 /// Run `op` on `count` whole lines from the line of each cursor (`dd`,
-/// `3yy`).
+/// `3yy`). A count of 2 or more fails on the last line, as in vi.
 pub fn operate_lines(editor: &mut Editor, op: Operator, count: Option<usize>) {
     let (view, doc) = editor.current();
     let text = &doc.text;
+    let count = count.unwrap_or(1);
     let ranges = OpRanges::of_cursors(&view.cursors, |cursor| {
         let line = visible_line(text, cursor.pos);
-        let last = line.saturating_add(count.unwrap_or(1) - 1);
-        Some(OpRange::whole_lines(text, line, last.min(last_line(text))))
+        if count > 1 && line == last_line(text) {
+            return None;
+        }
+        let last = line.saturating_add(count - 1).min(last_line(text));
+        Some(OpRange::whole_lines(text, line, last))
     });
+    if ranges.list.is_empty() {
+        editor.failed = true;
+        return;
+    }
     run_operator(editor, op, ranges);
 }
 

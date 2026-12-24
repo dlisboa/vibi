@@ -547,7 +547,10 @@ impl Editor {
         if let Some(id) = self
             .docs
             .values()
-            .find(|d| d.path.as_deref() == Some(path))
+            .find(|d| {
+                let own = d.path.as_deref();
+                own.is_some_and(|own| arglist::same_file(own, path))
+            })
             .map(|d| d.id)
         {
             self.show_doc(id);
@@ -619,6 +622,9 @@ impl Editor {
             let last = d.last_visual.as_ref()?;
             Some(last.reloaded(&d.text, &doc.text))
         });
+        if let Some(old) = old.as_ref() {
+            doc.marks = old.marks.reloaded(&old.text, &doc.text);
+        }
         let changed = old.as_ref().map(|d| d.language()) != Some(doc.language());
         doc.root = old.as_ref().and_then(|d| d.root.clone());
         // A buffer that is not modifiable for a reason other than the

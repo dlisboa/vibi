@@ -46,13 +46,14 @@ fn mb(bytes: u64) -> f64 {
 /// The median time from spawn to the end of the first synchronized frame.
 fn median_startup(binary: &Path, file: &Path) -> Result<Duration, String> {
     let mut times = Vec::new();
+    let home = crate::pty_home();
     for _ in 0..RUNS {
         let start = Instant::now();
         let mut pty = Pty::spawn(
             binary,
             &[file.to_str().unwrap_or("")],
             (80, 24),
-            &[("VIBI_BACKGROUND", "1a1b26")],
+            &[("HOME", home.as_str()), ("VIBI_BACKGROUND", "1a1b26")],
         )
         .map_err(|e| e.to_string())?;
         let mut out = Vec::new();

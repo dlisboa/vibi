@@ -12,9 +12,10 @@
 //! lines of `core::selection::block_rows`.
 
 use ropey::Rope;
+use unicode_segmentation::UnicodeSegmentation;
 
 use super::Operator;
-use super::edit::join;
+use super::edit::join_blocks;
 use super::insert::begin_insert;
 use super::operators::run_operator;
 use crate::command;
@@ -118,11 +119,16 @@ command!(
 );
 
 command!(visual_join, "Join the selected lines", |cx| {
-    if let Some(range) = take_lines(cx.editor) {
-        let text = &cx.editor.current().1.text;
-        let lines = range.lines(text);
-        set_cursor(cx.editor, text.line_to_char(*lines.start()));
-        join(cx.editor, lines.count(), false);
+    let ranges = take_lines(cx.editor);
+    let text = &cx.editor.current().1.text;
+    // One line also joins with the line below.
+    let blocks = ranges.list.iter().map(|range| {
+        let (first, last) = range.lines(text).into_inner();
+        (first, (last - first).max(1))
+    });
+    let blocks: Vec<(usize, usize)> = blocks.collect();
+    if !blocks.is_empty() {
+        join_blocks(cx.editor, &blocks, false);
     }
 });
 
@@ -206,16 +212,34 @@ pub(super) fn selected_rows(editor: &Editor) -> Vec<Span> {
     block_rows(&doc.text, view.cursors.primary(), editor.doc_tab_width(doc))
 }
 
-/// The lines from the first to the last span of the primary selection, as
-/// one range. Then leave visual mode.
-fn take_lines(editor: &mut Editor) -> Option<OpRange> {
-    let (_, spans) = take_selection(editor);
-    let start = spans.first()?.start;
-    Some(OpRange {
-        start,
-        end: spans.last()?.end.max(start + 1),
-        linewise: true,
-    })
+/// The whole lines of the selections, as one range for each group of
+/// selections that share lines. A block has only the primary cursor. Then
+/// leave visual mode.
+fn take_lines(editor: &mut Editor) -> OpRanges {
+    let kind = visual_kind(editor);
+    let (view, doc) = editor.current();
+    let tab = editor.doc_tab_width(doc);
+    let lines_of = |cursor: &Cursor| {
+        let spans = selection_spans(&doc.text, cursor, kind, tab);
+        let (start, end) = (spans.first()?.start, spans.last()?.end);
+        Some(OpRange {
+            start,
+            end: end.max(start + 1),
+            linewise: true,
+        })
+    };
+    let ranges = if kind == VisualKind::Block {
+        let primary = lines_of(view.cursors.primary());
+        OpRanges {
+            list: primary.into_iter().collect(),
+            primary: 0,
+        }
+    } else {
+        OpRanges::of_cursors(&view.cursors, lines_of)
+    };
+    let ranges = ranges.merged_lines(&doc.text);
+    exit(editor);
+    ranges
 }
 
 /// The range of an operator for one span of a selection.
@@ -253,8 +277,9 @@ pub(super) fn selection_ranges(editor: &Editor) -> OpRanges {
 
 /// An operator that always acts on whole lines (`>`, `<`, `=`, `gq`).
 fn lines_operator(editor: &mut Editor, op: Operator) {
-    if let Some(range) = take_lines(editor) {
-        run_operator(editor, op, OpRanges::single(range));
+    let ranges = take_lines(editor);
+    if !ranges.list.is_empty() {
+        run_operator(editor, op, ranges);
     }
 }
 
@@ -302,15 +327,20 @@ fn change_block(editor: &mut Editor, rows: &[Span]) {
     doc.history.end_step(&view.cursors);
 }
 
-/// The text of the block `rows` as a yank: one line per row that has text.
-/// `None` if no row has text.
+/// The text of the block `rows` as a yank: one line for each line from the
+/// first to the last row, empty if the block has no text there. `None` if no
+/// row has text.
 pub(super) fn block_yank(text: &Rope, rows: &[Span]) -> Option<Yank> {
-    let lines: Vec<String> = rows
-        .iter()
-        .filter(|row| !row.is_empty())
-        .map(|row| text.slice(row.start..row.end).to_string())
-        .collect();
-    (!lines.is_empty()).then(|| Yank::new(lines.join("\n"), false))
+    if rows.iter().all(|row| row.is_empty()) {
+        return None;
+    }
+    let line_of = |row: &Span| text.char_to_line(row.start);
+    let first = line_of(rows.first()?);
+    let mut lines = vec![String::new(); line_of(rows.last()?) - first + 1];
+    for row in rows {
+        lines[line_of(row) - first] = text.slice(row.start..row.end).to_string();
+    }
+    Some(Yank::new(lines.join("\n"), false))
 }
 
 /// Replace the text of each span with `f(old)` (`None` deletes), as one
@@ -350,7 +380,11 @@ fn replace_chars(editor: &mut Editor, c: char) {
         (spans.collect(), ranges.primary)
     };
     let mut starts = edit_spans(editor, &spans, |old| {
-        Some(old.chars().map(|o| if o == '\n' { o } else { c }).collect())
+        let new = old.graphemes(true).map(|g| match g {
+            "\n" | "\r\n" => g.to_string(),
+            _ => c.to_string(),
+        });
+        Some(new.collect())
     });
     if block {
         starts.truncate(1);

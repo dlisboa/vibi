@@ -98,6 +98,7 @@ impl View {
         self.scroll_vertical(line, usize::from(area.h), opts.scrolloff, last_line(text));
         if opts.soft_wrap {
             self.left_col = 0;
+            self.scroll_wrapped(doc, opts, show_hints);
         } else {
             let col = doc
                 .visual_line(line, opts, show_hints)
@@ -152,6 +153,32 @@ impl View {
             self.top_line = line + so + 1 - height;
         }
         self.top_line = self.top_line.min(last);
+    }
+
+    /// With soft wrap, a line can use several rows. Scroll down until the
+    /// row of the cursor is in the view, with `scrolloff` rows below it
+    /// where the file has them. A cursor past the last row of a line that
+    /// is taller than the view stays off the screen.
+    fn scroll_wrapped(&mut self, doc: &Document, opts: &Options, show_hints: bool) {
+        let area = self.text_area();
+        let gutter = Self::gutter_width_for(doc, opts);
+        let (width, height) = (area.w.saturating_sub(gutter), usize::from(area.h));
+        if width == 0 || height == 0 {
+            return;
+        }
+        let width = usize::from(width);
+        let at = char_to_pos(&doc.text, self.cursors.primary().pos);
+        let visual = |line| doc.visual_line(line, opts, show_hints);
+        let rows = |line| visual(line).rows(width);
+        let row = (visual(at.line).col_of(at.col) / width).min(rows(at.line) - 1);
+        let so = limit_scrolloff(opts.scrolloff, height);
+        let after = at.line + 1..=(at.line + so).min(last_line(&doc.text));
+        let below = (rows(at.line) - 1 - row + after.map(rows).sum::<usize>()).min(so);
+        let mut above: usize = (self.top_line..at.line).map(rows).sum();
+        while self.top_line < at.line && above + row + 1 + below > height {
+            above -= rows(self.top_line);
+            self.top_line += 1;
+        }
     }
 
     fn scroll_horizontal(&mut self, col: usize, width: usize) {

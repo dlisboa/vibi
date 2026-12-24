@@ -269,6 +269,8 @@ The examples use `abc def` with the cursor on `b`:
 | Exclusive end at column 0 | For other exclusive motions, an end at column 0 of a later line moves to the end of the line before it. If the start is at or before the first non-blank char, the range becomes linewise (`:h exclusive-linewise`). | |
 | Last line, linewise | `dd` on the last line also deletes the line break before it, so no empty line stays. | `a⏎\|b` + `dd` → `\|a` |
 | A failed motion | The operator is cancelled. Nothing changes. | `dfz` without a `z` |
+| `e` with no word after | `e` cannot move from the last char of the text, but `de`, `ye` and `ce` take that char. | `ab\|c` + `de` → `a\|b` |
+| A line count on the last line | `2dd`, `2yy`, `2>>` and the other doubled operators fail on the last line. | `a⏎\|b` + `2dd` changes nothing |
 
 ### Short forms
 
@@ -283,8 +285,9 @@ The examples use `abc def` with the cursor on `b`:
 `s` is not the vi substitute key. It is the surround operator (`saw)`, see [surround.md](surround.md)); use `cl` to substitute.
 
 Other edit commands: `r{c}` (replace count chars, fails if the line is too short), `p` and `P`
-(paste after or before; whole lines go below or above the line), `J` (join with one space; no
-space before `)`, after a space, or for an empty line), `u` and `<C-r>` (undo and redo, with a
+(paste after or before; whole lines go below or above the line; after a paste of chars, the cursor
+is on the last char, or on the first one if the text has a line break), `J` (join with one space; no
+space before `)`, after a space, or if one of the two lines is empty), `u` and `<C-r>` (undo and redo, with a
 count).
 
 ### Registers
@@ -472,6 +475,7 @@ whole lines stay whole. Example: `foo` is in the register, and the selection is 
 - The old text keeps its kind in the register: after `Vp`, `p` puts the old line below.
 - With several cursors, each selection gets its own part of the yank (see
   [multicursor.md](multicursor.md#registers)). A block uses the primary cursor only.
+- A block yank has one line for each line of the block, empty if the block has no text there.
 - The text of a block is chars with line breaks in the register (see
   [known-issues.md](known-issues.md)). Over a block, it goes on the first row only.
 - `P` is the same as `p`. In Vim, `P` does not change the register.
@@ -565,7 +569,7 @@ there, so `"ayiw`, `"_dd` and visual `"by` work without a register parameter in 
 | `"-` | deletes and changes inside one line | |
 | `"a`–`"z` | `"ay…` | `"Ay…` appends; a linewise part makes the result linewise |
 | `"_` | — | the black hole: the text goes nowhere, `""` does not change |
-| `"+` `"*` | `pbcopy` | read with `pbpaste`; text that ends with `\n` is linewise |
+| `"+` `"*` | `pbcopy` | read with `pbpaste`; text that ends with `\n` is linewise. In a test and `--headless`, a private slot |
 | `".` `":` `"/` | the last insert, ex command, search | read-only |
 
 ### Dot repeat
@@ -634,6 +638,7 @@ Code: `src/editor/marks.rs`.
 
 | Edit | The mark |
 |---|---|
+| `:e!` reads the file again | keeps its line number and column |
 | lines are added or deleted above (`O`, `P`, `dd`) | moves with its line |
 | its line is moved (`:m`) | moves with its line |
 | its text is replaced by a text of the same length (`VjU`, `r`, `~`) | keeps its place |

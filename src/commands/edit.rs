@@ -167,11 +167,20 @@ pub fn join(editor: &mut Editor, count: usize, raw: bool) {
         let line = visible_line(&doc.text, cursor.pos);
         line..=line
     });
+    let blocks: Vec<(usize, usize)> = lines.into_iter().map(|line| (line, joins)).collect();
+    join_blocks(editor, &blocks, raw);
+}
+
+/// For each `(line, n)` of `blocks`, in order from the top, join `line` with
+/// the `n` lines below it. All are one undo step. A block that starts in the
+/// block before it is dropped.
+pub(super) fn join_blocks(editor: &mut Editor, blocks: &[(usize, usize)], raw: bool) {
+    let (view, doc) = editor.current_mut();
     doc.history.begin_step(&view.cursors);
     // Top down: a join removes `n` line breaks, so each later line moves
     // up by `n`. Positions above the join do not change.
     let (mut removed, mut next_free, mut ats) = (0, 0, Vec::new());
-    for line in lines {
+    for &(line, joins) in blocks {
         if line < next_free {
             continue;
         }
@@ -215,14 +224,16 @@ fn join_at(
 
 /// The edit that joins `line` with the next line: replace the line break
 /// and the indent of the next line with one space. No space if the next
-/// line is empty or starts with `)`, or if this line ends with a space.
+/// line is empty or starts with `)`, or if this line is empty or ends with
+/// a space.
 fn join_edit(text: &ropey::Rope, line: usize) -> (usize, usize, &'static str) {
     let eol = line_end_char(text, line);
     let rest = indent_end(text, line + 1);
     let rest_empty = rest == line_end_char(text, line + 1);
     let next_char = text.get_char(rest);
-    let ends_with_space = eol > text.line_to_char(line) && text.char(eol - 1) == ' ';
-    let sep = if rest_empty || next_char == Some(')') || ends_with_space {
+    let empty = eol == text.line_to_char(line);
+    let ends_with_space = !empty && text.char(eol - 1) == ' ';
+    let sep = if rest_empty || next_char == Some(')') || empty || ends_with_space {
         ""
     } else {
         " "
@@ -438,8 +449,8 @@ fn paste_each(
 }
 
 /// The edit that pastes `s` at `pos` (`p` if `after`, else `P`), and the
-/// offset of the cursor after it from the start of the edit: the last
-/// pasted char, or the start of a linewise paste.
+/// offset of the cursor after it from the start of the edit: the start of a
+/// linewise paste, else `cursor_after_chars`.
 fn paste_edit(
     text: &ropey::Rope,
     pos: usize,
@@ -453,5 +464,14 @@ fn paste_edit(
     let line = visible_line(text, pos);
     let step = usize::from(after && line_len_no_eol(text, line) > 0);
     let at = (pos + step).min(line_end_char(text, line));
-    (Edit::insert(at, s), s.chars().count().saturating_sub(1))
+    (Edit::insert(at, s), cursor_after_chars(s))
+}
+
+/// Where the cursor goes in the pasted chars `s`: the last char, or the
+/// first one if `s` has a line break, as in vi.
+pub(super) fn cursor_after_chars(s: &str) -> usize {
+    if s.contains('\n') {
+        return 0;
+    }
+    s.chars().count().saturating_sub(1)
 }

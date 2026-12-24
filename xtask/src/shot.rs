@@ -116,7 +116,12 @@ fn run_script(binary: &Path, script: &Path, out: &Path) -> Result<Vec<PathBuf>, 
     let args: Vec<&str> = header.file.iter().map(String::as_str).collect();
     let (r, g, b) = header.bg;
     let bg = format!("{r:02x}{g:02x}{b:02x}");
-    let env = [("VIBI_BACKGROUND", bg.as_str()), ("COLORTERM", "truecolor")];
+    let home = crate::pty_home();
+    let env = [
+        ("HOME", home.as_str()),
+        ("VIBI_BACKGROUND", bg.as_str()),
+        ("COLORTERM", "truecolor"),
+    ];
     let mut pty = Pty::spawn(binary, &args, size, &env).map_err(|e| e.to_string())?;
     let mut screen = Screen::new(size.0, size.1);
     show_output(&mut pty, &mut screen, Duration::from_millis(500))?;

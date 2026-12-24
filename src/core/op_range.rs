@@ -114,6 +114,35 @@ impl OpRanges {
         Self { list, primary }
     }
 
+    /// Linewise ranges as whole lines, sorted. Ranges that share a line
+    /// become one range. It is primary if one of them was.
+    #[must_use]
+    pub fn merged_lines(self, text: &Rope) -> Self {
+        let mut ranges: Vec<(usize, (usize, usize))> = self
+            .list
+            .iter()
+            .map(|range| range.lines(text).into_inner())
+            .enumerate()
+            .collect();
+        ranges.sort_by_key(|&(_, lines)| lines);
+        let mut merged: Vec<(usize, usize)> = Vec::new();
+        let mut primary = 0;
+        for (i, (first, last)) in ranges {
+            match merged.last_mut() {
+                Some(before) if first <= before.1 => before.1 = before.1.max(last),
+                _ => merged.push((first, last)),
+            }
+            if i == self.primary {
+                primary = merged.len() - 1;
+            }
+        }
+        let whole = |(first, last)| OpRange::whole_lines(text, first, last);
+        Self {
+            list: merged.into_iter().map(whole).collect(),
+            primary,
+        }
+    }
+
     /// The start of each range.
     pub fn starts(&self) -> Vec<usize> {
         self.list.iter().map(|range| range.start).collect()

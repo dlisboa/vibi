@@ -8,9 +8,12 @@
 
 use std::collections::BTreeMap;
 
+use ropey::Rope;
+
 use super::noted::Noted;
 use crate::core::change::Change;
 use crate::core::history::History;
+use crate::core::position::{char_to_pos, last_line, line_end_char};
 
 /// The marks of a document. See the module doc.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -30,6 +33,21 @@ impl Marks {
     /// All marks with their positions, in the order of their names.
     pub fn iter(&self) -> impl Iterator<Item = (char, usize)> {
         self.0.iter().map(|(name, mark)| (*name, mark.now))
+    }
+
+    /// The same line numbers and columns on `new`, which replaces the text
+    /// `old` and its history (`:e!`).
+    #[must_use]
+    pub fn reloaded(&self, old: &Rope, new: &Rope) -> Self {
+        let same_place = |pos: usize| {
+            let at = char_to_pos(old, pos.min(old.len_chars()));
+            let line = at.line.min(last_line(new));
+            (new.line_to_char(line) + at.col).min(line_end_char(new, line))
+        };
+        let moved = self
+            .iter()
+            .map(|(name, pos)| (name, Noted::new(same_place(pos))));
+        Self(moved.collect())
     }
 
     /// Map the marks through an edit.

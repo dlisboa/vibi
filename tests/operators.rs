@@ -218,3 +218,43 @@ fn empty_buffer_ops() {
         assert!(h.text().len() <= 1, "{keys}: {:?}", h.text());
     }
 }
+
+#[test]
+fn e_on_the_last_char_takes_that_char() {
+    case("ab|c", "de", "a|b");
+    case("ab|c\n", "dE", "a|b\n");
+    case("ab|c", "3de", "a|b");
+    case("ab|c", "yeP", "ab|cc");
+    case("ab|c", "ceZ<Esc>", "ab|Z");
+    case("x\n|y\n", "de", "x\n|\n");
+    case("abc\n|", "de", "abc\n|");
+}
+
+#[test]
+fn a_count_of_lines_does_nothing_on_the_last_line() {
+    for keys in ["2dd", "2yy", "2>>", "2guu", "2ccZ<Esc>", "2SZ<Esc>", "2Y"] {
+        case("a\n|B\n", keys, "a\n|B\n");
+    }
+    case("|a", "2dd", "|a");
+    case("a\n|b\nc\n", "3dd", "|a\n");
+}
+
+#[test]
+fn j_on_an_empty_line_adds_no_space() {
+    case("|\nfoo", "J", "|foo");
+    case("|\n  foo", "J", "|foo");
+    case("a\n|\nfoo", "J", "a\n|foo");
+}
+
+#[test]
+fn a_paste_of_chars_on_several_lines_puts_the_cursor_on_the_first() {
+    case("|ab\ncd\nef\n", "vjyGp", "ab\ncd\ne|ab\ncf\n");
+    case("|ab\ncd\nef\n", "vjyGP", "ab\ncd\n|ab\ncef\n");
+    case("|ab\ncd\nef\n", "vjyG2p", "ab\ncd\ne|ab\ncab\ncf\n");
+    case("|abc\n", "vly$p", "abca|b\n");
+}
+
+#[test]
+fn a_visual_paste_of_chars_on_several_lines_puts_the_cursor_on_the_first() {
+    case("|ab\ncd\nef\n", "vjyGvp", "ab\ncd\n|ab\ncf\n");
+}
