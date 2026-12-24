@@ -112,7 +112,7 @@ After the batch of events, `src/app.rs:render` asks the backend for the screen s
 
 `src/ui/render.rs:render` fills a new `Surface` and draws the view with
 `src/ui/editor_view.rs:render`: the gutter, the text lines, the tildes and the status line. The
-status line (`src/ui/statusline.rs:render`) now shows `1:7`, from `position_label`. The cursor cell
+status line (`src/ui/statusline.rs:render`) now shows `1:7`, from `position_text`. The cursor cell
 is the gutter width (4) plus the display column (6): `(10, 0)`. In normal mode the shape is
 `Block`.
 
