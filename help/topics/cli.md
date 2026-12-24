@@ -39,7 +39,8 @@ terminal sends for a key.
 Run without a terminal, for scripts and tests: send KEYS (in key notation,
 |notation|) to a screen of WxH cells (default 80x24), then print the
 screen, the text of the buffer, or both. The exit status is 1 if the last
-message is an error.
+message is an error. This mode does not read or change the list of recent
+files (|:recent|), and it saves no text after a crash.
 
 Example: `vibi --headless --keys 'ddp:wq<CR>' notes.txt` swaps two lines.
 

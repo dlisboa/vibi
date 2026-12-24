@@ -274,6 +274,10 @@ pub struct Editor {
     /// Recently opened files, most recent first: the start screen and
     /// the recent-files picker show them.
     pub recent_files: Vec<std::path::PathBuf>,
+    /// The file that keeps `recent_files` after a restart. `None` in tests
+    /// and in `--headless`: they do not read or write the user's list.
+    /// `use_recent_store` sets it.
+    pub recent_store: Option<std::path::PathBuf>,
     /// The directory of the recovery files (`recovery`). `None` turns
     /// crash recovery off: tests and `--headless`.
     pub recovery_dir: Option<std::path::PathBuf>,
@@ -346,6 +350,7 @@ impl Editor {
             sub_preview: Vec::new(),
             show_start_screen: false,
             recent_files: Vec::new(),
+            recent_store: None,
             recovery_dir: None,
             arglist: Vec::new(),
             quickfix: quickfix::Quickfix::default(),
@@ -577,10 +582,19 @@ impl Editor {
         false
     }
 
+    /// Load `recent_files` from `store`, and save each file that opens after
+    /// this there.
+    pub fn use_recent_store(&mut self, store: Option<std::path::PathBuf>) {
+        self.recent_files = store.as_deref().map_or_else(Vec::new, recent::load);
+        self.recent_store = store;
+    }
+
     /// Put `path` first in `recent_files` and in the saved list.
     fn record_recent(&mut self, path: &std::path::Path) {
         recent::push_front(&mut self.recent_files, path);
-        recent::record(path);
+        if let Some(store) = &self.recent_store {
+            recent::record(store, path);
+        }
     }
 
     /// Read the file of document `id` again, in place. Every view of it
