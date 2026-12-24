@@ -167,11 +167,20 @@ pub fn join(editor: &mut Editor, count: usize, raw: bool) {
         let line = visible_line(&doc.text, cursor.pos);
         line..=line
     });
+    let blocks: Vec<(usize, usize)> = lines.into_iter().map(|line| (line, joins)).collect();
+    join_blocks(editor, &blocks, raw);
+}
+
+/// For each `(line, n)` of `blocks`, in order from the top, join `line` with
+/// the `n` lines below it. All are one undo step. A block that starts in the
+/// block before it is dropped.
+pub(super) fn join_blocks(editor: &mut Editor, blocks: &[(usize, usize)], raw: bool) {
+    let (view, doc) = editor.current_mut();
     doc.history.begin_step(&view.cursors);
     // Top down: a join removes `n` line breaks, so each later line moves
     // up by `n`. Positions above the join do not change.
     let (mut removed, mut next_free, mut ats) = (0, 0, Vec::new());
-    for line in lines {
+    for &(line, joins) in blocks {
         if line < next_free {
             continue;
         }

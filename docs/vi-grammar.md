@@ -474,6 +474,7 @@ whole lines stay whole. Example: `foo` is in the register, and the selection is 
 - The old text keeps its kind in the register: after `Vp`, `p` puts the old line below.
 - With several cursors, each selection gets its own part of the yank (see
   [multicursor.md](multicursor.md#registers)). A block uses the primary cursor only.
+- A block yank has one line for each line of the block, empty if the block has no text there.
 - The text of a block is chars with line breaks in the register (see
   [known-issues.md](known-issues.md)). Over a block, it goes on the first row only.
 - `P` is the same as `p`. In Vim, `P` does not change the register.

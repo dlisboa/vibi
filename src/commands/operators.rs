@@ -26,6 +26,7 @@ use super::Operator;
 use crate::core::case::{Case, change_case};
 use crate::core::changeset::{Assoc, ChangeSet, Edit};
 use crate::core::cursor::{Cursor, Cursors};
+use crate::core::grapheme::next_grapheme;
 use crate::core::indent::{IndentOp, indent_edit};
 use crate::core::motion::{Motion, MotionCtx, apply_motion};
 use crate::core::op_range::{OpRange, OpRanges, change_word_range, motion_range};
@@ -99,8 +100,12 @@ fn range_for(
 fn last_char_range(text: &Rope, pos: usize, motion: Motion) -> Option<OpRange> {
     let word_end = matches!(motion, Motion::WordEnd { .. });
     let on_char = text.get_char(pos).is_some_and(|c| c != '\n');
-    let at_end = || text.slice(pos + 1..).chars().all(char::is_whitespace);
-    (word_end && on_char && at_end()).then(|| OpRange::chars(pos, pos + 1))
+    if !word_end || !on_char {
+        return None;
+    }
+    let end = next_grapheme(text, pos);
+    let at_end = text.slice(end..).chars().all(char::is_whitespace);
+    at_end.then(|| OpRange::chars(pos, end))
 }
 
 /// True if the char at `pos` is not white space: there, `cw` acts like `ce`.

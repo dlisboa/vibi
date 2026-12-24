@@ -21,6 +21,7 @@
 use ropey::Rope;
 
 use crate::core::cursor::Cursor;
+use crate::core::grapheme::next_grapheme;
 use crate::core::position::{char_to_pos, line_len_no_eol, next_line_start};
 use crate::core::width::{char_col_at_display, char_width, display_col};
 
@@ -78,7 +79,7 @@ pub fn selection_spans(text: &Rope, cursor: &Cursor, kind: VisualKind, tab: usiz
             end: if is_last_line_break(text, hi) {
                 hi
             } else {
-                (hi + 1).min(len)
+                next_grapheme(text, hi).max(hi + 1).min(len)
             },
         }],
         VisualKind::Line => vec![line_span(
@@ -146,10 +147,13 @@ pub fn block_rows(text: &Rope, cursor: &Cursor, tab: usize) -> Vec<Span> {
         .filter_map(|line| {
             let len = line_len_no_eol(text, line);
             let start_col = char_col_at_display(text, line, left, tab);
-            let end_col = char_col_at_display(text, line, right, tab)
-                .saturating_add(1)
-                .min(len);
             let line_start = text.line_to_char(line);
+            let last_col = char_col_at_display(text, line, right, tab);
+            let end_col = if last_col < len {
+                next_grapheme(text, line_start + last_col) - line_start
+            } else {
+                len
+            };
             let reaches = start_col < len || display_col(text, line, len, tab) == left;
             reaches.then_some(Span {
                 start: line_start + start_col,

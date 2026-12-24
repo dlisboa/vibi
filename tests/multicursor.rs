@@ -266,3 +266,24 @@ fn multicursor_screen() {
 fn join_at_each_cursor() {
     assert_eq!(text_after("|a\nb\n|c\nd", "J"), "a b\nc d");
 }
+
+#[test]
+fn visual_line_operators_act_on_each_selection() {
+    // `<C-n>` twice selects both `foo`.
+    let cases = [(">", "\tfoo\nx\n\tfoo\ny\n"), ("J", "foo x\nfoo y\n")];
+    for (key, after) in cases {
+        let mut h = Harness::new("|foo\nx\nfoo\ny\n");
+        h.keys(&format!("<C-n><C-n>{key}"));
+        assert_eq!(h.text(), after, "{key}");
+    }
+    let mut h = Harness::new("    |foo\nx\n    foo\n");
+    h.keys("<C-n><C-n><");
+    assert_eq!(h.text(), "foo\nx\nfoo\n");
+}
+
+#[test]
+fn visual_line_operators_merge_selections_that_share_lines() {
+    let mut h = Harness::new("|foo foo\nx\n");
+    h.keys("<C-n><C-n>J");
+    assert_eq!(h.text(), "foo foo x\n");
+}
