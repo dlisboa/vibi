@@ -9,6 +9,7 @@
 //! `Document::apply_edits` applies the edits of all cursors as one change,
 //! so the same code types at several cursors (Phase 2C).
 
+use super::edit::lines_below;
 use super::{Context, first_non_blank_at};
 use crate::command;
 use crate::core::autopair::{self, Act};
@@ -373,17 +374,17 @@ fn open_line(cx: &mut Context, below: bool) {
     let (view, doc) = cx.editor.current_mut();
     let text = &doc.text;
     let prefix = open_prefix(doc, line, below, &style.unit, style.rules);
+    let new_line = format!("{prefix}\n");
+    let (edit, offset) = if below {
+        lines_below(text, line, &new_line)
+    } else {
+        (Edit::insert(text.line_to_char(line), new_line), 0)
+    };
+    let cursor = edit.start + offset + prefix.chars().count();
     // The line break and the typed text are one step: start the session
     // before the change. `begin_insert` then finds the session open.
     doc.history.begin_session(&view.cursors);
-    let (at, insert, cursor) = if below {
-        let at = line_end_char(text, line);
-        (at, format!("\n{prefix}"), at + 1 + prefix.chars().count())
-    } else {
-        let at = text.line_to_char(line);
-        (at, format!("{prefix}\n"), at + prefix.chars().count())
-    };
-    doc.apply_edits([Edit::insert(at, insert)], &mut view.cursors);
+    doc.apply_edits([edit], &mut view.cursors);
     *view.cursors.primary_mut() = Cursor::at(cursor);
     begin_insert(cx.editor, cx.count.unwrap_or(1), format!("\n{prefix}"));
     keep_cursor_line_real(cx.editor);

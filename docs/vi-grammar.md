@@ -50,12 +50,18 @@ the text that the operator uses. `MotionResult::kind` tells the operator how to 
 
 Task 1.9 adds the vi special cases for operators, for example `cw` that acts as `ce`.
 
-### Raw positions and `clamp_normal`
+### Raw positions and `MotionCtx::clamp`
 
 In normal mode the cursor is always on a char, never on a line ending. But `dl` on the last char
 must delete it, and `dw` on the last word must delete to the end. Thus `l` and `w` can return
-the position of a line ending or of the end of the text. The normal-mode command clamps the
-result with `core::position::clamp_normal`. `j`, `k` and `$` clamp their result themselves.
+the position of a line ending or of the end of the text. The command that moves the cursor clamps
+the result with `MotionCtx::clamp`. `j`, `k` and `$` clamp their result themselves, with the same
+method.
+
+`MotionCtx::visual` selects the clamp. It is false in normal mode and after an operator:
+`position::clamp_normal` stops at the last char. It is true in a visual mode:
+`position::clamp_visual` stops one place further, on the line ending (see
+[The line break](#the-line-break)).
 
 ### The table
 
@@ -377,23 +383,51 @@ the kind and keeps the anchor. In a visual mode, `Pending` uses the visual keyma
 the same as in normal mode and move the head (`Cursor::pos`), and an operator key acts at once on
 the selection.
 
+`visual::exit` ends every visual mode. It stores the selection for `gv` and the marks `<` and `>`,
+then it clamps each cursor to a char, because a cursor in normal mode is never on a line break
+(`position::clamp_normal`).
+
 ### What a selection covers
 
 `core::selection::selection_spans` turns a cursor into spans of chars:
 
 | Kind | Spans |
 |---|---|
-| `Char` | one span from the anchor to the head, both included |
+| `Char` | one span from the anchor to the head, both included, but not the last line break of the text |
 | `Line` | one span of whole lines, with the line break of the last line |
 | `Block` | one span on each line, between two **display** columns |
 
 A block uses display columns, so it is a rectangle on the screen also with tabs and wide chars.
 Its right edge is the far edge of the char under the head or the anchor. After `$`
-(`want_col == usize::MAX`), the block goes to the end of each line. A line that ends before the
-block's left edge has no span.
+(`want_col == usize::MAX`), the block goes to the end of each line. A line with no text in the block
+has no span.
 
 The UI uses the same function to draw the selection with the `selection` style, so the screen
 always shows the text that an operator changes.
+
+### The line break
+
+In a visual mode the cursor can go one place past the last char of a line, to the line break. `l`,
+`$`, `N|`, `j` and `k` to a shorter line, and a mouse drag go there. A charwise operator then takes
+the line break too, as in Vim:
+
+| Text | Keys | Result |
+|---|---|---|
+| `ab⏎cd⏎` | `v$d`, `vlld` | `cd⏎` |
+| `ab⏎cd⏎` | `v$hd`, `vld` | `⏎cd⏎` |
+| `ab⏎cd⏎` | `$vld` | `acd⏎` |
+| `ab⏎cd⏎` | `jv$d` | `ab⏎⏎` |
+
+- `d$` does not take the line break. The motion is not in a visual mode.
+- The last line break of the text stays (`jv$d` in the table), so the last line does not go away. If
+  the last line is empty, its line break is all that it has, and `vd` removes the line.
+- The line break gets a `selection` cell after the last char when the selection ends on it, so that
+  `v$` and `v$h` look different (`editor_view::draw_selection`). A line in the middle of the
+  selection does not get this cell. An empty line always gets it.
+- In a block, the cursor on the line break makes the block one column wider. This has an effect only
+  on longer lines, because a block never takes a line break.
+- `S)` leaves the line break outside: `v$S)` gives `(ab)⏎`. `<C-n>` leaves it out too, because a
+  match cannot contain a line break.
 
 ### Keys
 
@@ -407,7 +441,7 @@ always shows the text that an operator changes.
 | `r{c}` | replace each char (not the line breaks) with `c` |
 | `J` | join the selected lines |
 | `gc` | toggle line comments on all selected lines (charwise, linewise, blockwise) |
-| `p` `P` | replace the selection with the register; the old text goes to the register |
+| `p` `P` | replace the selection with the register; the old text goes to the register (see below) |
 | `o` | go to the other end of the selection |
 | `I` `A` | block only: insert before or after the block on each line |
 | `<Esc>` | end the mode |
@@ -417,6 +451,31 @@ Char and line selections run the operator with `operators::run_operator`, so `d`
 the same rules as with a motion (for example, a linewise delete of the last line also deletes the
 line break before it). A block operator edits all spans in one changeset.
 
+### Paste over a selection (`p`)
+
+Code: `src/commands/visual_paste.rs`.
+
+The selection and the yank each have a kind. If the kinds differ, the new text gets line breaks, so
+whole lines stay whole. Example: `foo` is in the register, and the selection is in the line `bar`.
+
+| Selection | Yank | Rule | Example |
+|---|---|---|---|
+| chars | chars | the text replaces the chars | `viwp`: `foo` |
+| chars | lines | the lines split the line | `yy`, then `vp` on `a`: `b`, `foo`, `r` |
+| lines | chars | the text becomes a line | `yiw`, then `Vp`: `foo` |
+| lines | lines | the lines replace the lines | `yy`, then `Vp`: `foo` |
+| block | chars | each row of the block gets the text (`block_rows`) | `yiw`, then `<C-v>jp`: `fooar` and the same on the line below |
+| block | lines | the block goes away, and the lines go below it | `yy`, then `<C-v>jp` |
+
+- A count repeats the text, or the lines.
+- A last line without a line break still has none after the paste.
+- The old text keeps its kind in the register: after `Vp`, `p` puts the old line below.
+- With several cursors, each selection gets its own part of the yank (see
+  [multicursor.md](multicursor.md#registers)). A block uses the primary cursor only.
+- The text of a block is chars with line breaks in the register (see
+  [known-issues.md](known-issues.md)). Over a block, it goes on the first row only.
+- `P` is the same as `p`. In Vim, `P` does not change the register.
+
 ### The last selection (`gv`)
 
 Code: `src/editor/last_visual.rs`.
@@ -425,21 +484,33 @@ The end of a visual mode stores the selection of the primary cursor in `Document
 buffer thus has its own. As in Vim, an end of the selection is a line and a column. The line follows
 the edits above it, and an undo restores it. The column does not change. If the line is now shorter,
 the end is at the end of the line. If all the lines of the selection are deleted and no line follows
-them, `gv` does nothing. `:e!` keeps the line numbers.
+them, `gv` does nothing. `:e!` keeps the line numbers. The selection also has the `want_col` of the
+head: a block made with `$` still goes to the end of each line, and `j` goes on in the same column.
 
 The marks `<` and `>` are not a part of this. They are positions in the text, as the other marks
-(see §8).
+(see §8). They stay on the lines of the selection too, but a change in the line moves their column.
 
 ### Block insert with several cursors
 
 Block `I` and `A` do not wait for `<Esc>` to copy the text, as Vim does. They put one cursor on each
 line and start insert mode. Insert mode types at each cursor (see §4), so the text appears on all
-lines while you type. `<Esc>` keeps only the top cursor. The whole insert is one undo step. For `A`,
-a line that ends inside the block gets the text at its end.
+lines while you type. `<Esc>` keeps only the top cursor. The whole insert is one undo step.
 
 Block `c` deletes the block first, then does the same with one cursor where the block was on each
-line. `edit_spans` returns these positions, mapped through the delete: each line starts earlier by the
+line. `edit_spans` returns these positions in the new text: each line starts earlier by the
 chars that the delete took from the lines above. The delete and the insert are one undo step.
+
+A short line can have no text in the block. The commands differ there:
+
+| Line | `I` and `c` | `A` |
+|---|---|---|
+| ends before the left edge | no cursor | a cursor at its end |
+| ends at the left edge | a cursor at its end | a cursor at its end |
+| ends inside the block | a cursor at the left edge | a cursor at its end |
+
+`core::selection::block_rows` gives the lines for `I` and `c`. The spans of the selection are the rows
+that have text. Example: `<C-v>c` on an empty line has a row but no span, so there is nothing to
+delete, the register keeps its text, and insert mode starts.
 
 ## 6. Text objects
 
@@ -453,7 +524,7 @@ resolves it to `Resolution::OperatorObject` after an operator (`diw`) or to
 
 | Keys | Object | Inner | Around |
 |---|---|---|---|
-| `iw` `aw` | word | the run of same-class chars | plus trailing blanks; at the end of a line, plus leading blanks |
+| `iw` `aw` | word | the run of same-class chars | plus trailing blanks; at the end of a line, plus leading blanks, but not the indent |
 | `iW` `aW` | WORD | as `w`, with punctuation in the word | |
 | `is` `as` | sentence | to and with `.` `!` `?` | plus trailing blanks |
 | `ip` `ap` | paragraph (**linewise**) | the block of non-blank (or blank) lines | plus the blank lines after it |
@@ -501,12 +572,13 @@ there, so `"ayiw`, `"_dd` and visual `"by` work without a register parameter in 
 
 Code: `src/app/repeat.rs`.
 
-After each normal-mode command, `App::run_resolved` compares the history revision before and after
+After each normal-mode command, `App::run_resolved` compares `Document::edits_run` before and after
 the command:
 
 1. If the command started insert mode, it keeps the `Resolved` command and then every key of the
    insert session up to `<Esc>`.
-2. Else, if the revision changed, it keeps the `Resolved` command alone.
+2. Else, if an edit ran, it keeps the `Resolved` command alone. The history revision cannot tell
+   this: `rx` on an `x` makes no revision (see [rope.md](rope.md) §7), but `.` repeats it.
 3. Motions, `u`, `<C-r>`, visual-mode commands and the replay itself are not kept.
 
 `.` runs the kept command with `commands::execute`, with the new count if one is typed, then types
@@ -554,13 +626,32 @@ batch of keys would use the old view.
 
 ### Marks
 
+Code: `src/editor/marks.rs`.
+
 `m{a-z}` and `m{A-Z}` set a mark in `Document::marks`. Every edit maps the marks
-(`Document::apply`), so a mark follows its text when lines are added above it. Special marks:
+(`Document::apply`) with `Change::map_mark`, so a mark stays on its line and at its text (see
+[rope.md](rope.md#marks-change)):
+
+| Edit | The mark |
+|---|---|
+| lines are added or deleted above (`O`, `P`, `dd`) | moves with its line |
+| its line is moved (`:m`) | moves with its line |
+| its text is replaced by a text of the same length (`VjU`, `r`, `~`) | keeps its place |
+| text is added before it in the line | stays at its text; in Vim, it keeps its column |
+| `:!` filters its line | stays on its line number |
+| its line is deleted | goes to the next line; in Vim, the mark is removed |
+| undo and redo | is again where it was at that revision (`editor::noted`) |
+
+A line break that is typed at the start of the line moves the whole line down, and the mark goes with
+it. In Vim, the mark stays on the new empty line.
+
+Special marks:
 
 | Mark | Set by |
 |---|---|
 | `'` (also `` ` ``) | `Editor::push_jump`, before each jump: `''` goes back |
 | `.` | `Document::apply`: the first changed position of the last change |
+| `<` `>` | `visual::exit`: the start and the end of the last selection |
 
 A missing mark gives `E20: Mark not set`, and an operator with it is cancelled.
 
@@ -587,7 +678,7 @@ If no document is open for a help entry, `<C-o>` renders the page again (`help::
 | New entry | It goes at the end; the entries after `jump_index` stay (vim, not `jumpoptions=stack`) |
 | Same line | If the last entry is on the same line of the same buffer, the new entry replaces it |
 | Size | `JUMPLIST_MAX` (100) entries; the oldest go first |
-| Edits | `Editor::sync_views` maps the positions through the change log of their document. An entry skips the changesets that were in the log when it was made (`Jump::logged`): one event can edit and then jump (`@q`) |
+| Edits | `Editor::sync_views` maps the positions through the change log of their document. With `Change::map_mark`, an entry stays on its line, as a mark does. An entry skips the changes that were in the log when it was made (`Jump::logged`): one event can edit and then jump (`@q`) |
 | First `<C-o>` | It records the current place, so that `<C-i>` can come back to it |
 | Other buffer | Go to the window that shows it; else show it in the focused window |
 | Deleted buffer | `<C-o>` and `<C-i>` skip the entry |

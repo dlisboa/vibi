@@ -52,8 +52,10 @@ start insert mode.
 
 - `run_operator` drops ranges that overlap. With two cursors on one line, `V` selects the same line
   twice, and `VS(` adds one pair.
-- A block that is right of the text of its lines, or on an empty line, selects nothing. `s` and `S`
-  then change nothing, as `d` does.
+- A block gives one range per line, so `<C-v>jlS)` on two lines `abc` gives `(ab)c` on each. The
+  pairs are one changeset. One cursor stays one: it goes to the first pair.
+- A line that has no text in the block gets no pair. If no line has text (the block is right of the
+  text, or on an empty line), `s` and `S` change nothing, as `d` does.
 
 ## The which-key popup after `s`
 

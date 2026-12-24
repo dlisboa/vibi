@@ -153,6 +153,17 @@ pub fn clamp_normal(text: &Rope, pos: usize) -> usize {
     }
 }
 
+/// Clamp `pos` for a visual mode: the cursor is on a char or on the line
+/// ending, so that a selection can take the line ending.
+pub fn clamp_visual(text: &Rope, pos: usize) -> usize {
+    let end = line_end_char(text, visible_line(text, pos));
+    if pos < end {
+        super::grapheme::grapheme_start(text, pos)
+    } else {
+        end
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -210,6 +221,15 @@ mod tests {
             "the end of the text goes to the last char"
         );
         assert_eq!(clamp_normal(&Rope::from_str(""), 5), 0);
+    }
+
+    #[test]
+    fn clamp_visual_keeps_the_line_ending() {
+        let text = Rope::from_str("ab\n\nae\u{301}\n");
+        assert_eq!([0, 1, 2, 3].map(|p| clamp_visual(&text, p)), [0, 1, 2, 3]);
+        assert_eq!(clamp_visual(&text, 6), 5, "the start of the grapheme");
+        assert_eq!(clamp_visual(&text, 7), 7);
+        assert_eq!(clamp_visual(&text, 8), 7, "the last line");
     }
 
     #[test]

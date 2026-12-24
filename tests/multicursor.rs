@@ -153,6 +153,22 @@ fn paste_lines_at_each_cursor_without_a_final_line_break() {
 }
 
 #[test]
+fn pasted_lines_put_each_cursor_on_the_first_non_blank_char() {
+    let text = "|  a\n|  b\n";
+    assert_eq!(markup_after(text, "yyp"), "  a\n  |a\n  b\n  |b\n");
+    assert_eq!(markup_after(text, "yyP"), "  |a\n  a\n  |b\n  b\n");
+    assert_eq!(
+        markup_after(text, "yy2p"),
+        "  a\n  |a\n  a\n  b\n  |b\n  b\n"
+    );
+    assert_eq!(text_after(text, "yypx"), "  a\n  \n  b\n  \n");
+    // The last line has no line break.
+    assert_eq!(markup_after("|  a\n|  b", "yyp"), "  a\n  |a\n  b\n  |b");
+    // One cursor has the same rule.
+    assert_eq!(markup_after("|  a\n  b", "yyjp"), "  a\n  b\n  |a");
+}
+
+#[test]
 fn paste_the_line_of_one_cursor_at_several() {
     assert_eq!(text_after("|a\nb", "yy<A-j>p"), "a\na\nb\na");
     assert_eq!(text_after("|x |y", "yyp"), "x y\nx y\nx y");
@@ -173,6 +189,35 @@ fn a_yank_of_lines_at_several_cursors_ends_with_a_line_break() {
 fn replace_and_toggle_case_at_each_cursor() {
     assert_eq!(text_after("|ab\n|cd", "rx"), "xb\nxd");
     assert_eq!(text_after("|ab\n|cd", "~"), "Ab\nCd");
+}
+
+#[test]
+fn cursors_whose_edits_touch_stay_apart() {
+    assert_eq!(markup_after("|a|ab", "rx"), "|x|xb");
+    assert_eq!(markup_after("|a|a|ab", "~"), "A|A|A|b");
+    assert_eq!(markup_after("|aab\n", "v<C-n>rx"), "|x|xb\n");
+    assert_eq!(text_after("|aab\n", "v<C-n>rxiZ<Esc>"), "ZxZxb\n");
+    assert_eq!(text_after("|aab\naab\n", "v<C-n>rxx"), "b\naab\n");
+    assert_eq!(markup_after("|aab", "v<C-n>s)"), "|(a)|(a)b");
+    assert_eq!(markup_after("(|a)(|b)", "cs)]"), "|[a]|[b]");
+    assert_eq!(markup_after("(|a)(|b)", "ds)"), "|a|b");
+    // The new text has another length than the old one.
+    assert_eq!(markup_after("|yz\naab", "yejv<C-n>p"), "yz\ny|zy|zb");
+    // Both lines go below the line of the two cursors.
+    assert_eq!(markup_after("|x |y", "yyp"), "x y\n|x y\n|x y");
+}
+
+#[test]
+fn cursors_whose_text_is_deleted_between_them_become_one() {
+    assert_eq!(markup_after("|a|ab", "x"), "|b");
+    assert_eq!(markup_after("|aab", "v<C-n>cq<Esc>"), "|qb");
+}
+
+#[test]
+fn visual_replace_at_each_cursor() {
+    assert_eq!(markup_after("|foo x foo", "<C-n><C-n>r-"), "|--- x |---");
+    assert_eq!(markup_after("|ab\nx\n|cd\n", "Vr-"), "|--\nx\n|--\n");
+    assert_eq!(text_after("|foo x foo", "<C-n><C-n>r-u"), "foo x foo");
 }
 
 #[test]

@@ -43,6 +43,16 @@ impl Yank {
             parts: Vec::new(),
         }
     }
+
+    /// The text that cursor `i` of `n` pastes: its own part if the yank has
+    /// one part per cursor, else the whole text.
+    pub fn part(&self, i: usize, n: usize) -> &str {
+        if self.parts.len() == n {
+            &self.parts[i]
+        } else {
+            &self.text
+        }
+    }
 }
 
 /// What put the text in a register. It decides which numbered register

@@ -144,7 +144,9 @@ current file, in single quotes, and `\%` is a literal `%`. `{filepath}` is the s
 `src/commands/ex/shell.rs` does this for `:!`, `:r !` and `:sh`, before the shell runs. A `{` that
 does not start one of these names stays (`{a,b}`, `${HOME}`), and `\{` is a literal `{`. With no
 file, `%` is empty and a named variable gives `E499`. A filter that exits with an error does
-not change the buffer; its stderr is the message (`E485`). A filter is one undo step.
+not change the buffer; its stderr is the message (`E485`). A filter is one undo step. Line N of the
+output replaces line N of the input (`filter_edits`), so a mark stays on its line number. The
+output always ends with a line break, also if `cmd` does not print one.
 
 `:!cmd` needs the terminal. The backend decides (`Backend::interactive`):
 
@@ -176,7 +178,8 @@ The popup is modal, like `less`: it follows the end of the output, `j` `k` `<C-d
 scroll, and `<Esc>` `q` `<CR>` `<C-c>` close it. Closing drops the `Job`, which kills the shell.
 A grandchild process that the shell started can survive the kill; vibi does not use process groups.
 `Options::shell_popup` puts the popup in the middle (`Center`) or above the command line
-(`AboveCmdline`, full width, at most a third of the screen high).
+(`AboveCmdline`, full width, at most a third of the screen high). On a screen of 3 rows, the popup is
+only a border with its title: there is no row for the output.
 
 ## `:set`
 
@@ -250,9 +253,11 @@ Code: `src/commands/cmdline.rs`.
 | Word | Matches |
 |---|---|
 | the first word | command names and readable aliases (`:vert<Tab>` → `vertical-split`) |
-| after `:e`, `:w`, `:sp`, `:vs`, `:r`, `:cd` | files and directories (`~` is the home directory; directories end with `/`) |
+| after `:e`, `:w`, `:sp`, `:vs`, `:r`, `:cd`, `:args` | files and directories (`~` is the home directory; directories end with `/`) |
 | after `:b`, `:bd` | the paths of open buffers |
 | after `:set` | option names |
+| after `:help` | help tags |
+| after `:filetype` | filetypes |
 
 ### The completion grid
 
@@ -280,8 +285,8 @@ Code: `src/commands/cmdline.rs`.
   wrap). `<Right>` and `<Left>` go to the column on the right or on the left, in the same row (in
   the last column, to its last cell). Any other key closes the grid. Without a grid, `<Up>` and
   `<Down>` are the history again.
-- **Title.** `commands`, `files`, `buffers`, `help tags` or `options`, and the number of the
-  selected match.
+- **Title.** `commands`, `files`, `buffers`, `help tags`, `options` or `filetypes`, and the number
+  of the selected match.
 - **Capital aliases.** `:Files`, `:Buffers`, `:Grep` and `:bNext` are there for the habit of Vim
   users. They are not in the grid unless you type a capital.
 

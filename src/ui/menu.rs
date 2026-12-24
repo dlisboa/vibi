@@ -3,8 +3,8 @@
 //!
 //! `Menu<T>` renders a rounded popup with selection, scrolling, a `▐`
 //! scrollbar when items overflow, and an optional documentation side panel
-//! for the selected item. Command-line completion, LSP code actions and LSP
-//! completion all build on `Menu<T>`.
+//! for the selected item. LSP code actions and LSP completion build on it.
+//! The command-line completion does not: see `ui::completion_grid`.
 
 use super::compositor::{Component, EventResult};
 use super::list::VisibleRows;

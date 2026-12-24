@@ -16,8 +16,10 @@ pub mod language;
 pub mod last_visual;
 pub mod layout;
 pub mod lsp_state;
+pub mod marks;
 pub mod message;
 pub mod mode;
+pub mod noted;
 pub mod quickfix;
 pub mod recent;
 pub mod recovery;
@@ -274,6 +276,10 @@ pub struct Editor {
     /// Recently opened files, most recent first: the start screen and
     /// the recent-files picker show them.
     pub recent_files: Vec<std::path::PathBuf>,
+    /// The file that keeps `recent_files` after a restart. `None` in tests
+    /// and in `--headless`: they do not read or write the user's list.
+    /// `use_recent_store` sets it.
+    pub recent_store: Option<std::path::PathBuf>,
     /// The directory of the recovery files (`recovery`). `None` turns
     /// crash recovery off: tests and `--headless`.
     pub recovery_dir: Option<std::path::PathBuf>,
@@ -346,6 +352,7 @@ impl Editor {
             sub_preview: Vec::new(),
             show_start_screen: false,
             recent_files: Vec::new(),
+            recent_store: None,
             recovery_dir: None,
             arglist: Vec::new(),
             quickfix: quickfix::Quickfix::default(),
@@ -577,10 +584,19 @@ impl Editor {
         false
     }
 
+    /// Load `recent_files` from `store`, and save each file that opens after
+    /// this there.
+    pub fn use_recent_store(&mut self, store: Option<std::path::PathBuf>) {
+        self.recent_files = store.as_deref().map_or_else(Vec::new, recent::load);
+        self.recent_store = store;
+    }
+
     /// Put `path` first in `recent_files` and in the saved list.
     fn record_recent(&mut self, path: &std::path::Path) {
         recent::push_front(&mut self.recent_files, path);
-        recent::record(path);
+        if let Some(store) = &self.recent_store {
+            recent::record(store, path);
+        }
     }
 
     /// Read the file of document `id` again, in place. Every view of it
@@ -751,8 +767,8 @@ impl Editor {
                 .values_mut()
                 .filter(|v| v.doc == doc.id && v.id != focus)
             {
-                for cs in &log {
-                    view.cursors.map(cs);
+                for change in &log {
+                    view.cursors.map_marks(change);
                 }
             }
         }
@@ -806,11 +822,7 @@ impl Editor {
     /// The last row is the command line. The windows share the rest.
     pub fn prepare_frame(&mut self, w: u16, h: u16) {
         self.views_area = Rect::new(0, 0, w, h).split_bottom(1).0;
-        for (id, area) in self.layout.areas(self.views_area) {
-            if let Some(view) = self.views.get_mut(&id) {
-                view.area = area;
-            }
-        }
+        self.place_views();
         if std::mem::take(&mut self.center_pending) {
             self.center_focused();
         }
@@ -819,6 +831,15 @@ impl Editor {
         for view in self.views.values_mut() {
             if let Some(doc) = self.docs.get(&view.doc) {
                 view.scroll_to_cursor(doc, &self.config.options, show_hints);
+            }
+        }
+    }
+
+    /// Give each view its area in the layout.
+    fn place_views(&mut self) {
+        for (id, area) in self.layout.areas(self.views_area) {
+            if let Some(view) = self.views.get_mut(&id) {
+                view.area = area;
             }
         }
     }
@@ -843,10 +864,12 @@ impl Editor {
         view.top_line = line.saturating_sub(rows.saturating_sub(1) / 2);
     }
 
-    /// Scroll the focused view to its cursor, in its current area. Motions
-    /// that depend on the view (`H`, `M`, `L`) run this first, because the
-    /// view otherwise scrolls only before the next frame.
+    /// Give the focused view its area and scroll it to its cursor, as the
+    /// next frame does. Keys that depend on the screen (`H`, `M`, `L`, `gj`,
+    /// `<C-w>l`) run this first: several keys can run before a frame, and
+    /// the key before can change the layout or the cursor.
     pub fn scroll_focused(&mut self) {
+        self.place_views();
         let show_hints = self.inlay_hints_active();
         if let Some(view) = self.views.get_mut(&self.focus)
             && let Some(doc) = self.docs.get(&view.doc)

@@ -23,6 +23,21 @@ fn words() {
 }
 
 #[test]
+fn aw_keeps_the_indent_of_the_line() {
+    case("x\n    |foo\ny\n", "daw", "x\n   | \ny\n");
+    case("\t|foo\n", "daW", "|\t\n");
+    case("  |foo\n", "vawd", " | \n");
+    case("  |foo\n", "cawX<Esc>", "  |X\n");
+    case("  |foo bar\n", "2daw", " | \n");
+    case("  |a.b\n", "2daw", "  |b\n");
+    case("  |foo\n  |bar\n", "daw", " | \n | \n");
+    // Not the indent: the blanks are between two words.
+    case("  foo |bar\n", "daw", "  fo|o\n");
+    // On the indent, the indent is the object, with the word after it.
+    case("|  foo\n", "daw", "|\n");
+}
+
+#[test]
 fn a_count_from_blanks_takes_blanks_with_their_word() {
     case("|  foo  bar  baz qux", "2daw", "|  baz qux");
     case("|  foo  bar  baz qux", "3daw", "| qux");

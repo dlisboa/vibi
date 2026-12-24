@@ -25,7 +25,7 @@
 //!   maps the cursors of other views. It runs after each event, but one
 //!   event can edit and then jump (`@q`). Thus an entry keeps the length
 //!   of the change log when it was made (`Jump::logged`), and the map
-//!   skips those changesets: the position already includes them.
+//!   skips those changes: the position already includes them.
 //!
 //! A help page is a new document each time that it shows
 //! (`Editor::new_help_doc`). Thus an entry for a help page also names its
@@ -34,7 +34,7 @@
 
 use super::Editor;
 use super::document::DocId;
-use crate::core::changeset::{Assoc, ChangeSet};
+use crate::core::change::Change;
 
 /// The most entries in the jump list, as in vim.
 pub const JUMPLIST_MAX: usize = 100;
@@ -51,7 +51,7 @@ pub struct Jump {
     /// The help page can show again in a new document from it.
     pub help: Option<String>,
     /// The length of `Document::change_log` when the entry was made. `pos`
-    /// already includes those changesets. `map_jumps` skips them once.
+    /// already includes those changes. `map_jumps` skips them once.
     logged: usize,
 }
 
@@ -88,7 +88,7 @@ impl Editor {
     /// document. If the last entry is on the same line, `jump` replaces it.
     pub fn record_jump(&mut self, jump: Jump) {
         if let Some(doc) = self.docs.get_mut(&jump.doc) {
-            doc.marks.insert('\'', jump.pos);
+            doc.marks.set('\'', jump.pos);
         }
         if self
             .jumps
@@ -133,12 +133,12 @@ impl Editor {
 }
 
 /// Map the entries of document `id` through the changes in `log`, the
-/// change log that `Editor::sync_views` took. Skip the changesets that an
+/// change log that `Editor::sync_views` took. Skip the changes that an
 /// entry already includes.
-pub(super) fn map_jumps(jumps: &mut [Jump], id: DocId, log: &[ChangeSet]) {
+pub(super) fn map_jumps(jumps: &mut [Jump], id: DocId, log: &[Change]) {
     for jump in jumps.iter_mut().filter(|j| j.doc == id) {
-        for cs in log.iter().skip(jump.logged) {
-            jump.pos = cs.map_pos(jump.pos, Assoc::Before);
+        for change in log.iter().skip(jump.logged) {
+            jump.pos = change.map_mark(jump.pos);
         }
         jump.logged = 0;
     }

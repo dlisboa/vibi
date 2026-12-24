@@ -1,5 +1,6 @@
-//! The recent-files picker: `<Space>o` and `:recent`.
+//! The recent files: the picker (`<Space>o`, `:recent`) and the saved list.
 
+use std::fs;
 use std::path::PathBuf;
 
 use vibi::testing::harness::Harness;
@@ -67,4 +68,24 @@ fn opening_a_file_puts_it_first_in_the_recent_list() {
     h.app.editor.recent_files = vec![hello.clone(), sample.clone()];
     h.app.editor.open_path(&sample).expect("opens");
     assert_eq!(h.app.editor.recent_files, vec![sample, hello]);
+}
+
+#[test]
+fn the_list_is_saved_only_in_the_store_of_the_editor() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/test-tmp/recent_store");
+    let _ = fs::remove_dir_all(&dir);
+    let store = dir.join("vibi/recent");
+    let (hello, sample) = (fixture("hello.txt"), fixture("sample.rs"));
+
+    let mut h = Harness::with_size("|a\n", 80, 18);
+    assert_eq!(h.app.editor.recent_store, None, "tests save nothing");
+    h.app.editor.use_recent_store(Some(store.clone()));
+    h.app.editor.open_path(&hello).expect("opens");
+    h.app.editor.open_path(&sample).expect("opens");
+    let saved = format!("{}\n{}\n", sample.display(), hello.display());
+    assert_eq!(fs::read_to_string(&store).expect("read"), saved);
+
+    let mut next = Harness::with_size("|a\n", 80, 18);
+    next.app.editor.use_recent_store(Some(store));
+    assert_eq!(next.app.editor.recent_files, vec![sample, hello]);
 }

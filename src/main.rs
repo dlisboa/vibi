@@ -18,7 +18,8 @@
 //!
 //! `--headless` runs without a terminal and exits with status 1 if the
 //! final message is an error. Use it for quick checks by hand or by a
-//! script. `VIBI_DEBUG_PANIC=1` makes the terminal mode panic after the
+//! script. It has no crash recovery and does not use the saved list of
+//! recent files. `VIBI_DEBUG_PANIC=1` makes the terminal mode panic after the
 //! first frame, and `VIBI_DEBUG_PANIC='<C-y>'` when that key arrives, for
 //! the panic tests.
 //!
@@ -118,7 +119,6 @@ fn parse_files(args: &[String]) -> Result<Files, String> {
 /// the other files open all the same. Without files, show the start
 /// screen.
 fn open_files(mut editor: Editor, files: &Files) -> Editor {
-    editor.recent_files = vibi::editor::recent::load();
     if files.paths.is_empty() {
         editor.show_start_screen = true;
         return editor;
@@ -134,6 +134,7 @@ fn open_files(mut editor: Editor, files: &Files) -> Editor {
 fn edit(files: &Files) -> Result<(), String> {
     let mut editor = Editor::new(Config::load());
     editor.recovery_dir = vibi::editor::recovery::default_dir();
+    editor.use_recent_store(vibi::editor::recent::default_store());
     vibi::app::run_in_terminal(open_files(editor, files)).map_err(|e| e.to_string())
 }
 

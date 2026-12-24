@@ -4,6 +4,7 @@
 pub mod autopair;
 pub mod bracket;
 pub mod case;
+pub mod change;
 pub mod changeset;
 pub mod chars;
 pub mod comment;

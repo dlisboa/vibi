@@ -105,7 +105,7 @@ exactly two cells wide. `cargo xtask shot` (Task 1.12) converts the SVG to PNG.
 Code: `src/ui/compositor.rs`, `src/ui/popup.rs`, `src/ui/which_key.rs`.
 
 The editor view is the base of each frame. `App::layers` (a `Compositor`) is a stack of `Component`s
-over it: popups now, menus and pickers later.
+over it: which-key, hover, the LSP menus, the picker, the undo tree and the `:sh` output.
 
 ```
 layer 1   ┌ which-key ┐     drawn last
@@ -160,16 +160,30 @@ middle of the screen, and `popup::split_preview` divides it into the list and th
 
 ## Menus and command-line completion
 
-Code: `src/ui/menu.rs`, `src/ui/cmdline.rs`.
+Two widgets show a list of matches. They share `popup::draw_box`, but no other code:
 
-`Menu<T: MenuItem>` draws a scrollable list in a rounded popup with 1 cell of horizontal padding.
-When the items overflow the height, a `▐` scrollbar appears on the right inner column. When the
-selected item returns `doc() == Some(_)`, a rounded side panel opens beside the menu with
-word-wrapped text.
+| Widget | Code | Opened by | Place | Documentation |
+|---|---|---|---|---|
+| `Menu`, in `ActionMenu` | `src/ui/menu.rs` | LSP completion, LSP code actions | at the cursor (`Anchor::Cursor`) | a panel beside the menu |
+| completion grid | `src/ui/completion_grid.rs` | `<Tab>` on the `:` line | above the command line (`Anchor::AboveCmdline`) | the last row of the box |
 
-- Command-line `<Tab>` completion opens a `Menu` above the status line (`Anchor::AboveCmdline`).
-  Ex commands and `:set` options show their description in the side panel.
-- LSP code actions and completion wrap `Menu` in `ActionMenu`.
+**`Menu<T: MenuItem>`** draws one item on each row, in a rounded popup with 1 cell of horizontal
+padding and at most 12 rows. When there are more items, a `▐` scrollbar uses the right inner column.
+When the selected item returns `doc() == Some(_)`, a rounded side panel opens on the right of the
+menu, with word-wrapped text. If the right side has less than 16 cells, the panel opens on the left.
+If the left side has less than 16 cells too, there is no panel.
+
+`ActionMenu` is the only user of `Menu`. It is a layer of the compositor, and it holds the items and
+handles the keys. An LSP completion has a badge for its kind, and its detail and documentation go to the side
+panel. A code action has a number and no documentation. The other popups with a list (the picker, the
+undo tree, which-key) draw their rows without `Menu`.
+
+**The completion grid** is not a layer. The state is `Completion`, in `Editor::cmdline`
+(`src/editor/message.rs`), and `src/commands/cmdline.rs` changes it. `ui::cmdline::render` draws the
+grid when `completion` is `Some`. `core::grid::Grid` gives the shape: `ui` draws with it, and
+`commands` moves the selection with it, so the two agree. Commands and `:set` options have a
+documentation row; files, buffers, help tags and filetypes have none. See
+[ex.md](ex.md#the-completion-grid) for the layout and the keys.
 
 ## Error box
 

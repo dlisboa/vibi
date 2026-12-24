@@ -121,44 +121,41 @@ fn paste(cx: &mut Context, after: bool) {
     let Some(yank) = cx.editor.registers.get(cx.register) else {
         return;
     };
-    let one_cursor = cx.editor.current().0.cursors.len() == 1;
-    if one_cursor && yank.text.is_empty() {
-        return;
-    }
-    if one_cursor && yank.linewise {
-        paste_lines(cx.editor, &yank.text.repeat(cx.count_or(1)), after);
-    } else {
+    if cx.editor.current().0.cursors.len() > 1 || !yank.text.is_empty() {
         paste_each(cx.editor, &yank, after, cx.count_or(1));
     }
 }
 
-/// `p`/`P` of whole lines with one cursor: paste them below (`after`) or
-/// above the cursor line. The cursor goes to the first non-blank char of
-/// the first pasted line.
-fn paste_lines(editor: &mut Editor, s: &str, after: bool) {
-    let (view, doc) = editor.current_mut();
-    let (edit, offset) = paste_lines_edit(&doc.text, view.cursors.primary().pos, s, after);
-    let first_line = edit.start + offset;
-    doc.apply_edits([edit], &mut view.cursors);
-    let pos = first_non_blank_at(&doc.text, first_line);
-    *view.cursors.primary_mut() = Cursor::at(pos);
+/// The edit that adds the lines `s` below `line`, and the offset of the
+/// first new line from the start of the edit.
+///
+/// The edit is at the start of the next line, and not at the end of `line`:
+/// on an empty line these ends are one place, and a mark there would go
+/// down with the new lines. After a last line without a line break, the
+/// line break goes before `s`, so the text still ends without one.
+pub(super) fn lines_below(text: &ropey::Rope, line: usize, s: &str) -> (Edit, usize) {
+    let at = next_line_start(text, line);
+    if at > 0 && text.char(at - 1) == '\n' {
+        return (Edit::insert(at, s), 0);
+    }
+    let s = s.strip_suffix('\n').unwrap_or(s);
+    (Edit::insert(at, format!("\n{s}")), 1)
 }
 
 /// The edit that pastes the lines `s` below (`after`) or above the line of
 /// `pos`, and the offset of the first pasted line from the start of the
-/// edit. After a last line without a line break, the line break goes before
-/// `s`, so the text still ends without one.
-fn paste_lines_edit(text: &ropey::Rope, pos: usize, s: &str, after: bool) -> (Edit, usize) {
+/// edit. In an empty text, the lines replace the one empty line.
+pub(super) fn paste_lines_edit(
+    text: &ropey::Rope,
+    pos: usize,
+    s: &str,
+    after: bool,
+) -> (Edit, usize) {
     let line = visible_line(text, pos);
-    if !after {
-        return (Edit::insert(text.line_to_char(line), s), 0);
+    if after && text.len_chars() > 0 {
+        return lines_below(text, line, s);
     }
-    let at = next_line_start(text, line);
-    if at > 0 && text.char(at - 1) != '\n' {
-        let s = s.strip_suffix('\n').unwrap_or(s);
-        return (Edit::insert(at, format!("\n{s}")), 1);
-    }
-    (Edit::insert(at, s), 0)
+    (Edit::insert(text.line_to_char(line), s), 0)
 }
 
 /// `J` (or `gJ` if `raw`): join `count` lines at each cursor, 2 or more, in
@@ -409,8 +406,7 @@ fn edit_each(
         editor.failed = true;
         return;
     }
-    let starts: Vec<usize> = edits.iter().map(|edit| edit.start).collect();
-    let starts = doc.apply_edits_and_map(edits, &mut view.cursors, &starts);
+    let starts = doc.apply_edits(edits, &mut view.cursors);
     let positions: Vec<usize> = starts
         .iter()
         .zip(offsets)
@@ -420,7 +416,8 @@ fn edit_each(
 }
 
 /// `p`/`P` at each cursor. Each pastes its own part if the yank has one part
-/// per cursor, else the whole text.
+/// per cursor, else the whole text. After a paste of lines, each cursor goes
+/// to the first non-blank char of its first pasted line.
 fn paste_each(
     editor: &mut Editor,
     yank: &crate::editor::register::Yank,
@@ -429,14 +426,15 @@ fn paste_each(
 ) {
     let n = editor.current().0.cursors.len();
     edit_each(editor, |text, i, pos| {
-        let part = if yank.parts.len() == n {
-            &yank.parts[i]
-        } else {
-            &yank.text
-        };
-        let s = part.repeat(count);
+        let s = yank.part(i, n).repeat(count);
         Some(paste_edit(text, pos, &s, yank.linewise, after))
     });
+    if yank.linewise {
+        let (view, doc) = editor.current_mut();
+        for cursor in view.cursors.iter_mut() {
+            *cursor = Cursor::at(first_non_blank_at(&doc.text, cursor.pos));
+        }
+    }
 }
 
 /// The edit that pastes `s` at `pos` (`p` if `after`, else `P`), and the

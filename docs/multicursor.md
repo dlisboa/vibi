@@ -12,7 +12,7 @@ cursors are drawn with the theme style `secondary_cursor`.
 | Key | Mode | Action |
 |---|---|---|
 | `<C-n>` | normal | Select the word under the cursor. Store `\<word\>` in `Editor::multi_pattern`. |
-| `<C-n>` | visual | Add a selection at the next match after the last selection (wraps). |
+| `<C-n>` | visual | Add a selection at the next match after the last selection (wraps). A line break at the end of the first selection (`v$`) is left out: a match cannot contain it. |
 | `<C-x>` | visual | Remove the newest selection, then add the match after it (skip). |
 | `<C-p>` | visual | Remove the newest selection. |
 | `<A-n>`, `gC` | normal | Select every match of the word under the cursor. |
@@ -28,7 +28,8 @@ act on the newest selection.
 1. **Merge.** `Cursors::normalize` sorts the cursors and merges two cursors at the same position or
    two selections that overlap. The merged cursor is primary if one of the two was primary.
 2. **One changeset.** An edit at N cursors is one `ChangeSet::from_edits`, thus one undo step and
-   one LSP change. The cursors that did not edit move with `map_pos`.
+   one LSP change. The cursors that did not edit move with `map_pos`. A cursor that did edit goes to
+   the start of its own edit, or to an offset from it. `Document::apply_edits` returns these starts.
 3. **Motions** move each cursor on its own, then `normalize` runs.
 4. **Insert mode** types at each cursor (`insert.rs`, `edit_each`). `i a I A` move each cursor
    before the session starts.
@@ -45,14 +46,20 @@ cursors        ranges                      one changeset           cursors after
 
 - One cursor is a list of one range. The code is the same for one and for several ranges. The module
   doc of `operators.rs` lists the few differences.
-- `gu`, `gU`, `g~`, `>`, `<` and `=` make no undo step if they change nothing at any cursor. If they
-  change text at one cursor or more, that is one undo step for all cursors.
+- An edit that changes nothing at any cursor makes no undo step (see [rope.md](rope.md) §7). If it
+  changes text at one cursor or more, that is one undo step for all cursors.
 - `OpRanges::without_overlaps` sorts the ranges and drops a range that overlaps the range before it.
 - `d` joins whole lines that touch into one edit (`delete_edits`). A delete of the last line also
   deletes the line break before it, and that line break can be in the range of the cursor above.
+- Two edits can touch: `v<C-n>rx` on `aab` replaces `0..1` and `1..2`. The changeset merges them to
+  `Delete 2, Insert "xx"`, and `map_pos` then gives one place for both starts, so the two cursors
+  would become one. `changeset::new_starts` adds the length changes of the edits before each edit
+  instead: `0` and `1`. If the text between two cursors is deleted (`x` on `|a|ab`), their starts are
+  equal, and the cursors do become one.
 - `!` (filter) and `gq` act on the primary range only. A shell command per cursor is not useful.
-- Visual `d c y ~ u U` use the selection of each cursor (`visual::selection_ranges`). Block
-  selections keep their own path (`block_operator`).
+- Visual `d c y r p ~ u U` use the selection of each cursor (`visual::selection_ranges`). Block
+  selections keep their own path (`block_operator`). Visual `s` uses `selection_ranges` for a block
+  too: there, a cursor has one range per line.
 - `r` and `~` follow the same rule with a count: `edit_each` drops an edit that overlaps the edit
   before it.
 - `J` joins at each cursor, top down, in one step. Cursors on lines that an earlier join already
@@ -69,9 +76,11 @@ linewise yank each part already ends with `\n`, also for a last line without a l
 | N | N | Each cursor pastes its own part, in document order. |
 | N | other | Each cursor pastes `text`. |
 
+Visual `p` follows the same table (`Yank::part`), with one selection per cursor.
+
 Whole lines go below or above the line of each cursor. If the last line has no line break,
-`paste_lines_edit` puts one before the pasted lines and takes the one after them away. One cursor
-uses the same function.
+`paste_lines_edit` puts one before the pasted lines and takes the one after them away. Each cursor
+then goes to the first non-blank char of its first pasted line. One cursor uses the same functions.
 
 ## Dot repeat
 

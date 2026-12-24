@@ -36,6 +36,7 @@ pub mod scroll;
 pub mod search;
 pub mod surround;
 pub mod visual;
+pub mod visual_paste;
 pub mod widen;
 pub mod windows;
 
@@ -45,6 +46,7 @@ use crate::core::cursor::Cursor;
 use crate::core::motion::MotionCtx;
 use crate::core::position::{first_non_blank, last_line, visible_line};
 use crate::editor::Editor;
+use crate::editor::mode::Mode;
 use crate::editor::register::YankKind;
 use crate::editor::view::{View, limit_scrolloff};
 use crate::input::pending::{Resolution, Resolved};
@@ -302,7 +304,7 @@ pub static ALL: &[&Command] = &[
     &visual::visual_toggle_case,
     &visual::visual_replace,
     &visual::visual_join,
-    &visual::visual_paste,
+    &visual_paste::visual_paste,
     &visual::block_insert,
     &visual::block_append,
     &edit::delete_char,
@@ -410,6 +412,7 @@ pub struct MotionInputs {
     search: Option<(crate::core::search::Pattern, bool)>,
     marks: Vec<(char, usize)>,
     view: crate::core::motion::ViewInfo,
+    visual: bool,
 }
 
 impl MotionInputs {
@@ -430,7 +433,8 @@ impl MotionInputs {
                 .search
                 .as_ref()
                 .map(|s| (s.pattern.clone(), s.forward)),
-            marks: doc.marks.iter().map(|(name, pos)| (*name, *pos)).collect(),
+            marks: doc.marks.iter().collect(),
+            visual: matches!(editor.mode, Mode::Visual(_)),
             view: crate::core::motion::ViewInfo {
                 top: view.top_line,
                 height,
@@ -449,6 +453,7 @@ impl MotionInputs {
             search: self.search.as_ref().map(|(p, forward)| (p, *forward)),
             view: Some(self.view),
             marks: &self.marks,
+            visual: self.visual,
         }
     }
 }

@@ -7,7 +7,7 @@ Code: `src/core/widen.rs` (the ladder), `src/commands/widen.rs` (the commands),
 
 | Key | Mode | Action |
 |---|---|---|
-| `<C-9>`, `<A-o>` | normal, visual | Select the next larger text object at each cursor. Enter charwise visual mode. |
+| `<C-9>`, `<A-o>` | normal, visual | Select the next larger text object at each cursor. Enter charwise visual mode, or linewise visual mode for lines up to the end of the text. |
 | `<C-0>`, `<A-i>` | visual | Go back to the range before the last `<C-9>`. Below the first step, leave visual mode. |
 
 ### The ladder
@@ -15,7 +15,8 @@ Code: `src/core/widen.rs` (the ladder), `src/commands/widen.rs` (the commands),
 `TextObjectLadder::expand(text, range)` collects these objects at the start of the range, inner and
 around: word, the three quotes, the four bracket pairs and tags at each nesting depth, paragraph,
 and the whole file. It picks the smallest one that **strictly contains** the range. An object
-that is equal to the range is skipped, so `i(` is skipped when `a"` already covers the same text.
+that is equal to the range is skipped, so `i(` is skipped when `a"` already covers the same text, and
+`aw` is skipped on the only word of a line (it does not take the indent).
 
 ```
 f("a|bc d")      start: the empty range at the cursor
@@ -29,6 +30,10 @@ f("abc d")       ip, then the whole file
 
 A multi-line block uses the linewise inner range, as `i{` does: `{\n    ab\n}` gives `    ab\n`
 first, then the whole block.
+
+A charwise selection cannot take the last line break of the text (see
+[vi-grammar.md](vi-grammar.md#the-line-break)). Thus the whole file, or its last paragraph, is a
+linewise selection (`VisualKind::of_range`).
 
 `SelectionLadder` is a trait. A buffer with a syntax tree uses `syntax::objects::SyntaxLadder`
 instead: the next larger node of the tree ([syntax.md](syntax.md)). The ladder follows the

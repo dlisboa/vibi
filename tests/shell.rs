@@ -57,6 +57,13 @@ fn filter_range_and_undo() {
 }
 
 #[test]
+fn filter_output_without_a_line_break_stays_on_its_line() {
+    let mut h = Harness::new("|a\nb\nc\n");
+    h.keys(":1,2!printf x<CR>");
+    assert_eq!(h.text(), "x\nc\n");
+}
+
+#[test]
 fn filter_failure_keeps_buffer() {
     let mut h = Harness::new("|a\nb\n");
     h.keys(":%!echo oops >&2; exit 3<CR>");

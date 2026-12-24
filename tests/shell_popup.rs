@@ -98,6 +98,36 @@ fn the_popup_can_sit_above_the_command_line() {
 }
 
 #[test]
+fn the_popup_keeps_its_share_of_a_very_wide_screen() {
+    // 7300 * 9 does not fit in a `u16`.
+    let mut h = Harness::with_size("|a\n", 7300, 20);
+    h.keys(":sh yes x | head -8000 | tr -d '\\n'<CR>");
+    let screen = h.screen();
+    let top = screen.lines().find(|l| l.contains('╭')).expect("a box");
+    assert_eq!(top.trim_start_matches(['~', ' ']).chars().count(), 6570);
+}
+
+#[test]
+fn a_popup_without_a_row_for_the_output_keeps_its_border() {
+    let mut h = Harness::with_size("|a\n", 40, 3);
+    h.keys(":sh seq 1 9<CR>");
+    // The box has two rows: the top border and the bottom border.
+    for keys in ["", "k", "<C-u>", "g", "<C-d>", "g"] {
+        h.keys(keys);
+        let screen = h.screen();
+        let last = screen.lines().last().expect("a row");
+        assert!(last.contains("╰──"), "after {keys:?}:\n{screen}");
+        assert!(!last.contains(['1', '9']), "after {keys:?}:\n{screen}");
+    }
+    // The scroll position is valid when the screen becomes higher.
+    h.app.backend_mut().resize(40, 8);
+    h.keys("");
+    assert_eq!(row_of(&h, "│ 1 "), row_of(&h, "exit 0") + 1);
+    h.keys("G");
+    assert!(h.screen().contains("│ 9 "), "{}", h.screen());
+}
+
+#[test]
 fn a_long_output_follows_the_end_and_scrolls() {
     let mut h = Harness::with_size("|a\n", 60, 20);
     h.keys(":sh seq 1 100<CR>");
@@ -117,18 +147,13 @@ fn a_long_output_follows_the_end_and_scrolls() {
 
 #[test]
 fn percent_is_the_current_file_and_the_command_runs_in_its_root() {
-    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/test-tmp/sh_popup");
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(dir.join(".git")).expect("create dir");
-    std::fs::write(dir.join("my file.txt"), "x\n").expect("write");
-    let mut h = Harness::with_size("", 80, 20);
-    h.keys(&format!(":e {}<CR>", dir.join("my file.txt").display()));
-    h.keys(":sh cat %; pwd<CR>");
+    let (mut h, _dir) = open_file("sh_popup");
+    h.keys(":sh cat %; basename \"$PWD\"<CR>");
     let screen = h.screen();
-    assert!(screen.contains('x'), "{screen}");
+    assert!(screen.contains("│ x "), "the text of the file:\n{screen}");
     assert!(
-        screen.contains("sh_popup"),
-        "pwd is the project root:\n{screen}"
+        screen.contains("│ sh_popup "),
+        "the directory is the project root:\n{screen}"
     );
 }
 
@@ -170,7 +195,9 @@ fn output_over_the_line_limit_is_cut_and_the_command_stops() {
 }
 
 /// A project directory `target/test-tmp/{name}` with `my file.txt`, which
-/// the harness has open.
+/// the harness has open. The popup cuts a line that is wider than the
+/// screen, and the checkout can have a path of any length. So do not look
+/// for the full path of the directory on the screen.
 fn open_file(name: &str) -> (Harness, std::path::PathBuf) {
     let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("target/test-tmp")
@@ -178,7 +205,7 @@ fn open_file(name: &str) -> (Harness, std::path::PathBuf) {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join(".git")).expect("create dir");
     std::fs::write(dir.join("my file.txt"), "x\n").expect("write");
-    let mut h = Harness::with_size("", 300, 20);
+    let mut h = Harness::with_size("", 60, 20);
     h.keys(&format!(":e {}<CR>", dir.join("my file.txt").display()));
     (h, dir)
 }
@@ -186,16 +213,12 @@ fn open_file(name: &str) -> (Harness, std::path::PathBuf) {
 #[test]
 fn name_variables_expand_to_the_parts_of_the_path() {
     let (mut h, dir) = open_file("sh_vars_parts");
-    h.keys(":sh echo name={filename}. dir={filedir}. path={filepath}.<CR>");
-    let screen = h.screen();
-    assert!(screen.contains("name=my file.txt."), "{screen}");
-    assert!(
-        screen.contains(&format!("dir={}.", dir.display())),
-        "{screen}"
-    );
-    assert!(
-        screen.contains(&format!("path={}.", dir.join("my file.txt").display())),
-        "{screen}"
+    h.keys(":sh echo {filename} : {filedir} : {filepath} > parts.txt<CR>");
+    let parts = std::fs::read_to_string(dir.join("parts.txt")).expect("the command wrote it");
+    let file = dir.join("my file.txt");
+    assert_eq!(
+        parts,
+        format!("my file.txt : {} : {}\n", dir.display(), file.display())
     );
 }
 

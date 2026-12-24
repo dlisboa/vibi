@@ -28,24 +28,30 @@ fn alt_o_word_then_quotes_then_parens() {
 
 #[test]
 fn alt_o_multiline_block_then_paragraph() {
+    // `aw` does not take the indent, so it is the same text as `iw` here, and
+    // the ladder skips it.
     let before = "fn x() {\n    a|b\n}\n\nnext\n";
-    assert_eq!(
-        text_after(before, "<C-9><C-9><C-9>d"),
-        "fn x() {\n}\n\nnext\n"
-    );
-    assert_eq!(
-        text_after(before, "<C-9><C-9><C-9><C-9>d"),
-        "fn x() \n\nnext\n"
-    );
-    assert_eq!(text_after(before, "<C-9><C-9><C-9><C-9><C-9>d"), "\nnext\n");
+    assert_eq!(text_after(before, "<C-9>d"), "fn x() {\n    \n}\n\nnext\n");
+    assert_eq!(text_after(before, "<C-9><C-9>d"), "fn x() {\n}\n\nnext\n");
+    assert_eq!(text_after(before, "<C-9><C-9><C-9>d"), "fn x() \n\nnext\n");
+    assert_eq!(text_after(before, "<C-9><C-9><C-9><C-9>d"), "\nnext\n");
 }
 
 #[test]
 fn alt_o_ends_at_whole_file() {
     let mut h = Harness::new("a|b\n\ncd\n");
     h.keys("<C-9><C-9><C-9><C-9><C-9><C-9>");
+    assert_eq!(h.mode(), Mode::Visual(VisualKind::Line));
     h.keys("d");
     assert_eq!(h.text(), "");
+}
+
+#[test]
+fn alt_o_takes_the_last_line_break_of_the_text() {
+    assert_eq!(text_after("a\n\nb |c\n", "<C-9><C-9><C-9>d"), "a\n\n");
+    let mut h = Harness::new("a\n\nb |c\n");
+    h.keys("<C-9><C-9><C-9><C-0>");
+    assert_eq!(h.mode(), Mode::Visual(VisualKind::Char), "back to `aw`");
 }
 
 #[test]

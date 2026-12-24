@@ -18,7 +18,8 @@ use ropey::Rope;
 
 use crate::config::filetypes::Filetypes;
 use crate::config::options::Options;
-use crate::core::changeset::{Assoc, ChangeSet, Edit};
+use crate::core::change::Change;
+use crate::core::changeset::{Assoc, ChangeSet, Edit, new_starts};
 use crate::core::cursor::Cursors;
 use crate::core::editorconfig::{self as core_ec, Charset, EditorConfig};
 use crate::core::history::History;
@@ -30,6 +31,7 @@ use crate::editor::inlay::VisualLine;
 use crate::editor::language;
 use crate::editor::last_visual::LastVisual;
 use crate::editor::lsp_state::{Diagnostic, DocLsp, InlayHint, LspChange};
+use crate::editor::marks::Marks;
 use crate::editor::recovery::Recovery;
 use crate::syntax::Syntax;
 
@@ -72,19 +74,20 @@ pub struct Document {
     pub had_final_newline: bool,
     /// The modification time of the file at the last read or save.
     pub mtime: Option<SystemTime>,
-    /// The marks of this document: `a`–`z`, `A`–`Z`, and the special marks
-    /// `'` (before the last jump) and `.` (the last change). Every edit
-    /// maps them, so they follow their text.
-    pub marks: BTreeMap<char, usize>,
+    /// The marks of this document. Every edit maps them.
+    pub marks: Marks,
     /// The last visual selection, for `gv`. Every edit maps it.
     pub last_visual: Option<LastVisual>,
     /// Positions that commands follow through edits, for example the lines
     /// that `:g` marks. Every edit maps them, as it maps the marks.
     pub tracked: Vec<usize>,
-    /// The changesets applied since the last `Editor::sync_views`. The
-    /// editor maps the cursors of the other views of this document through
-    /// them.
-    pub change_log: Vec<ChangeSet>,
+    /// The changes since the last `Editor::sync_views`. The editor maps the
+    /// jump list and the cursors of the other views of this document
+    /// through them.
+    pub change_log: Vec<Change>,
+    /// How many edits ran, also those that did not change the text. `.`
+    /// uses it to know that a command was an edit (`app::repeat`).
+    pub edits_run: usize,
     /// The diagnostics of the language server. Every edit maps them.
     pub diagnostics: Vec<Diagnostic>,
     /// The inline LSP inlay hints of the document, sorted by `pos`.
@@ -145,10 +148,11 @@ impl Document {
             history: History::default(),
             line_ending,
             mtime: None,
-            marks: BTreeMap::new(),
+            marks: Marks::default(),
             last_visual: None,
             tracked: Vec::new(),
             change_log: Vec::new(),
+            edits_run: 0,
             diagnostics: Vec::new(),
             inlay_hints: Vec::new(),
             lsp: None,
@@ -171,13 +175,24 @@ impl Document {
     /// Apply `cs` to the text, record it in the history and map `cursors`
     /// through it. If no history step is open, the change is its own step.
     pub fn apply(&mut self, cs: ChangeSet, cursors: &mut Cursors) {
+        self.apply_change(Change::new(cs, &self.text), cursors);
+    }
+
+    /// Apply `change`, as `apply` does.
+    ///
+    /// A change without an insert or a delete makes no undo step, so the
+    /// next `u` undoes a change that you can see.
+    pub fn apply_change(&mut self, change: Change, cursors: &mut Cursors) {
+        self.edits_run += 1;
+        if change.set().first_change().is_none() {
+            return;
+        }
         let own_step = !self.history.is_open();
         if own_step {
             self.history.begin_step(cursors);
         }
-        if let Some(last) = &mut self.last_visual {
-            last.note(&self.history);
-        }
+        self.note_places();
+        let cs = change.set();
         let inverse = cs.invert(&self.text);
         if let Some(lsp) = &mut self.lsp {
             lsp.changes
@@ -186,49 +201,59 @@ impl Document {
         let old = self.syntax.is_some().then(|| self.text.clone());
         cs.apply(&mut self.text);
         if let (Some(syntax), Some(old)) = (&mut self.syntax, old) {
-            syntax.update(&cs, &old, &self.text);
+            syntax.update(cs, &old, &self.text);
         }
-        cursors.map(&cs);
-        self.map_positions(&cs);
+        cursors.map(cs);
+        self.map_positions(&change);
         if let Some(first) = cs.first_change() {
-            self.marks.insert('.', cs.map_pos(first, Assoc::Before));
+            self.marks.set('.', cs.map_pos(first, Assoc::Before));
         }
-        self.history.record(cs, inverse);
+        self.change_log.push(change.clone());
+        self.history.record(change.into_set(), inverse);
         if own_step {
             self.history.end_step(cursors);
         }
     }
 
     /// Apply `edits` as one change, as `apply` does. The edits must be
-    /// sorted and must not overlap (`ChangeSet::from_edits`).
-    pub fn apply_edits(&mut self, edits: impl IntoIterator<Item = Edit>, cursors: &mut Cursors) {
-        self.apply(ChangeSet::from_edits(self.text.len_chars(), edits), cursors);
-    }
-
-    /// Apply `edits` as `apply_edits` does. Return where each of `positions`
-    /// is after the change: at an insert, before the new text.
-    pub fn apply_edits_and_map(
+    /// sorted and must not overlap (`ChangeSet::from_edits`). An edit that
+    /// puts the same text again is left out: if all are so, there is no undo
+    /// step.
+    ///
+    /// Return where each edit starts in the new text. Edits that touch keep
+    /// a start of their own (`changeset::new_starts`).
+    pub fn apply_edits(
         &mut self,
         edits: impl IntoIterator<Item = Edit>,
         cursors: &mut Cursors,
-        positions: &[usize],
     ) -> Vec<usize> {
-        let cs = ChangeSet::from_edits(self.text.len_chars(), edits);
-        let map = |&pos: &usize| cs.map_pos(pos, Assoc::Before);
-        let mapped = positions.iter().map(map).collect();
-        self.apply(cs, cursors);
-        mapped
+        let mut edits: Vec<Edit> = edits.into_iter().collect();
+        let starts = new_starts(&edits);
+        edits.retain(|edit| edit.changes(&self.text));
+        self.apply(ChangeSet::from_edits(self.text.len_chars(), edits), cursors);
+        starts
     }
 
-    /// Map the marks, the last selection and the tracked positions through
-    /// `cs`, and log it for the other views.
-    fn map_positions(&mut self, cs: &ChangeSet) {
-        for pos in self.marks.values_mut().chain(self.tracked.iter_mut()) {
-            *pos = cs.map_pos(*pos, Assoc::Before);
+    /// Note the marks and the last selection at the current revision,
+    /// before the text changes (`editor::noted`).
+    fn note_places(&mut self) {
+        self.marks.note(&self.history);
+        if let Some(last) = &mut self.last_visual {
+            last.note(&self.history);
+        }
+    }
+
+    /// Map the marks, the last selection, the tracked positions, the
+    /// diagnostics and the inlay hints through `change`.
+    fn map_positions(&mut self, change: &Change) {
+        self.marks.map(change);
+        for pos in &mut self.tracked {
+            *pos = change.map_mark(*pos);
         }
         if let Some(last) = &mut self.last_visual {
-            last.map(cs);
+            last.map(change);
         }
+        let cs = change.set();
         for diag in &mut self.diagnostics {
             let start = cs.map_pos(diag.range.0, Assoc::After);
             let end = cs.map_pos(diag.range.1, Assoc::Before).max(start);
@@ -237,7 +262,6 @@ impl Document {
         for hint in &mut self.inlay_hints {
             hint.pos = cs.map_pos(hint.pos, Assoc::After);
         }
-        self.change_log.push(cs.clone());
     }
 
     /// Tell the language server to take the whole text at the next sync.
@@ -399,13 +423,16 @@ impl Document {
         &mut self,
         go: impl FnOnce(&mut History, &mut Rope) -> Option<(Cursors, Vec<ChangeSet>)>,
     ) -> Option<Cursors> {
-        if let Some(last) = &mut self.last_visual {
-            last.note(&self.history);
-        }
+        self.note_places();
+        let mut old = self.text.clone();
         let (cursors, applied) = go(&mut self.history, &mut self.text)?;
-        for cs in &applied {
-            self.map_positions(cs);
+        for cs in applied {
+            let change = Change::new(cs, &old);
+            change.set().apply(&mut old);
+            self.map_positions(&change);
+            self.change_log.push(change);
         }
+        self.marks.restore(&self.history);
         if let Some(last) = &mut self.last_visual {
             last.restore(&self.history);
         }
@@ -826,6 +853,24 @@ mod tests {
         assert_eq!(cursors.primary().pos, 2);
         doc.undo();
         assert_eq!(doc.text, "abc\n");
+    }
+
+    #[test]
+    fn an_edit_that_puts_the_same_text_makes_no_step() {
+        let mut doc = Document::from_str(DocId(1), "abc\n");
+        let mut cursors = Cursors::single(2);
+        let same = || [Edit::replace(0..1, "a"), Edit::delete(1..1)];
+        assert_eq!(doc.apply_edits(same(), &mut cursors), [0, 1]);
+        assert!(!doc.is_modified());
+        let one = [Edit::replace(0..1, "xy"), Edit::replace(1..2, "b")];
+        assert_eq!(doc.apply_edits(one, &mut cursors), [0, 2]);
+        assert_eq!(doc.text, "xybc\n");
+        doc.undo();
+        assert_eq!(
+            (doc.text.to_string().as_str(), doc.is_modified()),
+            ("abc\n", false)
+        );
+        assert_eq!(doc.edits_run, 2);
     }
 
     #[test]

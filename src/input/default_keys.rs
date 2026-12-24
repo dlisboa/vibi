@@ -6,8 +6,8 @@
 use super::keymap::{Action, CharTarget, Keymap, Keymaps};
 use crate::commands::{
     Command, Operator, cmdline, comment, diagnostics, edit, help, insert, leader, lsp, marks,
-    multicursor, normal, objects, pickers, replace, scroll, search, surround, visual, widen,
-    windows,
+    multicursor, normal, objects, pickers, replace, scroll, search, surround, visual, visual_paste,
+    widen, windows,
 };
 use crate::core::motion::Motion;
 use crate::core::textobject::{SyntaxObject, TextObject};
@@ -276,8 +276,8 @@ fn bind_visual_mode(map: &mut Keymap) {
         ("U", &visual::visual_upper),
         ("~", &visual::visual_toggle_case),
         ("J", &visual::visual_join),
-        ("p", &visual::visual_paste),
-        ("P", &visual::visual_paste),
+        ("p", &visual_paste::visual_paste),
+        ("P", &visual_paste::visual_paste),
         ("I", &visual::block_insert),
         ("A", &visual::block_append),
         (">", &visual::visual_indent),

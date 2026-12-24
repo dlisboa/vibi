@@ -112,6 +112,12 @@ impl<'a> VisualLine<'a> {
         self.pieces().last().map_or(0, LinePiece::col_end)
     }
 
+    /// The number of screen rows of the line with soft wrap, in a window of
+    /// `body_w` cells. An empty line has one row.
+    pub fn rows(&self, body_w: usize) -> usize {
+        self.width().max(1).div_ceil(body_w)
+    }
+
     /// The visual column of the char at `char_col`.
     ///
     /// A cursor on a real char sits after any hints attached to `char_col`.

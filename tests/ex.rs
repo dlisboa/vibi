@@ -256,6 +256,9 @@ fn edit_bang_keeps_the_selection_for_gv() {
     assert_eq!(h.text(), "foo\nbaz\nqux\n");
     h.keys("ggVj<Esc>ggdd:e!<CR>gvd");
     assert_eq!(h.text(), "bar\nbaz\nqux\n");
+    // A block made with `$` still goes to the end of each line.
+    h.keys(":e!<CR>GAxyz<Esc>:w<CR>gg<C-v>j$<Esc>:e!<CR>gvjjd");
+    assert_eq!(h.text(), "\n\n\n\n");
 }
 
 #[test]

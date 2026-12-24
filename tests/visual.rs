@@ -54,6 +54,21 @@ fn modes_switch_and_exit() {
 }
 
 #[test]
+fn the_end_of_visual_mode_puts_the_cursor_on_a_char() {
+    // `vi{` selects whole lines, so its head is on a line break.
+    case("f {\n  |ab\n}\n", "vi{<Esc>", "f {\n  a|b\n}\n");
+    case("f {\n  |ab\n}\n", "vi{<Esc>x", "f {\n  |a\n}\n");
+    case("f {\n  |ab\n}\n", "vi{vx", "f {\n  |a\n}\n");
+    case("f {\n  |ab\n}\n", "vi{V<Esc>x", "f {\n  |a\n}\n");
+    case("f {\n  |ab\n}\n", "vi{:<Esc>x", "f {\n  |a\n}\n");
+    // An empty line has no char: the cursor is on its line break.
+    case("f {\n|\n}\n", "vi{<Esc>", "f {\n|\n}\n");
+    // `gv` and the marks still have the full selection.
+    case("f {\n  |ab\n}\n", "vi{<Esc>gvd", "f {\n|}\n");
+    case("f {\n  |ab\n}\n", "vi{<Esc>:'<lt>,'>d<CR>", "f {\n|}\n");
+}
+
+#[test]
 fn gv_reselects() {
     case("|abc def", "vlygvd", "|c def");
 }
@@ -87,6 +102,27 @@ fn gv_keeps_its_columns() {
     case(text, "lv<Esc>Iab<Esc>gvd", "foo\na|bar\nbaz\nqux\n");
     case(text, "lv<Esc>>>gvd", "foo\n\t|ar\nbaz\nqux\n");
     case(text, "lvj<Esc>kJgvd", "foo\nb|z\nqux\n");
+}
+
+#[test]
+fn gv_keeps_the_column_that_j_aims_for() {
+    // After `$`, a block goes to the end of each line, also after a motion.
+    let text = "|ab\nabcd\nabcdef\n";
+    case(text, "<C-v>j$<Esc>gvjd", "|\n\n\n");
+    case(text, "<C-v>j$dugvjd", "|\n\n\n");
+    case(text, "<C-v>j$<Esc>ggOx<Esc>gvjd", "x\n|\n\n\n");
+    case(text, "<C-v>j$<Esc>GAxyz<Esc>gvjd", "|\n\n\n");
+    case(text, "<C-v>j$<Esc>gvAX<Esc>", "ab|X\nabcdX\nabcdef\n");
+    // The block goes to the new end of a line that became longer.
+    case(text, "<C-v>j$<Esc>Axyz<Esc>gvd", "|\n\nabcdef\n");
+    // A second `<Esc>` stores it again.
+    case(text, "<C-v>$<Esc>gv<Esc>gvjjd", "|\n\n\n");
+    // Other columns are kept too: `j` goes back to column 4.
+    case(
+        "abcd|ef\nab\nabcdef\n",
+        "<C-v>j<Esc>gvjd",
+        "abcd|f\nab\nabcdf\n",
+    );
 }
 
 #[test]
@@ -178,6 +214,34 @@ fn block_change_on_each_line() {
     case("ab|cd\na\nabcd", "<C-v>jjcX<Esc>", "ab|Xd\na\nabXd");
     case("|日本x\n日本x", "<C-v>jcé<Esc>", "|é本x\né本x");
     case("|e\u{301}bc\nabc", "l<C-v>jcX<Esc>", "e\u{301}|Xc\naXc");
+}
+
+#[test]
+fn block_insert_and_change_on_a_line_that_ends_at_the_block() {
+    case("|a\n\nb\n", "j<C-v>cdd<Esc>", "a\nd|d\nb\n");
+    case("|a\n\n\nb\n", "j<C-v>jcxdd<Esc>", "a\nxd|d\nxdd\nb\n");
+    case("a|bc\na\nabc\n", "<C-v>jjcX<Esc>", "a|Xc\naX\naXc\n");
+    case("a|bc\na\nabc\n", "<C-v>jjIX<Esc>", "a|Xbc\naX\naXbc\n");
+    case("a|bc\na\nabc\n", "<C-v>jj$cX<Esc>", "a|X\naX\naX\n");
+    case("|abc\n\nabc\n", "<C-v>jjcX<Esc>", "|Xbc\nX\nXbc\n");
+    case("|", "<C-v>cX<Esc>", "|X");
+}
+
+#[test]
+fn block_insert_and_change_skip_a_line_that_ends_before_the_block() {
+    case("a|bc\n\nabc\n", "<C-v>jjcX<Esc>", "a|Xc\n\naXc\n");
+    case("ab|cd\na\nabcd\n", "<C-v>jjIX<Esc>", "ab|Xcd\na\nabXcd\n");
+    // The left edge is in the second cell of the wide char.
+    case("日|x\na\n日x\n", "<C-v>jjcX<Esc>", "日|X\na\n日X\n");
+}
+
+#[test]
+fn block_change_without_text_keeps_the_register() {
+    let mut h = Harness::new("|a\n\nb\n");
+    h.keys("yiwj<C-v>cd<Esc>p");
+    assert_eq!(h.text(), "a\nda\nb\n");
+    h.keys("uu");
+    assert_eq!(h.text(), "a\n\nb\n");
 }
 
 #[test]

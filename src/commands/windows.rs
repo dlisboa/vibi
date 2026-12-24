@@ -219,30 +219,18 @@ fn cycle(editor: &mut Editor, steps: usize, forward: bool) {
     editor.set_focus(order[next]);
 }
 
-/// `<C-w>h j k l`.
+/// `<C-w>h j k l`. If the window does not show its cursor, use the top left
+/// cell of the window.
 fn go(editor: &mut Editor, side: Side) {
-    let view = editor.current().0;
-    let cursor = cursor_cell(editor).unwrap_or((view.area.x, view.area.y));
+    editor.scroll_focused();
+    let (view, doc) = editor.current();
+    let cursor = view
+        .cursor_cell(doc, &editor.config.options, editor.inlay_hints_active())
+        .unwrap_or((view.area.x, view.area.y));
     if let Some(next) = editor
         .layout
         .neighbor(editor.views_area, editor.focus, side, cursor)
     {
         editor.set_focus(next);
     }
-}
-
-/// The screen cell of the focused cursor, from the last layout.
-fn cursor_cell(editor: &Editor) -> Option<(u16, u16)> {
-    let (view, doc) = editor.current();
-    let text = &doc.text;
-    let at = crate::core::position::char_to_pos(text, view.cursors.primary().pos);
-    let row = u16::try_from(at.line.checked_sub(view.top_line)?).ok()?;
-    let gutter = crate::editor::view::View::gutter_width_for(doc, &editor.config.options);
-    let tab_width = editor.doc_tab_width(doc);
-    let col = crate::core::width::display_col(text, at.line, at.col, tab_width);
-    let x = u16::try_from(col.saturating_sub(view.left_col)).ok()?;
-    Some((
-        view.area.x.saturating_add(gutter).saturating_add(x),
-        view.area.y.saturating_add(row),
-    ))
 }
