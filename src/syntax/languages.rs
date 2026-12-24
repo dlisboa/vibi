@@ -11,8 +11,8 @@ use tree_sitter::{Language, Query};
 /// One language: its grammar and its highlight query, compiled on first
 /// use.
 pub struct LanguageConfig {
-    /// The LSP language ids that use this grammar.
-    pub ids: &'static [&'static str],
+    /// The LSP language ids that use this grammar. The first one names it.
+    ids: &'static [&'static str],
     /// The grammar.
     pub language: Language,
     parts: Vec<&'static str>,
@@ -31,6 +31,11 @@ impl std::fmt::Debug for LanguageConfig {
 }
 
 impl LanguageConfig {
+    /// The id that names the grammar.
+    pub fn id(&self) -> &'static str {
+        self.ids[0]
+    }
+
     /// The highlight query. Compiling one takes milliseconds, so each
     /// language compiles its own on first use. `None` if it does not
     /// compile.
@@ -43,7 +48,7 @@ impl LanguageConfig {
     /// The text object query (`queries/<lang>.scm`), compiled on first
     /// use. `None` for a language without one.
     pub fn objects(&self) -> Option<&Query> {
-        let init = || Query::new(&self.language, objects_source(self.ids[0])?).ok();
+        let init = || Query::new(&self.language, objects_source(self.id())?).ok();
         self.objects.get_or_init(init).as_ref()
     }
 
@@ -52,7 +57,7 @@ impl LanguageConfig {
     /// without one.
     pub fn indents(&self) -> Option<&Query> {
         let init = || {
-            let source = indent_source(self.ids[0])?.concat();
+            let source = indent_source(self.id())?.concat();
             Query::new(&self.language, &source).ok()
         };
         self.indents.get_or_init(init).as_ref()
@@ -62,7 +67,7 @@ impl LanguageConfig {
     /// of the text that are in another language (`syntax::injections`).
     /// `None` for a language without one.
     pub fn injections(&self) -> Option<&Query> {
-        let init = || Query::new(&self.language, injections_source(self.ids[0])?).ok();
+        let init = || Query::new(&self.language, injections_source(self.id())?).ok();
         self.injections.get_or_init(init).as_ref()
     }
 }
@@ -357,11 +362,11 @@ mod tests {
     #[test]
     fn every_indent_query_compiles() {
         for config in LANGUAGES.iter() {
-            let Some(parts) = indent_source(config.ids[0]) else {
+            let Some(parts) = indent_source(config.id()) else {
                 continue;
             };
             if let Err(e) = Query::new(&config.language, &parts.concat()) {
-                panic!("{}: {e}", config.ids[0]);
+                panic!("{}: {e}", config.id());
             }
         }
     }

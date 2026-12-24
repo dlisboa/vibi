@@ -34,7 +34,7 @@ use tree_sitter::{
 
 use crate::core::changeset::{ChangeSet, Op};
 pub use highlight::canonical_scope;
-use languages::{MARKDOWN_INLINE, for_id};
+use languages::for_id;
 use layers::Layer;
 pub use layers::MAX_INJECTED_BYTES;
 
@@ -53,7 +53,7 @@ pub struct Syntax {
 impl std::fmt::Debug for Syntax {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Syntax")
-            .field("language", &self.layers[0].config.ids)
+            .field("language", &self.layers[0].config.id())
             .field("layers", &self.layers.len())
             .finish_non_exhaustive()
     }
@@ -138,7 +138,7 @@ impl Syntax {
     /// there. `None` if `pos` is in the document's own language.
     pub fn embedded_language(&self, text: &Rope, pos: usize) -> Option<&'static str> {
         let layer = self.layer_at(text, pos);
-        (layer.depth > 0).then(|| layer.config.ids[0])
+        (layer.depth > 0).then(|| layer.config.id())
     }
 
     /// The deepest layer that holds char `pos`. The inline layers of
@@ -146,14 +146,14 @@ impl Syntax {
     fn layer_at(&self, text: &Rope, pos: usize) -> &Layer {
         let byte = text.char_to_byte(pos.min(text.len_chars()));
         (self.layers.iter().rev())
-            .find(|l| l.config.ids[0] != MARKDOWN_INLINE && l.contains(byte))
+            .find(|l| !l.is_markdown_inline() && l.contains(byte))
             .unwrap_or(&self.layers[0])
     }
 
     /// The trees as S-expressions, one line for each layer, for tests.
     pub fn sexp(&self) -> String {
         let lines: Vec<String> = (self.layers.iter())
-            .map(|l| format!("{} {}", l.config.ids[0], l.tree.root_node().to_sexp()))
+            .map(|l| format!("{} {}", l.config.id(), l.tree.root_node().to_sexp()))
             .collect();
         lines.join("\n")
     }
