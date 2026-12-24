@@ -121,27 +121,9 @@ fn paste(cx: &mut Context, after: bool) {
     let Some(yank) = cx.editor.registers.get(cx.register) else {
         return;
     };
-    let one_cursor = cx.editor.current().0.cursors.len() == 1;
-    if one_cursor && yank.text.is_empty() {
-        return;
-    }
-    if one_cursor && yank.linewise {
-        paste_lines(cx.editor, &yank.text.repeat(cx.count_or(1)), after);
-    } else {
+    if cx.editor.current().0.cursors.len() > 1 || !yank.text.is_empty() {
         paste_each(cx.editor, &yank, after, cx.count_or(1));
     }
-}
-
-/// `p`/`P` of whole lines with one cursor: paste them below (`after`) or
-/// above the cursor line. The cursor goes to the first non-blank char of
-/// the first pasted line.
-fn paste_lines(editor: &mut Editor, s: &str, after: bool) {
-    let (view, doc) = editor.current_mut();
-    let (edit, offset) = paste_lines_edit(&doc.text, view.cursors.primary().pos, s, after);
-    let first_line = edit.start + offset;
-    doc.apply_edits([edit], &mut view.cursors);
-    let pos = first_non_blank_at(&doc.text, first_line);
-    *view.cursors.primary_mut() = Cursor::at(pos);
 }
 
 /// The edit that pastes the lines `s` below (`after`) or above the line of
@@ -424,7 +406,8 @@ fn edit_each(
 }
 
 /// `p`/`P` at each cursor. Each pastes its own part if the yank has one part
-/// per cursor, else the whole text.
+/// per cursor, else the whole text. After a paste of lines, each cursor goes
+/// to the first non-blank char of its first pasted line.
 fn paste_each(
     editor: &mut Editor,
     yank: &crate::editor::register::Yank,
@@ -436,6 +419,12 @@ fn paste_each(
         let s = yank.part(i, n).repeat(count);
         Some(paste_edit(text, pos, &s, yank.linewise, after))
     });
+    if yank.linewise {
+        let (view, doc) = editor.current_mut();
+        for cursor in view.cursors.iter_mut() {
+            *cursor = Cursor::at(first_non_blank_at(&doc.text, cursor.pos));
+        }
+    }
 }
 
 /// The edit that pastes `s` at `pos` (`p` if `after`, else `P`), and the

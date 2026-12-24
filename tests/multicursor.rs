@@ -153,6 +153,22 @@ fn paste_lines_at_each_cursor_without_a_final_line_break() {
 }
 
 #[test]
+fn pasted_lines_put_each_cursor_on_the_first_non_blank_char() {
+    let text = "|  a\n|  b\n";
+    assert_eq!(markup_after(text, "yyp"), "  a\n  |a\n  b\n  |b\n");
+    assert_eq!(markup_after(text, "yyP"), "  |a\n  a\n  |b\n  b\n");
+    assert_eq!(
+        markup_after(text, "yy2p"),
+        "  a\n  |a\n  a\n  b\n  |b\n  b\n"
+    );
+    assert_eq!(text_after(text, "yypx"), "  a\n  \n  b\n  \n");
+    // The last line has no line break.
+    assert_eq!(markup_after("|  a\n|  b", "yyp"), "  a\n  |a\n  b\n  |b");
+    // One cursor has the same rule.
+    assert_eq!(markup_after("|  a\n  b", "yyjp"), "  a\n  b\n  |a");
+}
+
+#[test]
 fn paste_the_line_of_one_cursor_at_several() {
     assert_eq!(text_after("|a\nb", "yy<A-j>p"), "a\na\nb\na");
     assert_eq!(text_after("|x |y", "yyp"), "x y\nx y\nx y");

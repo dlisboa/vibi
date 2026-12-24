@@ -79,8 +79,8 @@ linewise yank each part already ends with `\n`, also for a last line without a l
 Visual `p` follows the same table (`Yank::part`), with one selection per cursor.
 
 Whole lines go below or above the line of each cursor. If the last line has no line break,
-`paste_lines_edit` puts one before the pasted lines and takes the one after them away. One cursor
-uses the same function.
+`paste_lines_edit` puts one before the pasted lines and takes the one after them away. Each cursor
+then goes to the first non-blank char of its first pasted line. One cursor uses the same functions.
 
 ## Dot repeat
 
