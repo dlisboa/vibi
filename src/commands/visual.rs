@@ -162,7 +162,7 @@ fn toggle(editor: &mut Editor, kind: VisualKind) {
 
 /// End visual mode: store the selection for `gv`, set the marks `<` and
 /// `>` to its start and end, and clear the anchors. The head of a selection
-/// can be on a line break (`vi{`), but a cursor in normal mode cannot.
+/// can be on a line break (`v$`), but a cursor in normal mode cannot.
 pub fn exit(editor: &mut Editor) {
     if let Mode::Visual(kind) = editor.mode {
         let (view, doc) = editor.current_mut();
@@ -269,10 +269,13 @@ fn block_operator(editor: &mut Editor, op: Operator, rows: &[Span]) {
     if op == Operator::Change {
         return change_block(editor, rows);
     }
-    let spans: Vec<Span> = rows.iter().copied().filter(|r| !r.is_empty()).collect();
-    let Some(top) = spans.first().map(|s| s.start) else {
+    let Some(top) = rows.first().map(|row| row.start) else {
         return;
     };
+    let spans: Vec<Span> = rows.iter().copied().filter(|r| !r.is_empty()).collect();
+    if spans.is_empty() {
+        return;
+    }
     let mut case = |case| {
         edit_spans(editor, &spans, |old| Some(change_case(old, case)));
     };

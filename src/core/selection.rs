@@ -4,7 +4,8 @@
 //! mode. `selection_spans` turns it into char ranges:
 //!
 //! ```text
-//! Char   one span from the anchor to the head, both included
+//! Char   one span from the anchor to the head, both included; each end can
+//!        be on a line break
 //! Line   one span of whole lines, with the last line break
 //! Block  one span per line, between two display columns
 //! ```
@@ -34,6 +35,20 @@ pub enum VisualKind {
     Block,
 }
 
+impl VisualKind {
+    /// The mode that selects exactly the chars `start..end`: `Char`, or `Line`
+    /// for lines up to the end of the text. A charwise selection cannot take
+    /// the last line break.
+    pub fn of_range(text: &Rope, start: usize, end: usize) -> Self {
+        let starts_line = start == 0 || text.char(start - 1) == '\n';
+        if starts_line && end > start && is_last_line_break(text, end - 1) {
+            Self::Line
+        } else {
+            Self::Char
+        }
+    }
+}
+
 /// A range of chars, `start..end`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Span {
@@ -60,7 +75,11 @@ pub fn selection_spans(text: &Rope, cursor: &Cursor, kind: VisualKind, tab: usiz
     match kind {
         VisualKind::Char => vec![Span {
             start: lo,
-            end: (hi + 1).min(len),
+            end: if is_last_line_break(text, hi) {
+                hi
+            } else {
+                (hi + 1).min(len)
+            },
         }],
         VisualKind::Line => vec![line_span(
             text,
@@ -73,6 +92,15 @@ pub fn selection_spans(text: &Rope, cursor: &Cursor, kind: VisualKind, tab: usiz
             rows
         }
     }
+}
+
+/// True if `pos` is the line break at the end of the text and there is text
+/// before it on its line. As in vi, a charwise selection cannot take it: the
+/// last line does not go away. An empty last line is only its line break.
+fn is_last_line_break(text: &Rope, pos: usize) -> bool {
+    pos + 1 == text.len_chars()
+        && text.char(pos) == '\n'
+        && line_len_no_eol(text, text.char_to_line(pos)) > 0
 }
 
 /// The display columns `(left, right)` of a block, both included.
@@ -163,6 +191,18 @@ mod tests {
         assert_eq!(spans("abcdef", 4, 1, VisualKind::Char), vec![(1, 5)]);
         assert_eq!(spans("ab\ncd\nef", 1, 4, VisualKind::Line), vec![(0, 6)]);
         assert_eq!(spans("ab\ncd", 4, 4, VisualKind::Line), vec![(3, 5)]);
+    }
+
+    #[test]
+    fn a_char_span_leaves_the_last_line_break() {
+        let last = |anchor, pos| spans("ab\ncd\n", anchor, pos, VisualKind::Char);
+        assert_eq!(last(0, 2), vec![(0, 3)]);
+        assert_eq!(last(3, 5), vec![(3, 5)]);
+        assert_eq!(last(5, 5), vec![(5, 5)]);
+        assert_eq!(spans("ab\n\n", 3, 3, VisualKind::Char), vec![(3, 4)]);
+        let kind = |start, end| VisualKind::of_range(&Rope::from_str("ab\ncd\n"), start, end);
+        assert_eq!([kind(0, 3), kind(3, 5)], [VisualKind::Char; 2]);
+        assert_eq!([kind(0, 6), kind(3, 6)], [VisualKind::Line; 2]);
     }
 
     #[test]

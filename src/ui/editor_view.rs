@@ -20,7 +20,7 @@ use crate::core::motion::bracket_match;
 use crate::core::position::{last_line, line_bounds, line_len_no_eol};
 use crate::core::rect::Rect;
 use crate::core::search::matches_in_line;
-use crate::core::selection::{Span, selection_spans};
+use crate::core::selection::{Span, VisualKind, selection_spans};
 use crate::core::width::char_width;
 use crate::editor::Editor;
 use crate::editor::document::Document;
@@ -321,22 +321,37 @@ fn draw_selections(ctx: &ViewCtx<'_>, surface: &mut Surface, row: Row) {
     let tab = ctx.doc.effective_tab_width(&ctx.editor.config.options);
     for cursor in ctx.view.cursors.iter() {
         for span in selection_spans(ctx.text, cursor, kind, tab) {
-            draw_selection(ctx, surface, row, span);
+            draw_selection(ctx, surface, row, span, kind);
         }
     }
 }
 
-/// Style the part of `span` that is on the row. An empty line inside the
-/// span gets one styled cell, so a linewise selection shows on it.
-fn draw_selection(ctx: &ViewCtx<'_>, surface: &mut Surface, row: Row, span: Span) {
+/// Style the part of `span` that is on the row.
+///
+/// A line break has no char on the screen. It gets the cell after the text
+/// if it is all that the span has on the line, so the selection of an empty
+/// line shows. It also gets the cell at the end of a charwise selection:
+/// there, `v$` and `v$h` select different text.
+fn draw_selection(
+    ctx: &ViewCtx<'_>,
+    surface: &mut Surface,
+    row: Row,
+    span: Span,
+    kind: VisualKind,
+) {
     let style = ctx.editor.config.theme.selection;
     let line = line_bounds(ctx.text, row.line);
     let (start, end) = (span.start.max(line.start), span.end.min(line.end));
     if start < end {
         style_span(ctx, surface, row, (start, end), style);
-    } else if span.start <= line.start && span.end > line.end && row.left == 0 {
-        let first_cell = row.cells.split_left(1).0;
-        surface.set_style(first_cell, style);
+    }
+    let takes_break = span.start <= line.end && span.end > line.end;
+    let ends_here = kind == VisualKind::Char && span.end == line.end + 1;
+    if takes_break && (start >= end || ends_here) {
+        let col = ctx.visual_line(row.line).col_of(line.len());
+        if let Some(x) = row.x_of(col) {
+            surface.set_style(Rect::new(x, row.cells.y, 1, 1), style);
+        }
     }
 }
 

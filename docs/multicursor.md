@@ -12,7 +12,7 @@ cursors are drawn with the theme style `secondary_cursor`.
 | Key | Mode | Action |
 |---|---|---|
 | `<C-n>` | normal | Select the word under the cursor. Store `\<word\>` in `Editor::multi_pattern`. |
-| `<C-n>` | visual | Add a selection at the next match after the last selection (wraps). |
+| `<C-n>` | visual | Add a selection at the next match after the last selection (wraps). A line break at the end of the first selection (`v$`) is left out: a match cannot contain it. |
 | `<C-x>` | visual | Remove the newest selection, then add the match after it (skip). |
 | `<C-p>` | visual | Remove the newest selection. |
 | `<A-n>`, `gC` | normal | Select every match of the word under the cursor. |

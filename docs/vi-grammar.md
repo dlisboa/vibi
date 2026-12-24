@@ -50,12 +50,18 @@ the text that the operator uses. `MotionResult::kind` tells the operator how to 
 
 Task 1.9 adds the vi special cases for operators, for example `cw` that acts as `ce`.
 
-### Raw positions and `clamp_normal`
+### Raw positions and `MotionCtx::clamp`
 
 In normal mode the cursor is always on a char, never on a line ending. But `dl` on the last char
 must delete it, and `dw` on the last word must delete to the end. Thus `l` and `w` can return
-the position of a line ending or of the end of the text. The normal-mode command clamps the
-result with `core::position::clamp_normal`. `j`, `k` and `$` clamp their result themselves.
+the position of a line ending or of the end of the text. The command that moves the cursor clamps
+the result with `MotionCtx::clamp`. `j`, `k` and `$` clamp their result themselves, with the same
+method.
+
+`MotionCtx::visual` selects the clamp. It is false in normal mode and after an operator:
+`position::clamp_normal` stops at the last char. It is true in a visual mode:
+`position::clamp_visual` stops one place further, on the line ending (see
+[The line break](#the-line-break)).
 
 ### The table
 
@@ -377,9 +383,9 @@ the kind and keeps the anchor. In a visual mode, `Pending` uses the visual keyma
 the same as in normal mode and move the head (`Cursor::pos`), and an operator key acts at once on
 the selection.
 
-The head can be on a line break: `vi{` selects whole lines. `visual::exit` ends every visual mode. It
-stores the selection for `gv` and the marks `<` and `>`, then it clamps each cursor to a char, because
-a cursor in normal mode is never on a line break (`position::clamp_normal`).
+`visual::exit` ends every visual mode. It stores the selection for `gv` and the marks `<` and `>`,
+then it clamps each cursor to a char, because a cursor in normal mode is never on a line break
+(`position::clamp_normal`).
 
 ### What a selection covers
 
@@ -387,7 +393,7 @@ a cursor in normal mode is never on a line break (`position::clamp_normal`).
 
 | Kind | Spans |
 |---|---|
-| `Char` | one span from the anchor to the head, both included |
+| `Char` | one span from the anchor to the head, both included, but not the last line break of the text |
 | `Line` | one span of whole lines, with the line break of the last line |
 | `Block` | one span on each line, between two **display** columns |
 
@@ -398,6 +404,30 @@ has no span.
 
 The UI uses the same function to draw the selection with the `selection` style, so the screen
 always shows the text that an operator changes.
+
+### The line break
+
+In a visual mode the cursor can go one place past the last char of a line, to the line break. `l`,
+`$`, `N|`, `j` and `k` to a shorter line, and a mouse drag go there. A charwise operator then takes
+the line break too, as in Vim:
+
+| Text | Keys | Result |
+|---|---|---|
+| `ab⏎cd⏎` | `v$d`, `vlld` | `cd⏎` |
+| `ab⏎cd⏎` | `v$hd`, `vld` | `⏎cd⏎` |
+| `ab⏎cd⏎` | `$vld` | `acd⏎` |
+| `ab⏎cd⏎` | `jv$d` | `ab⏎⏎` |
+
+- `d$` does not take the line break. The motion is not in a visual mode.
+- The last line break of the text stays (`jv$d` in the table), so the last line does not go away. If
+  the last line is empty, its line break is all that it has, and `vd` removes the line.
+- The line break gets a `selection` cell after the last char when the selection ends on it, so that
+  `v$` and `v$h` look different (`editor_view::draw_selection`). A line in the middle of the
+  selection does not get this cell. An empty line always gets it.
+- In a block, the cursor on the line break makes the block one column wider. This has an effect only
+  on longer lines, because a block never takes a line break.
+- `S)` leaves the line break outside: `v$S)` gives `(ab)⏎`. `<C-n>` leaves it out too, because a
+  match cannot contain a line break.
 
 ### Keys
 

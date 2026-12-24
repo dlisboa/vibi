@@ -11,8 +11,9 @@
 //! | `Linewise` | all the lines from the cursor line to the `pos` line | `j k G gg` |
 //!
 //! Motions return raw positions. `l` and `w` can return the position of a
-//! line ending, because `dl` and `dw` need it. The normal-mode command
-//! clamps the result with `position::clamp_normal`.
+//! line ending, because `dl` and `dw` need it. The command that moves the
+//! cursor clamps the result with `MotionCtx::clamp`: to the last char in
+//! normal mode, and to the line ending in a visual mode.
 //!
 //! A motion that cannot move returns `None`. Vi then does nothing, and an
 //! operator is cancelled. With a count, a motion goes as far as it can.
@@ -31,6 +32,7 @@ pub use find::bracket_match;
 use ropey::Rope;
 
 use crate::core::cursor::Cursor;
+use crate::core::position::{clamp_normal, clamp_visual};
 use crate::core::search::{self, Pattern};
 
 /// How an operator uses the text between the cursor and a motion result.
@@ -244,6 +246,8 @@ pub struct MotionCtx<'a> {
     pub view: Option<ViewInfo>,
     /// The marks of the document, for `'x` and `` `x ``.
     pub marks: &'a [(char, usize)],
+    /// True in a visual mode: the cursor can be on a line ending.
+    pub visual: bool,
 }
 
 impl Default for MotionCtx<'_> {
@@ -254,6 +258,7 @@ impl Default for MotionCtx<'_> {
             search: None,
             view: None,
             marks: &[],
+            visual: false,
         }
     }
 }
@@ -264,6 +269,15 @@ impl MotionCtx<'_> {
         Self {
             tab_width,
             ..Self::default()
+        }
+    }
+
+    /// Clamp `pos` to a place that the cursor can have.
+    pub fn clamp(&self, text: &Rope, pos: usize) -> usize {
+        if self.visual {
+            clamp_visual(text, pos)
+        } else {
+            clamp_normal(text, pos)
         }
     }
 }
@@ -289,8 +303,8 @@ pub fn apply_motion(
     match motion {
         Motion::Left => steps(line::left).map(exclusive),
         Motion::Right => steps(line::right).map(exclusive),
-        Motion::Up => line::vertical(text, cursor, n, false, ctx.tab_width),
-        Motion::Down => line::vertical(text, cursor, n, true, ctx.tab_width),
+        Motion::Up => line::vertical(text, cursor, n, false, ctx),
+        Motion::Down => line::vertical(text, cursor, n, true, ctx),
         Motion::ScreenUp => line::vertical_screen(text, cursor, n, false, ctx),
         Motion::ScreenDown => line::vertical_screen(text, cursor, n, true, ctx),
         Motion::WordStart { big } => words(word::start, big).map(exclusive),
@@ -298,7 +312,7 @@ pub fn apply_motion(
         Motion::WordBack { big } => words(word::back, big).map(exclusive),
         Motion::LineStart => Some(exclusive(line::line_start(text, pos))),
         Motion::FirstNonBlank => Some(exclusive(line::first_non_blank_of(text, pos))),
-        Motion::LineEnd => Some(line::line_end(text, pos, n)),
+        Motion::LineEnd => Some(line::line_end(text, pos, n, ctx)),
         Motion::FileStart => Some(line::goto_line(text, count.unwrap_or(1))),
         Motion::FileEnd => Some(line::goto_line(text, count.unwrap_or(usize::MAX))),
         Motion::FindChar(search) => find::find_char(text, pos, search, n, false),
