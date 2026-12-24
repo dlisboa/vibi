@@ -19,6 +19,8 @@ syntax objects. The user wanted to set the filetype of an open buffer, and to se
 - `:filetype <id>`, `:set ft=<id>` and `:set filetype=<id>` set the filetype of the current buffer.
   `:filetype detect` removes the override. The override is not saved: another vibi process detects
   the file again.
+- A file extension is also a name for its language (`sh`, `js`, `yml`), because users of Vim type
+  these. The document stores the full id. `<Tab>` completes the full ids after `ft=`.
 - The override is per buffer. It changes one `Document`: each window of that buffer shows it, and no
   other buffer changes, also not one with the same extension. To change all such files, use a user
   rule.

@@ -11,6 +11,9 @@ the file name or the `#!` line.
 
     :set ft?          show it: filetype=yaml
     :set ft=json      set it, as `:filetype json` does
+    :set ft=sh        a short name: filetype=shellscript
+
+`<Tab>` after `ft=` completes the ids.
 
 Each buffer has its own value. `:set` with no argument does not show
 it, because it lists only the on/off options.

@@ -222,8 +222,9 @@ Code: `src/commands/ex/filetype.rs` (the command), `src/editor/filetype.rs` (`Ed
 | `:filetype yaml` | set the language of the buffer to `yaml` |
 | `:filetype detect` | remove the override: detect the language again with the rules of `Config::filetypes` |
 
-- `language::known_id` checks the id. An unknown id gives
-  `E474: Unknown filetype: x (known: c, cpp, css, …)`. `<Tab>` completes `detect` and the known ids.
+- `language::known_id` checks the id. A file extension is a short name (`sh` → `shellscript`,
+  `yml` → `yaml`); the document stores the full id. An unknown id gives
+  `E474: Unknown filetype: x (known: c, cpp, css, …)`. `<Tab>` completes `detect` and the full ids.
 - `Document::set_language` stores the id and parses the text again. If the text is over
   `syntax::MAX_BYTES`, the message ends with `(too large for syntax colors)`, as the open message
   does. The id is stored all the same: the statusline and the LSP use it.
@@ -255,7 +256,7 @@ Code: `src/commands/cmdline.rs`.
 | the first word | command names and readable aliases (`:vert<Tab>` → `vertical-split`) |
 | after `:e`, `:w`, `:sp`, `:vs`, `:r`, `:cd`, `:args` | files and directories (`~` is the home directory; directories end with `/`) |
 | after `:b`, `:bd` | the paths of open buffers |
-| after `:set` | option names |
+| after `:set` | option names; after `ft=` or `filetype=`, the filetypes |
 | after `:help` | help tags |
 | after `:filetype` | filetypes |
 

@@ -97,3 +97,12 @@ fn tab_completes_filetypes() {
     h.keys("<Esc>:ft det<Tab>");
     assert_eq!(line(&h), "ft detect");
 }
+
+#[test]
+fn tab_completes_the_filetype_in_set() {
+    let mut h = Harness::new("|a\n");
+    h.keys(":set ft=yam<Tab>");
+    assert_eq!(line(&h), "set ft=yaml");
+    h.keys("<Esc>:set nu filetype=tom<Tab>");
+    assert_eq!(line(&h), "set nu filetype=toml");
+}

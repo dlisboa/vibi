@@ -46,14 +46,16 @@ pub fn detect(rules: &Filetypes, path: &Path, first_line: &str) -> Option<&'stat
 }
 
 /// The canonical id for `id`, if a grammar has it or `language_for` can
-/// return it.
+/// return it. A file extension is a short name for its language: `sh` is
+/// `shellscript`, `yml` is `yaml`, as users of Vim type them.
 pub fn known_id(id: &str) -> Option<&'static str> {
     languages::ids()
         .chain(DETECTED.iter().copied())
         .find(|&known| known == id)
+        .or_else(|| by_extension(id))
 }
 
-/// All ids that `known_id` accepts, sorted, without duplicates.
+/// All canonical ids that `known_id` returns, sorted, without duplicates.
 pub fn known_ids() -> Vec<&'static str> {
     let mut ids: Vec<_> = languages::ids().chain(DETECTED.iter().copied()).collect();
     ids.sort_unstable();

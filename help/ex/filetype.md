@@ -18,6 +18,10 @@ statusline use the filetype of the buffer.
 
 `:set ft={id}` and `:set filetype={id}` do the same (|'filetype'|).
 
+A file extension is also a name: `sh`, `bash`, `js`, `ts`, `py`, `rs`,
+`rb`, `yml`, `md`. vibi stores and shows the full id, so `:set ft=sh`
+gives `filetype=shellscript`.
+
 Example: `deploy.yaml.tpl` is YAML with template strings. vibi does not
 know the extension `.tpl`, so the file has no colors.
 

@@ -4,6 +4,7 @@
 //! |---|---|
 //! | `:filetype`, `:set ft`, `:set ft?` | show `filetype=yaml` |
 //! | `:filetype yaml`, `:set ft=yaml` | set the language of the buffer |
+//! | `:filetype yml`, `:set ft=sh` | the same, with a short name (`known_id`) |
 //! | `:filetype detect` | remove the override, detect again |
 //!
 //! `filetype` is not in `OPTION_SPECS`: the table holds global options in
@@ -33,14 +34,18 @@ fn filetype(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether `name` is the filetype option in a `:set` word.
+pub fn is_option_name(name: &str) -> bool {
+    name == "ft" || name == "filetype"
+}
+
 /// Apply the `:set` word `word` if it names the filetype: `ft`,
 /// `filetype`, `ft?`, `filetype?` (show), `ft=x`, `filetype=x` (set).
 /// Return `None` for any other word. Else the text to show, or the
 /// error.
 pub fn set_word(editor: &mut Editor, word: &str) -> Option<Result<Option<String>, String>> {
-    let is_name = |name: &str| name == "ft" || name == "filetype";
     if let Some((name, id)) = word.split_once('=') {
-        if !is_name(name) {
+        if !is_option_name(name) {
             return None;
         }
         if id.is_empty() {
@@ -48,5 +53,5 @@ pub fn set_word(editor: &mut Editor, word: &str) -> Option<Result<Option<String>
         }
         return Some(editor.set_filetype(id).map(Some));
     }
-    is_name(word.strip_suffix('?').unwrap_or(word)).then(|| Ok(Some(editor.filetype_text())))
+    is_option_name(word.strip_suffix('?').unwrap_or(word)).then(|| Ok(Some(editor.filetype_text())))
 }

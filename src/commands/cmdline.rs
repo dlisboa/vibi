@@ -23,7 +23,7 @@
 //! above the line (`ui::completion_grid`).
 
 use crate::command;
-use crate::commands::ex::filetype::DETECT;
+use crate::commands::ex::filetype::{DETECT, is_option_name};
 use crate::commands::ex::{EX_COMMANDS, files::expand_path, find, set::OPTION_SPECS};
 use crate::core::cycle;
 use crate::editor::Editor;
@@ -304,7 +304,7 @@ fn argument_candidates(
         }
         "buffer" | "bdelete" => ("buffers", plain_items(buffer_candidates(editor, word))),
         "help" => ("help tags", plain_items(help_candidates(editor, word))),
-        "set" => ("options", option_candidates(word)),
+        "set" => set_candidates(word),
         "filetype" => ("filetypes", plain_items(filetype_candidates(word))),
         _ => return None,
     };
@@ -332,6 +332,22 @@ fn help_candidates(editor: &Editor, word: &str) -> Vec<String> {
         .collect();
     names.sort_by_key(String::len);
     names
+}
+
+/// The values of a `:set` word: the language ids after `ft=`, else the
+/// option names.
+fn set_candidates(word: &str) -> (&'static str, Vec<CompletionItem>) {
+    match word.split_once('=') {
+        Some((name, id)) if is_option_name(name) => {
+            let words = known_ids()
+                .into_iter()
+                .filter(|known| known.starts_with(id))
+                .map(|known| format!("{name}={known}"))
+                .collect();
+            ("filetypes", plain_items(words))
+        }
+        _ => ("options", option_candidates(word)),
+    }
 }
 
 /// The options whose names start with `word`, with their docs.

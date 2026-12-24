@@ -518,6 +518,24 @@ fn set_ft_forms() {
 }
 
 #[test]
+fn set_ft_takes_the_short_names_of_vim() {
+    let mut h = Harness::new("|a\n");
+    for (typed, id) in [
+        ("sh", "shellscript"),
+        ("bash", "shellscript"),
+        ("js", "javascript"),
+        ("tsx", "typescriptreact"),
+        ("py", "python"),
+        ("rs", "rust"),
+        ("yml", "yaml"),
+        ("md", "markdown"),
+    ] {
+        h.keys(&format!(":set ft={typed}<CR>"));
+        assert_eq!(h.message(), Some(format!("filetype={id}")), "{typed}");
+    }
+}
+
+#[test]
 fn filetype_detect_restores() {
     let dir = tmp("filetype_detect");
     let path = dir.join("deploy.yaml.tpl");
