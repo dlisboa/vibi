@@ -7,12 +7,14 @@
 
 use super::range::{LineRange, address};
 use super::{ExArgs, ExCommand, last_search, range_ctx, substitute};
+use crate::commands::edit::lines_below;
 use crate::commands::operators::{run_operator, yank_text};
 use crate::commands::{Operator, cursor_line, cursor_to_line};
+use crate::core::change::Change;
 use crate::core::changeset::Edit;
 use crate::core::cursor::Cursor;
 use crate::core::op_range::{OpRange, OpRanges};
-use crate::core::position::{last_line, line_end_char, line_text};
+use crate::core::position::{last_line, line_text};
 use crate::core::search::{Pattern, matches_in_line};
 use crate::editor::register::YankKind;
 use crate::editor::{Editor, ExRequest, SearchState};
@@ -114,67 +116,44 @@ fn target_line(editor: &Editor, args: &ExArgs) -> Result<Option<usize>, String> 
     address(&mut rest, &range_ctx(editor, line), line).map(Some)
 }
 
-/// The lines `first..=last` of the text, without line breaks.
-fn line_texts(editor: &Editor, first: usize, last: usize) -> Vec<String> {
-    let text = &editor.current().1.text;
-    (first..=last).map(|line| line_text(text, line)).collect()
-}
-
-/// Replace lines `first..=last` with `lines`, as one change. The line break
-/// after `last` stays as it was. Put the cursor on line `cursor_line`.
-fn replace_lines(
-    editor: &mut Editor,
-    first: usize,
-    last: usize,
-    lines: &[String],
-    cursor_line: usize,
-) {
-    let (view, doc) = editor.current_mut();
-    let text = &doc.text;
-    let start = text.line_to_char(first);
-    let end = line_end_char(text, last);
-    let edit = Edit::replace(start..end, lines.join("\n"));
-    doc.apply_edits([edit], &mut view.cursors);
-    cursor_to_line(view, &doc.text, cursor_line);
-}
-
 fn move_lines(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
     let LineRange { start, end } = args.lines(editor);
     let target = target_line(editor, args)?;
     if target.is_some_and(|t| t >= start && t < end) {
         return Err("E134: Cannot move a range of lines into itself".to_string());
     }
-    let count = end - start + 1;
-    let (first, last) = match target {
-        Some(t) if t >= end => (start, t),
-        Some(t) => (t + 1, end),
-        None => (0, end),
-    };
-    if first > last || (first == start && last == end) {
+    // The lines go above line `before`.
+    let before = target.map_or(0, |t| t + 1);
+    if before == start || before == end + 1 {
         return Ok(());
     }
-    let mut lines = line_texts(editor, first, last);
-    let moved: Vec<String> = if first == start {
-        lines.drain(..count).collect()
+    let (view, doc) = editor.current_mut();
+    let change = Change::move_lines(&doc.text, start..=end, before);
+    doc.apply_change(change, &mut view.cursors);
+    let last_moved = if before > end {
+        before - 1
     } else {
-        lines.drain(lines.len() - count..).collect()
+        before + end - start
     };
-    let at = if first == start { lines.len() } else { 0 };
-    lines.splice(at..at, moved);
-    let cursor = first + at + count - 1;
-    replace_lines(editor, first, last, &lines, cursor);
+    cursor_to_line(view, &doc.text, last_moved);
     Ok(())
 }
 
 fn copy_lines(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
     let LineRange { start, end } = args.lines(editor);
     let target = target_line(editor, args)?;
-    let copied = line_texts(editor, start, end);
-    let at = target.unwrap_or(0);
-    let mut lines = line_texts(editor, at, at);
-    let offset = usize::from(target.is_some());
-    lines.splice(offset..offset, copied.iter().cloned());
-    replace_lines(editor, at, at, &lines, at + offset + copied.len() - 1);
+    let (view, doc) = editor.current_mut();
+    let text = &doc.text;
+    let copied: String = (start..=end)
+        .map(|line| line_text(text, line) + "\n")
+        .collect();
+    let edit = match target {
+        Some(line) => lines_below(text, line, &copied).0,
+        None => Edit::insert(0, copied),
+    };
+    doc.apply_edits([edit], &mut view.cursors);
+    let first_copied = target.map_or(0, |line| line + 1);
+    cursor_to_line(view, &doc.text, first_copied + end - start);
     Ok(())
 }
 

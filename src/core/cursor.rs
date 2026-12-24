@@ -16,6 +16,7 @@ use std::ops::RangeInclusive;
 
 use ropey::Rope;
 
+use crate::core::change::Change;
 use crate::core::changeset::{Assoc, ChangeSet};
 use crate::core::position::clamp_normal;
 
@@ -68,6 +69,17 @@ impl Cursor {
         Cursor {
             pos: cs.map_pos(self.pos, Assoc::After),
             anchor: self.anchor.map(|a| cs.map_pos(a, Assoc::After)),
+            want_col: None,
+        }
+    }
+
+    /// The cursor after a change that another view made. It stays on its
+    /// line and at its text, as a mark does.
+    #[must_use]
+    pub fn map_mark(&self, change: &Change) -> Cursor {
+        Cursor {
+            pos: change.map_mark(self.pos),
+            anchor: self.anchor.map(|a| change.map_mark(a)),
             want_col: None,
         }
     }
@@ -174,6 +186,15 @@ impl Cursors {
     pub fn map(&mut self, cs: &ChangeSet) {
         for cursor in &mut self.list {
             *cursor = cursor.map(cs);
+        }
+        self.normalize();
+    }
+
+    /// Map each cursor through a change that another view made
+    /// (`Cursor::map_mark`), then normalize.
+    pub fn map_marks(&mut self, change: &Change) {
+        for cursor in &mut self.list {
+            *cursor = cursor.map_mark(change);
         }
         self.normalize();
     }

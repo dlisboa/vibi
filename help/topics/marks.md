@@ -10,7 +10,9 @@
 | `.` | the last change |
 | `<` `>` | the start and end of the last visual selection |
 
-A mark follows its text when lines change above it.
+A mark stays on its line when lines are added or deleted above it, and
+when |:move| moves the line. It also stays when its text is replaced
+(`VU`, `r`). After an undo, a mark is where it was before the change.
 
 ## The jump list
 

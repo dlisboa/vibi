@@ -16,8 +16,10 @@ pub mod language;
 pub mod last_visual;
 pub mod layout;
 pub mod lsp_state;
+pub mod marks;
 pub mod message;
 pub mod mode;
+pub mod noted;
 pub mod quickfix;
 pub mod recent;
 pub mod recovery;
@@ -765,8 +767,8 @@ impl Editor {
                 .values_mut()
                 .filter(|v| v.doc == doc.id && v.id != focus)
             {
-                for cs in &log {
-                    view.cursors.map(cs);
+                for change in &log {
+                    view.cursors.map_marks(change);
                 }
             }
         }

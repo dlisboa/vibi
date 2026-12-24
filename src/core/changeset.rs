@@ -109,6 +109,9 @@ pub enum Assoc {
     /// that is replaced, keep the distance from its start, but do not go
     /// past the end of the new text.
     LineStart,
+    /// The position is in a line, after its start. Stay before the inserted
+    /// text. In a text that is replaced, the rule of `LineStart`.
+    InLine,
 }
 
 /// A complete edit of a document. See the module doc.
@@ -309,7 +312,8 @@ impl ChangeSet {
     /// - A position in a deleted range moves to the end of that range. Then
     ///   it maps like a position at the gap.
     /// - At an insert, `assoc` selects the side.
-    /// - `Assoc::LineStart` has more rules, for a replaced range also.
+    /// - `Assoc::LineStart` and `Assoc::InLine` have a rule for a position
+    ///   in or after a replaced range also: it does not go to the gap.
     pub fn map_pos(&self, pos: usize, assoc: Assoc) -> usize {
         let mut pos = pos.min(self.len_before);
         // The distance of `pos` from the start of the delete that holds it,
@@ -338,10 +342,13 @@ impl ChangeSet {
                 Op::Insert(s) => {
                     let len = s.chars().count();
                     if pos == old {
-                        match assoc {
-                            Assoc::Before => return new,
-                            Assoc::LineStart => return new + line_start_in(s, len, offset),
-                            Assoc::After => {}
+                        match (assoc, offset) {
+                            (Assoc::After, _) => {}
+                            (Assoc::LineStart | Assoc::InLine, Some(offset)) => {
+                                return new + offset.min(len);
+                            }
+                            (Assoc::LineStart, None) => return new + last_line_start(s),
+                            (Assoc::Before | Assoc::InLine, _) => return new,
                         }
                     }
                     new += len;
@@ -352,16 +359,10 @@ impl ChangeSet {
     }
 }
 
-/// The place of a line start in `inserted`, a text of `len` chars, for
-/// `Assoc::LineStart`. `offset` is the distance of the line start from the
-/// start of the text that `inserted` replaces, if there is one. It is
-/// `usize::MAX` for a line that starts after that text.
-fn line_start_in(inserted: &str, len: usize, offset: Option<usize>) -> usize {
-    match (offset, inserted.rfind('\n')) {
-        (Some(offset), _) => offset.min(len),
-        (None, Some(byte)) => inserted[..=byte].chars().count(),
-        (None, None) => 0,
-    }
+/// The char index after the last line break of `text`, or 0 without one.
+fn last_line_start(text: &str) -> usize {
+    text.rfind('\n')
+        .map_or(0, |byte| text[..=byte].chars().count())
 }
 
 #[cfg(test)]
@@ -493,6 +494,15 @@ mod tests {
         assert_eq!(longer.map_pos(3, Assoc::LineStart), 7);
         let delete = ChangeSet::delete(6, 1..4);
         assert_eq!(delete.map_pos(2, Assoc::LineStart), 1);
+    }
+
+    #[test]
+    fn map_pos_in_a_line_stays_before_an_insert_and_keeps_its_place() {
+        let insert = ChangeSet::insert(5, 2, "X\n");
+        assert_eq!(insert.map_pos(2, Assoc::InLine), 2);
+        let replace = ChangeSet::replace(8, 1..5, "XYZ");
+        let map = |pos| replace.map_pos(pos, Assoc::InLine);
+        assert_eq!([1, 2, 4, 5, 6].map(map), [1, 2, 4, 4, 5]);
     }
 
     #[test]

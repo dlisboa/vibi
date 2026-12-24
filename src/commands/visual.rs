@@ -169,8 +169,8 @@ pub fn exit(editor: &mut Editor) {
         let cursor = view.cursors.primary();
         doc.last_visual = Some(LastVisual::new(kind, cursor, &doc.text));
         let anchor = cursor.anchor.unwrap_or(cursor.pos);
-        doc.marks.insert('<', anchor.min(cursor.pos));
-        doc.marks.insert('>', anchor.max(cursor.pos));
+        doc.marks.set('<', anchor.min(cursor.pos));
+        doc.marks.set('>', anchor.max(cursor.pos));
     }
     let (view, doc) = editor.current_mut();
     for cursor in view.cursors.iter_mut() {
