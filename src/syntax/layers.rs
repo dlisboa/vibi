@@ -32,7 +32,9 @@ const MAX_DEPTH: usize = 4;
 /// query reads the whole tree after each edit.
 pub const MAX_INJECTED_BYTES: usize = 512 << 10;
 
-/// The tree of one language in one part of the text.
+/// The tree of one language in one part of the text. A clone shares the
+/// nodes of the tree, so it is cheap.
+#[derive(Clone)]
 pub(super) struct Layer {
     /// The grammar and its queries.
     pub config: &'static LanguageConfig,
@@ -43,6 +45,12 @@ pub(super) struct Layer {
 }
 
 impl Layer {
+    /// True for the text inside a Markdown block. It is a layer of its own,
+    /// but for the user it is a part of Markdown.
+    pub fn is_markdown_inline(&self) -> bool {
+        self.config.id() == MARKDOWN_INLINE
+    }
+
     /// True if a part of the layer's region is in `bytes`.
     pub fn overlaps(&self, bytes: &std::ops::Range<usize>) -> bool {
         self.depth == 0
@@ -75,7 +83,7 @@ pub(super) fn rebuild(
         .into_iter()
         .filter_map(|l| {
             let start = l.tree.included_ranges().first()?.start_byte;
-            Some(((l.config.ids[0], start), l))
+            Some(((l.config.id(), start), l))
         })
         .collect();
     if text.len_bytes() > MAX_INJECTED_BYTES {
@@ -87,7 +95,7 @@ pub(super) fn rebuild(
         if depth <= MAX_DEPTH {
             for region in injections::regions(&layers[parent], text) {
                 let start = region.ranges[0].start_byte;
-                let before = old.remove(&(region.config.ids[0], start));
+                let before = old.remove(&(region.config.id(), start));
                 layers.extend(parse(parser, text, &region, depth, before, changed));
             }
         }
@@ -115,10 +123,8 @@ fn parse(
     parser.set_included_ranges(&region.ranges).ok()?;
     // The inline grammar of Markdown gives wrong trees from an old tree.
     // Its regions are small (one paragraph), so parse them from nothing.
-    let old = (region.config.ids[0] != MARKDOWN_INLINE)
-        .then(|| before.as_ref().map(|l| &l.tree))
-        .flatten();
-    let tree = parse_rope(parser, text, old)?;
+    let old = before.as_ref().filter(|l| !l.is_markdown_inline());
+    let tree = parse_rope(parser, text, old.map(|l| &l.tree))?;
     Some(Layer {
         config: region.config,
         depth,

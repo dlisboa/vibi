@@ -89,7 +89,7 @@ result with `core::position::clamp_normal`. `j`, `k` and `$` clamp their result 
 
 `core::chars::char_class` puts each char in one class: `Space`, `Eol`, `Word` or `Punct`. A small
 word is a run of `Word` chars or a run of `Punct` chars. For a big word, `Punct` is in the `Word`
-class. Examples with the cursor at `|`:
+class. `run_start` and `run_end` give the ends of a run. Examples with the cursor at `|`:
 
 | Before | Key | After |
 |---|---|---|
@@ -227,12 +227,14 @@ stateDiagram-v2
 
 ## 3. Operators
 
-Code: `src/commands/operators.rs`, `src/commands/edit.rs`, `src/editor/register.rs`.
+Code: `src/core/op_range.rs`, `src/commands/operators.rs`, `src/commands/edit.rs`,
+`src/editor/register.rs`.
 
 An operator runs in two steps:
 
-1. **Range.** `motion_range` turns the cursor position and a `MotionResult` into an `OpRange {
-   start, end, linewise }`. The vi special cases are all in this step.
+1. **Range.** `op_range::motion_range` turns the cursor position and a `MotionResult` into an
+   `OpRange { start, end, linewise }`. The vi special cases are all in this step. A text object gives
+   an `OpRange` directly (`textobject::select`).
 2. **Action.** `run_operator` stores the text in the register, then yanks, deletes or changes the
    range.
 
@@ -424,7 +426,8 @@ a line that ends inside the block gets the text at its end.
 
 ## 6. Text objects
 
-Code: `src/core/textobject.rs`.
+Code: `src/core/textobject.rs`. The scan for the partner of a bracket is in `src/core/bracket.rs`:
+the text objects, `%`, the auto pairs and the indent rules use it.
 
 A text object is a region around the cursor. In the keymaps it is an `Action::TextObject { obj,
 inner }` under `i` (inner) and `a` (around), in the operator-pending and visual maps only. `Pending`

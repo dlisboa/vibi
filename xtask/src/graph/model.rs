@@ -1,5 +1,6 @@
 //! The graph data type, its metrics and its JSON form.
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, VecDeque};
 
 use super::json::quote;
@@ -34,6 +35,18 @@ pub struct Edge {
     pub kinds: BTreeMap<&'static str, u32>,
 }
 
+impl Edge {
+    /// The uses by kind as a JSON object, such as `{"field":2}`.
+    pub fn kinds_json(&self) -> String {
+        let kinds: Vec<String> = self
+            .kinds
+            .iter()
+            .map(|(kind, count)| format!("{}:{count}", quote(kind)))
+            .collect();
+        format!("{{{}}}", kinds.join(","))
+    }
+}
+
 /// A graph with a title for its picture.
 #[derive(Clone, Debug, Default)]
 pub struct Graph {
@@ -59,6 +72,17 @@ pub struct Metrics {
     pub blast: Vec<usize>,
     /// Harmonic closeness centrality, in 0 to 1. Edge direction is ignored.
     pub closeness: Vec<f64>,
+}
+
+impl Metrics {
+    /// The `count` nodes where a change would spread the furthest, widest
+    /// blast radius first. Equal nodes keep their order.
+    pub fn widest(&self, count: usize) -> Vec<usize> {
+        let mut order: Vec<usize> = (0..self.blast.len()).collect();
+        order.sort_by_key(|&i| Reverse(self.blast[i]));
+        order.truncate(count);
+        order
+    }
 }
 
 /// A builder that merges repeated uses into one edge per pair.
@@ -204,17 +228,12 @@ impl Graph {
             .edges
             .iter()
             .map(|edge| {
-                let kinds: Vec<String> = edge
-                    .kinds
-                    .iter()
-                    .map(|(kind, count)| format!("{}:{count}", quote(kind)))
-                    .collect();
                 format!(
-                    "    {{\"from\":{},\"to\":{},\"weight\":{},\"kinds\":{{{}}}}}",
+                    "    {{\"from\":{},\"to\":{},\"weight\":{},\"kinds\":{}}}",
                     edge.from,
                     edge.to,
                     edge.weight,
-                    kinds.join(",")
+                    edge.kinds_json()
                 )
             })
             .collect();
@@ -289,6 +308,7 @@ mod tests {
         assert_eq!(metrics.fan_out, vec![1, 1, 0, 0]);
         // A change in `c` reaches `b` and then `a`.
         assert_eq!(metrics.blast, vec![0, 1, 2, 0]);
+        assert_eq!(metrics.widest(3), vec![2, 1, 0], "`a` is before `d`");
     }
 
     #[test]

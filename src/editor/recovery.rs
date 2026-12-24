@@ -31,7 +31,7 @@ use ropey::Rope;
 
 use super::Editor;
 use super::document::{DocId, Document};
-use crate::core::changeset::{ChangeSet, Edit};
+use crate::core::changeset::Edit;
 use crate::core::line_ending::{self, LineEnding};
 use crate::core::position::clamp_normal;
 
@@ -295,16 +295,9 @@ impl Editor {
         };
         let pos = view.cursors.primary().pos;
         let len = doc.text.len_chars();
-        let edit = Edit {
-            start: 0,
-            end: len,
-            text: Some(text),
-        };
-        doc.apply(ChangeSet::from_edits(len, [edit]), &mut view.cursors);
+        doc.apply_edits([Edit::replace(0..len, text)], &mut view.cursors);
         view.cursors.collapse_to_primary();
-        for cursor in view.cursors.iter_mut() {
-            cursor.pos = clamp_normal(&doc.text, pos.min(doc.text.len_chars()));
-        }
+        view.cursors.primary_mut().pos = clamp_normal(&doc.text, pos.min(doc.text.len_chars()));
         Ok("Recovered text loaded: :w keeps it, u goes back".to_string())
     }
 

@@ -17,14 +17,16 @@ use crate::commands::cmdline;
 use crate::commands::edit::set_history_cursors;
 use crate::commands::ex::EX_COMMANDS;
 use crate::core::cursor::Cursors;
-use crate::core::position::clamp_normal;
-use crate::editor::document::DocId;
+use crate::core::position::{Pos, char_to_pos, clamp_normal};
+use crate::core::textobject::SyntaxObject;
+use crate::editor::document::{DocId, Document};
 use crate::editor::layout::Dir;
-use crate::editor::lsp_state::Severity;
+use crate::editor::lsp_state::{Diagnostic, Severity};
 use crate::editor::quickfix::QuickfixItem;
 use crate::editor::{Editor, PickerRequest};
 use crate::event::Event;
 use crate::job::{self, Job, Sink, Waker};
+use crate::syntax::objects::all_starts;
 use crate::term::backend::Backend;
 use crate::ui::picker::{MAX_ROWS, Open, Picker, PickerItem, PreviewTarget};
 use crate::ui::undo_tree::UndoTree;
@@ -35,10 +37,13 @@ const SYMBOL_LIMIT: usize = 500;
 /// Action performed when a picker entry is accepted.
 #[derive(Debug, Clone)]
 enum EntryAction {
+    /// Open a file at a place. With `center`, the line is centered at the
+    /// next frame, as for a goto (`gr`, `gd`).
     OpenFile {
         path: PathBuf,
         line: usize,
         col: usize,
+        center: bool,
     },
     SwitchBuffer(DocId),
     /// Open a file and keep the cursor of a document that is open already.
@@ -49,13 +54,6 @@ enum EntryAction {
     /// entry to the jump list.
     JumpListPos(usize),
     ExCommand(String),
-    /// A location of a goto (`gr`, `gd`): like `OpenFile`, and the line
-    /// is centered at the next frame.
-    Location {
-        path: PathBuf,
-        line: usize,
-        col: usize,
-    },
 }
 
 /// One item in any built-in picker.
@@ -64,8 +62,37 @@ struct Entry {
     label: String,
     /// The severity of a diagnostic, for the color of the row.
     severity: Option<Severity>,
+    /// The preview of an action that names no file. The preview of the
+    /// other actions is the file.
     preview: Option<PreviewTarget>,
     action: EntryAction,
+}
+
+impl Entry {
+    fn new(label: String, action: EntryAction) -> Self {
+        Self {
+            label,
+            severity: None,
+            preview: None,
+            action,
+        }
+    }
+
+    /// The line of `doc` that holds `pos`, shown as `12: text`.
+    fn for_line(doc: &Document, pos: usize, action: EntryAction) -> Self {
+        let line = doc.text.char_to_line(pos);
+        let text = doc.text.line(line).to_string();
+        Self {
+            preview: file_preview(doc, line),
+            ..Self::new(format!("{}: {}", line + 1, text.trim()), action)
+        }
+    }
+}
+
+/// The preview of the file of `doc` at `line`, if it has a file.
+fn file_preview(doc: &Document, line: usize) -> Option<PreviewTarget> {
+    let path = doc.path.clone()?;
+    Some(PreviewTarget::File { path, line })
 }
 
 impl PickerItem for Entry {
@@ -74,7 +101,15 @@ impl PickerItem for Entry {
     }
 
     fn preview(&self) -> Option<PreviewTarget> {
-        self.preview.clone()
+        let (path, line) = match &self.action {
+            EntryAction::OpenFile { path, line, .. } => (path, *line),
+            EntryAction::OpenPath(path) => (path, 0),
+            _ => return self.preview.clone(),
+        };
+        Some(PreviewTarget::File {
+            path: path.clone(),
+            line,
+        })
     }
 
     fn severity(&self) -> Option<Severity> {
@@ -83,9 +118,7 @@ impl PickerItem for Entry {
 
     fn muted_len(&self) -> usize {
         match self.action {
-            EntryAction::OpenFile { .. } | EntryAction::Location { .. } => {
-                location_len(&self.label)
-            }
+            EntryAction::OpenFile { .. } => location_len(&self.label),
             _ => 0,
         }
     }
@@ -93,36 +126,25 @@ impl PickerItem for Entry {
     fn on_accept(&self, ed: &mut Editor, how: Open) {
         split_for(ed, how);
         match &self.action {
-            EntryAction::ExCommand(name) => {
-                cmdline::open(ed, ':');
-                ed.cmdline.text.clone_from(name);
-                ed.cmdline.cursor = name.chars().count();
+            EntryAction::OpenFile {
+                path,
+                line,
+                col,
+                center,
+            } => {
+                let opened = ed.with_jump(|ed| open_at(ed, path, *line, *col));
+                ed.center_pending |= opened && *center;
             }
+            EntryAction::OpenPath(path) => ed.with_jump(|ed| {
+                if let Err(err) = ed.open_path(path) {
+                    ed.set_error(err);
+                }
+            }),
+            EntryAction::SwitchBuffer(doc) => ed.with_jump(|ed| ed.show_doc(*doc)),
+            EntryAction::JumpPos(pos) => ed.with_jump(|ed| go_to_pos(ed, *pos)),
             EntryAction::JumpListPos(pos) => go_to_pos(ed, *pos),
-            action => ed.with_jump(|ed| accept_jump(ed, action)),
+            EntryAction::ExCommand(name) => cmdline::open_with(ed, ':', name.clone()),
         }
-    }
-}
-
-/// Accept an entry that moves the cursor. `on_accept` runs it in
-/// `Editor::with_jump`, so the old place goes to the jump list.
-fn accept_jump(ed: &mut Editor, action: &EntryAction) {
-    match action {
-        EntryAction::OpenFile { path, line, col } | EntryAction::Location { path, line, col } => {
-            if let Err(err) = ed.open_path(path) {
-                return ed.set_error(err);
-            }
-            jump_to_line_col(ed, *line, *col);
-            ed.center_pending |= matches!(action, EntryAction::Location { .. });
-        }
-        EntryAction::OpenPath(path) => {
-            if let Err(err) = ed.open_path(path) {
-                ed.set_error(err);
-            }
-        }
-        EntryAction::SwitchBuffer(doc_id) => ed.show_doc(*doc_id),
-        EntryAction::JumpPos(pos) | EntryAction::JumpListPos(pos) => go_to_pos(ed, *pos),
-        EntryAction::ExCommand(_) => {}
     }
 }
 
@@ -158,13 +180,17 @@ pub(super) fn split_for(ed: &mut Editor, how: Open) {
     }
 }
 
-/// Put the cursor on 0-based `line` and `col`, clamped to the text.
-pub(super) fn jump_to_line_col(ed: &mut Editor, line: usize, col: usize) {
-    let (view, doc) = ed.current_mut();
-    let max_line = doc.text.len_lines().saturating_sub(1);
-    let target_line = line.min(max_line);
-    let pos = doc.text.line_to_char(target_line) + col;
-    view.cursors = Cursors::single(clamp_normal(&doc.text, pos));
+/// Open `path` and put the cursor on 0-based `line` and `col`, clamped to
+/// the text. If vibi cannot open the file, show the error and return false.
+pub(super) fn open_at(ed: &mut Editor, path: &Path, line: usize, col: usize) -> bool {
+    if let Err(err) = ed.open_path(path) {
+        ed.set_error(err);
+        return false;
+    }
+    let text = &ed.current().1.text;
+    let line = line.min(text.len_lines().saturating_sub(1));
+    go_to_pos(ed, text.line_to_char(line) + col);
+    true
 }
 
 impl<B: Backend> App<B> {
@@ -176,25 +202,18 @@ impl<B: Backend> App<B> {
         // The project root of the focused document, not the working
         // directory: see `editor::root`.
         let cwd = self.editor.project_root();
-        if let PickerRequest::Grep(pattern) = request {
-            // Live grep: the picker searches again for each change of its query.
-            let wake = self.waker();
-            let search = move |query: &str| grep_job(&cwd, query, wake.clone());
-            self.layers.remove("picker");
-            self.layers
-                .push(Box::new(Picker::live("grep", &pattern, search)));
-            return;
-        }
-        if request == PickerRequest::UndoTree {
-            return self.open_undo_tree();
-        }
-        if request == PickerRequest::Files {
-            let job = file_job(&self.file_lister, &cwd, self.waker());
-            self.layers.remove("picker");
-            self.layers.push(Box::new(Picker::with_job("files", job)));
-            return;
-        }
         let (title, items) = match request {
+            PickerRequest::Files => {
+                let job = file_job(&self.file_lister, &cwd, self.waker());
+                return self.layers.replace(Picker::with_job("files", job));
+            }
+            PickerRequest::Grep(pattern) => {
+                // Live grep: the picker searches again for each change of its query.
+                let wake = self.waker();
+                let search = move |query: &str| grep_job(&cwd, query, wake.clone());
+                return self.layers.replace(Picker::live("grep", &pattern, search));
+            }
+            PickerRequest::UndoTree => return self.open_undo_tree(),
             PickerRequest::Buffers => ("buffers", buffer_entries(&self.editor)),
             PickerRequest::Diagnostics => ("diagnostics", diagnostic_entries(&self.editor)),
             PickerRequest::ExCommands => ("commands", command_entries()),
@@ -204,14 +223,12 @@ impl<B: Backend> App<B> {
             PickerRequest::WorkspaceSymbols => {
                 ("workspace symbols", workspace_symbol_entries(&cwd))
             }
-            PickerRequest::Grep(_) | PickerRequest::Files | PickerRequest::UndoTree => return,
         };
         if items.is_empty() {
             self.editor.set_info(format!("No {title} found"));
             return;
         }
-        self.layers.remove("picker");
-        self.layers.push(Box::new(Picker::new(title, items)));
+        self.layers.replace(Picker::new(title, items));
     }
 
     /// `:undo`: open the undo tree of the focused document. The ages in
@@ -224,8 +241,7 @@ impl<B: Backend> App<B> {
         }
         let now = self.clock.now();
         if let Some(tree) = UndoTree::new(&self.editor, doc, now, jump_to_revision) {
-            self.layers.remove("undo-tree");
-            self.layers.push(Box::new(tree));
+            self.layers.replace(tree);
         }
     }
 
@@ -239,23 +255,17 @@ impl<B: Backend> App<B> {
             .iter()
             .map(|item| {
                 let path = short_path(&item.path, &root, home.as_deref());
-                Entry {
-                    severity: None,
-                    label: format!("{path}:{}:{} {}", item.line + 1, item.col + 1, item.text),
-                    preview: Some(PreviewTarget::File {
-                        path: item.path.clone(),
-                        line: item.line,
-                    }),
-                    action: EntryAction::Location {
-                        path: item.path.clone(),
-                        line: item.line,
-                        col: item.col,
-                    },
-                }
+                let label = format!("{path}:{}:{} {}", item.line + 1, item.col + 1, item.text);
+                let action = EntryAction::OpenFile {
+                    path: item.path.clone(),
+                    line: item.line,
+                    col: item.col,
+                    center: true,
+                };
+                Entry::new(label, action)
             })
             .collect();
-        self.layers.remove("picker");
-        self.layers.push(Box::new(Picker::new(title, entries)));
+        self.layers.replace(Picker::new(title, entries));
     }
 
     /// A waker for the background jobs of the layers: it sends `Event::Job` on
@@ -310,20 +320,10 @@ fn buffer_entries(editor: &Editor) -> Vec<Entry> {
                 .as_ref()
                 .map_or_else(|| doc.display_name(), |p| p.display().to_string());
             let flag = if doc.is_modified() { " [+]" } else { "" };
-            let preview = doc.path.as_ref().map_or_else(
-                || Some(PreviewTarget::Text(doc.text.to_string())),
-                |p| {
-                    Some(PreviewTarget::File {
-                        path: p.clone(),
-                        line: 0,
-                    })
-                },
-            );
+            let text = || PreviewTarget::Text(doc.text.to_string());
             Entry {
-                severity: None,
-                label: format!("{name}{flag}"),
-                preview,
-                action: EntryAction::SwitchBuffer(doc.id),
+                preview: Some(file_preview(doc, 0).unwrap_or_else(text)),
+                ..Entry::new(format!("{name}{flag}"), EntryAction::SwitchBuffer(doc.id))
             }
         })
         .collect()
@@ -337,70 +337,57 @@ fn recent_entries(editor: &Editor, root: &Path) -> Vec<Entry> {
         .recent_files
         .iter()
         .filter(|path| path.is_file())
-        .map(|path| Entry {
-            severity: None,
-            label: short_path(path, root, home.as_deref()),
-            preview: Some(PreviewTarget::File {
-                path: path.clone(),
-                line: 0,
-            }),
-            action: EntryAction::OpenPath(path.clone()),
+        .map(|path| {
+            let label = short_path(path, root, home.as_deref());
+            Entry::new(label, EntryAction::OpenPath(path.clone()))
         })
         .collect()
 }
 
 fn diagnostic_entries(editor: &Editor) -> Vec<Entry> {
-    let mut out = Vec::new();
-    for doc in editor.docs.values() {
-        let name = doc.display_name();
-        for d in &doc.diagnostics {
-            let pos = d.range.0.min(doc.text.len_chars());
-            let line = doc.text.char_to_line(pos);
-            let col = pos - doc.text.line_to_char(line);
-            let sev = match d.severity {
-                Severity::Error => "E",
-                Severity::Warning => "W",
-                Severity::Info => "I",
-                Severity::Hint => "H",
-            };
-            let severity = Some(d.severity);
-            let msg = d.message.lines().next().unwrap_or("");
-            let preview = doc.path.as_ref().map_or_else(
-                || Some(PreviewTarget::Text(d.message.clone())),
-                |p| {
-                    Some(PreviewTarget::File {
-                        path: p.clone(),
-                        line,
-                    })
-                },
-            );
-            let action =
-                doc.path
-                    .as_ref()
-                    .map_or(EntryAction::JumpPos(pos), |p| EntryAction::OpenFile {
-                        path: p.clone(),
-                        line,
-                        col,
-                    });
-            out.push(Entry {
-                severity,
-                label: format!("{name}:{}:{} [{sev}] {msg}", line + 1, col + 1),
-                preview,
-                action,
-            });
-        }
+    let docs = editor.docs.values();
+    docs.flat_map(|doc| doc.diagnostics.iter().map(|d| diagnostic_entry(doc, d)))
+        .collect()
+}
+
+/// `name:line:col [E] message`, with the first line of the message.
+fn diagnostic_entry(doc: &Document, d: &Diagnostic) -> Entry {
+    let pos = d.range.0.min(doc.text.len_chars());
+    let Pos { line, col } = char_to_pos(&doc.text, pos);
+    let letter = match d.severity {
+        Severity::Error => "E",
+        Severity::Warning => "W",
+        Severity::Info => "I",
+        Severity::Hint => "H",
+    };
+    let name = doc.display_name();
+    let message = d.message.lines().next().unwrap_or("");
+    let label = format!("{name}:{}:{} [{letter}] {message}", line + 1, col + 1);
+    let action = match &doc.path {
+        Some(path) => EntryAction::OpenFile {
+            path: path.clone(),
+            line,
+            col,
+            center: false,
+        },
+        None => EntryAction::JumpPos(pos),
+    };
+    Entry {
+        severity: Some(d.severity),
+        preview: Some(PreviewTarget::Text(d.message.clone())),
+        ..Entry::new(label, action)
     }
-    out
 }
 
 fn command_entries() -> Vec<Entry> {
     EX_COMMANDS
         .iter()
         .map(|c| Entry {
-            severity: None,
-            label: format!(":{}", c.name),
             preview: Some(PreviewTarget::Text(c.doc.to_string())),
-            action: EntryAction::ExCommand(c.name.to_string()),
+            ..Entry::new(
+                format!(":{}", c.name),
+                EntryAction::ExCommand(c.name.to_string()),
+            )
         })
         .collect()
 }
@@ -413,19 +400,8 @@ fn jumplist_entries(editor: &Editor) -> Vec<Entry> {
         .rev()
         .filter(|j| j.doc == doc.id)
         .map(|j| {
-            let p = j.pos.min(doc.text.len_chars());
-            let line = doc.text.char_to_line(p);
-            let text = doc.text.line(line).to_string();
-            let preview = doc.path.as_ref().map(|path| PreviewTarget::File {
-                path: path.clone(),
-                line,
-            });
-            Entry {
-                severity: None,
-                label: format!("{}: {}", line + 1, text.trim()),
-                preview,
-                action: EntryAction::JumpListPos(p),
-            }
+            let pos = j.pos.min(doc.text.len_chars());
+            Entry::for_line(doc, pos, EntryAction::JumpListPos(pos))
         })
         .collect()
 }
@@ -436,30 +412,15 @@ fn doc_symbol_entries(editor: &Editor) -> Vec<Entry> {
     let Some(syntax) = &doc.syntax else {
         return Vec::new();
     };
-    let mut out = Vec::new();
-    for kind in [
-        crate::core::textobject::SyntaxObject::Function,
-        crate::core::textobject::SyntaxObject::Class,
-    ] {
-        for pos in crate::syntax::objects::all_starts(syntax, &doc.text, kind) {
-            let line = doc.text.char_to_line(pos);
-            let snippet = doc.text.line(line).to_string();
-            let preview = doc.path.as_ref().map(|p| PreviewTarget::File {
-                path: p.clone(),
-                line,
-            });
-            out.push(Entry {
-                severity: None,
-                label: format!("{}: {}", line + 1, snippet.trim()),
-                preview,
-                action: EntryAction::JumpPos(pos),
-            });
-        }
-    }
-    out.sort_by_key(|e| match e.action {
-        EntryAction::JumpPos(p) => p,
-        _ => 0,
-    });
+    let mut starts: Vec<usize> = [SyntaxObject::Function, SyntaxObject::Class]
+        .into_iter()
+        .flat_map(|kind| all_starts(syntax, &doc.text, kind))
+        .collect();
+    starts.sort_unstable();
+    let mut out: Vec<Entry> = starts
+        .into_iter()
+        .map(|pos| Entry::for_line(doc, pos, EntryAction::JumpPos(pos)))
+        .collect();
     out.dedup_by(|a, b| a.label == b.label);
     out
 }
@@ -505,22 +466,14 @@ fn parse_vimgrep(cwd: &Path, line: &str) -> Option<Entry> {
     let lnum: usize = parts.next()?.parse().ok()?;
     let col: usize = parts.next()?.parse().ok()?;
     let text = parts.next()?.trim();
-    let line_idx = lnum.saturating_sub(1);
-    let col_idx = col.saturating_sub(1);
-    let full = cwd.join(file);
-    Some(Entry {
-        severity: None,
-        label: format!("{file}:{lnum}:{col} {text}"),
-        preview: Some(PreviewTarget::File {
-            path: full.clone(),
-            line: line_idx,
-        }),
-        action: EntryAction::OpenFile {
-            path: full,
-            line: line_idx,
-            col: col_idx,
-        },
-    })
+    let label = format!("{file}:{lnum}:{col} {text}");
+    let action = EntryAction::OpenFile {
+        path: cwd.join(file),
+        line: lnum.saturating_sub(1),
+        col: col.saturating_sub(1),
+        center: false,
+    };
+    Some(Entry::new(label, action))
 }
 
 fn regex_grep(cwd: &Path, pattern: &str, sink: &Sink<Entry>) {
@@ -539,19 +492,15 @@ fn regex_grep(cwd: &Path, pattern: &str, sink: &Sink<Entry>) {
         for (i, line) in content.lines().enumerate() {
             if let Some(m) = re.find(line) {
                 let col = line[..m.start()].chars().count();
-                let entry = Entry {
-                    severity: None,
-                    label: format!("{}:{}:{} {}", rel.display(), i + 1, col + 1, line.trim()),
-                    preview: Some(PreviewTarget::File {
-                        path: full.clone(),
-                        line: i,
-                    }),
-                    action: EntryAction::OpenFile {
-                        path: full.clone(),
-                        line: i,
-                        col,
-                    },
+                let (rel, text) = (rel.display(), line.trim());
+                let label = format!("{rel}:{}:{} {text}", i + 1, col + 1);
+                let action = EntryAction::OpenFile {
+                    path: full.clone(),
+                    line: i,
+                    col,
+                    center: false,
                 };
+                let entry = Entry::new(label, action);
                 if !sink.add(entry) {
                     return false;
                 }

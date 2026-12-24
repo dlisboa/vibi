@@ -23,7 +23,7 @@ mod repeat;
 pub mod shell_job;
 mod which_key;
 
-use std::io::{self, Write};
+use std::io;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
@@ -36,27 +36,20 @@ use crate::editor::lsp_state::LspRequest;
 use crate::editor::mode::Mode;
 use crate::editor::recovery;
 use crate::event::{Event, spawn_input_thread};
-use crate::input::key::{KeyCode, KeyEvent};
+use crate::input::key::{KeyCode, KeyEvent, Mods};
 use crate::input::keymap::{Action, Lookup};
 use crate::input::notation::parse_keys;
 use crate::input::pending::{Pending, Resolution, Resolved, Step};
 use crate::term::backend::{Backend, TerminalBackend, TestBackend};
-use crate::term::escape::{
-    ENABLE_BRACKETED_PASTE, ENABLE_FOCUS_EVENTS, ENABLE_KEY_REPORTING, ENABLE_SCHEME_EVENTS,
-    ENTER_ALT_SCREEN,
-};
 use crate::term::raw::{self, RawMode};
 use crate::term::sys;
 use crate::ui::compositor::Compositor;
 use crate::ui::render::render;
 use crate::ui::surface::Surface;
+use crate::ui::theme::Rgb;
 
 /// The editor, a backend and the state between keys.
 #[derive(Debug)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "independent flags of the key state machine"
-)]
 pub struct App<B: Backend> {
     /// The editor state.
     pub editor: Editor,
@@ -76,8 +69,8 @@ pub struct App<B: Backend> {
     last_macro: Option<char>,
     /// How many macros are playing now (a macro can call a macro).
     macro_depth: usize,
-    /// `<C-r>` in insert mode: the next key names a register to insert.
-    insert_register: bool,
+    /// The key of insert mode that waits for the next key.
+    insert_prefix: Option<InsertPrefix>,
     /// `<C-o>` in insert mode: run one normal command, then insert again.
     one_normal_command: bool,
     /// For incremental search: the cursors, top line and left column
@@ -99,15 +92,23 @@ pub struct App<B: Backend> {
     pub lsp: Option<lsp::LspState>,
     /// The language server set-up that `run` does after the first frame.
     deferred_lsp: Option<lsp::DeferredLsp>,
-    /// The cursor cell of the last frame, where popups open.
-    last_cursor: Option<(u16, u16)>,
-    /// `<C-x>` in insert mode: the next key picks a completion.
-    insert_ctrl_x: bool,
+    /// The cursor cell of the last frame, where popups open. `(0, 0)` if
+    /// that frame had no cursor.
+    last_cursor: (u16, u16),
     /// The event channel, for the worker threads of the pickers. Without
     /// it (the harness, `--headless`), `settle` polls the jobs.
     events: Option<Sender<Event>>,
     /// Lists the files for the file picker. Tests put a fake here.
     pub file_lister: file_list::FileLister,
+}
+
+/// A key of insert mode that needs one more key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InsertPrefix {
+    /// `<C-r>`: the next key names a register to insert.
+    Register,
+    /// `<C-x>`: the next key picks a completion.
+    Completion,
 }
 
 impl<B: Backend> App<B> {
@@ -126,7 +127,7 @@ impl<B: Backend> App<B> {
             replaying: false,
             last_macro: None,
             macro_depth: 0,
-            insert_register: false,
+            insert_prefix: None,
             one_normal_command: false,
             search_origin: None,
             layers: Compositor::default(),
@@ -137,8 +138,7 @@ impl<B: Backend> App<B> {
             spinner_since: std::time::Instant::now(),
             lsp: None,
             deferred_lsp: None,
-            last_cursor: None,
-            insert_ctrl_x: false,
+            last_cursor: (0, 0),
             events: None,
             file_lister: file_list::FileLister::default(),
         }
@@ -177,7 +177,7 @@ impl<B: Backend> App<B> {
         &self.backend
     }
 
-    /// The backend, mutable. The terminal backend refreshes its size.
+    /// The backend, mutable. Tests change the size of the screen with it.
     pub fn backend_mut(&mut self) -> &mut B {
         &mut self.backend
     }
@@ -192,19 +192,8 @@ impl<B: Backend> App<B> {
             self.backend.set_mouse(mouse);
         }
         self.handle_picker_request();
-        if self.editor.show_start_screen {
-            let doc = self.editor.current().1;
-            if doc.text.len_chars() > 0
-                || doc.path.is_some()
-                || doc.is_modified()
-                || self.editor.views.len() > 1
-                || matches!(
-                    self.editor.mode,
-                    Mode::Insert | Mode::Replace | Mode::Visual(_)
-                )
-            {
-                self.editor.show_start_screen = false;
-            }
+        if self.editor.show_start_screen && work_started(&self.editor) {
+            self.editor.show_start_screen = false;
         }
         self.editor.sync_views();
         self.editor.stamp_history(self.clock.now());
@@ -222,12 +211,7 @@ impl<B: Backend> App<B> {
                 }
             }
             Event::Lsp(id, event) => self.on_lsp_event(id, event),
-            Event::Focus(true) => {
-                for doc in self.editor.docs.values_mut() {
-                    doc.refresh_git_branch();
-                }
-                self.backend.request_background();
-            }
+            Event::Focus(true) => self.refresh_after_shell(),
             Event::Mouse(m) => self.on_mouse(m),
             Event::SchemeChanged => self.backend.request_background(),
             Event::Background(rgb) => self.on_background(rgb),
@@ -239,13 +223,17 @@ impl<B: Backend> App<B> {
     /// The terminal sent its background color. Build the theme again, so
     /// that the shades (cursor line, status line) follow a change of the
     /// terminal's color scheme. The frame diff then redraws the cells.
-    fn on_background(&mut self, rgb: crate::ui::theme::Rgb) {
-        let choice = self.editor.config.options.theme;
-        self.editor.config.theme = crate::config::themes::resolve(
-            &choice,
-            Some(rgb),
-            crate::term::probe::appearance_is_dark,
-        );
+    fn on_background(&mut self, rgb: Rgb) {
+        resolve_theme(&mut self.editor, Some(rgb));
+    }
+
+    /// The user was in another program: read again what it can have
+    /// changed, the git branches and the background of the terminal.
+    fn refresh_after_shell(&mut self) {
+        for doc in self.editor.docs.values_mut() {
+            doc.refresh_git_branch();
+        }
+        self.backend.request_background();
     }
 
     fn handle_key(&mut self, key: KeyEvent) {
@@ -407,27 +395,30 @@ impl<B: Backend> App<B> {
     /// `<C-x><C-o>`) or leave insert mode for one command (`<C-o>`), and
     /// the key after them. Return true if `key` was one of them.
     fn insert_prefix_key(&mut self, key: KeyEvent) -> bool {
-        let ctrl = |c| KeyEvent::new(KeyCode::Char(c), crate::input::key::Mods::CTRL);
-        if std::mem::take(&mut self.insert_register) {
-            let text = key
-                .plain_char()
-                .and_then(|c| self.editor.registers.get(Some(c)));
-            if let Some(yank) = text {
-                insert::insert_text(&mut self.editor, &yank.text);
+        let ctrl = match key.code {
+            KeyCode::Char(c) if key.mods == Mods::CTRL => Some(c),
+            _ => None,
+        };
+        match (self.insert_prefix.take(), ctrl) {
+            (Some(InsertPrefix::Register), _) => {
+                let text = key
+                    .plain_char()
+                    .and_then(|c| self.editor.registers.get(Some(c)));
+                if let Some(yank) = text {
+                    insert::insert_text(&mut self.editor, &yank.text);
+                }
             }
-        } else if std::mem::take(&mut self.insert_ctrl_x) {
-            if key == ctrl('o') {
+            (Some(InsertPrefix::Completion), Some('o')) => {
                 self.editor.lsp_request(LspRequest::Completion);
             }
-        } else if key == ctrl('r') {
-            self.insert_register = true;
-        } else if key == ctrl('x') {
-            self.insert_ctrl_x = true;
-        } else if key == ctrl('o') {
-            self.one_normal_command = true;
-            self.editor.mode = Mode::Normal;
-        } else {
-            return false;
+            (Some(InsertPrefix::Completion), _) => {}
+            (None, Some('r')) => self.insert_prefix = Some(InsertPrefix::Register),
+            (None, Some('x')) => self.insert_prefix = Some(InsertPrefix::Completion),
+            (None, Some('o')) => {
+                self.one_normal_command = true;
+                self.editor.mode = Mode::Normal;
+            }
+            (None, _) => return false,
         }
         true
     }
@@ -435,43 +426,55 @@ impl<B: Backend> App<B> {
     /// A key in command-line mode edits the line, or runs it on `<CR>`.
     fn command_key(&mut self, key: KeyEvent) {
         match cmdline::handle_key(&mut self.editor, key) {
-            cmdline::Outcome::Continue => {
-                let line = &self.editor.cmdline;
-                let (prefix, text) = (line.prefix, line.text.clone());
-                if let (Some((cursors, _, _)), '/' | '?') = (&self.search_origin, prefix) {
-                    let origin = cursors.primary().pos;
-                    search::preview(&mut self.editor, &text, prefix == '/', origin);
-                } else if prefix == ':' {
-                    let view = self.editor.current().0;
-                    let top = view.top_line;
-                    let h = usize::from(view.text_area().h).max(1);
-                    self.editor.sub_preview =
-                        commands::ex::substitute::preview_edits(&self.editor, &text, top..top + h);
-                }
-            }
+            cmdline::Outcome::Continue => self.preview_cmdline(),
             cmdline::Outcome::Cancel => {
-                self.editor.mode = Mode::Normal;
-                self.editor.sub_preview.clear();
-                self.editor.surround_request = None;
+                self.leave_cmdline();
                 self.search_wait = (None, None);
-                self.restore_search_origin();
+                self.editor.surround_request = None;
             }
             cmdline::Outcome::Submit(prefix, text) => {
-                self.editor.mode = Mode::Normal;
-                self.editor.sub_preview.clear();
-                self.restore_search_origin();
-                let (operator, count) = std::mem::take(&mut self.search_wait);
-                match prefix {
-                    '/' | '?' => {
-                        search::submit(&mut self.editor, &text, prefix == '/', operator, count);
-                    }
-                    '<' => surround::submit_tag(&mut self.editor, &text),
-                    'r' => self.editor.lsp_request(LspRequest::Rename(text)),
-                    _ => {
-                        self.editor.registers.last_cmdline.clone_from(&text);
-                        self.run_ex(&text);
-                    }
-                }
+                self.leave_cmdline();
+                self.submit_cmdline(prefix, text);
+            }
+        }
+    }
+
+    /// Show the result of the typed line: the match of `/` and `?`, or the
+    /// edits of `:s` on the screen lines.
+    fn preview_cmdline(&mut self) {
+        let line = &self.editor.cmdline;
+        let (prefix, text) = (line.prefix, line.text.clone());
+        if let (Some((cursors, _, _)), '/' | '?') = (&self.search_origin, prefix) {
+            let origin = cursors.primary().pos;
+            search::preview(&mut self.editor, &text, prefix == '/', origin);
+        } else if prefix == ':' {
+            let view = self.editor.current().0;
+            let top = view.top_line;
+            let h = usize::from(view.text_area().h).max(1);
+            self.editor.sub_preview =
+                commands::ex::substitute::preview_edits(&self.editor, &text, top..top + h);
+        }
+    }
+
+    /// Go back to normal mode and undo the preview.
+    fn leave_cmdline(&mut self) {
+        self.editor.mode = Mode::Normal;
+        self.editor.sub_preview.clear();
+        self.restore_search_origin();
+    }
+
+    /// Run the line `text` that the user typed after `prefix`.
+    fn submit_cmdline(&mut self, prefix: char, text: String) {
+        let (operator, count) = std::mem::take(&mut self.search_wait);
+        match prefix {
+            '/' | '?' => {
+                search::submit(&mut self.editor, &text, prefix == '/', operator, count);
+            }
+            '<' => surround::submit_tag(&mut self.editor, &text),
+            'r' => self.editor.lsp_request(LspRequest::Rename(text)),
+            _ => {
+                self.editor.registers.last_cmdline.clone_from(&text);
+                self.run_ex(&text);
             }
         }
     }
@@ -487,7 +490,7 @@ impl<B: Backend> App<B> {
         self.sync_inlay_hints();
         let mut frame = Surface::new(Rect::new(0, 0, w, h));
         let cursor = render(&self.editor, &mut frame);
-        self.last_cursor = cursor.pos;
+        self.last_cursor = cursor.pos.unwrap_or((0, 0));
         self.layers.render(frame.area, &mut frame, &self.editor);
         self.backend.draw(&frame, &self.prev, cursor)?;
         self.prev = frame;
@@ -506,20 +509,13 @@ impl<B: Backend> App<B> {
     /// Panics after the first frame if `VIBI_DEBUG_PANIC` is `1`, or when
     /// the key that it names arrives. The panic tests use this to check the
     /// terminal restore and the crash recovery.
-    pub fn run(
-        &mut self,
-        events: &Receiver<Event>,
-        mut on_resize: impl FnMut(&mut B),
-    ) -> io::Result<()> {
+    pub fn run(&mut self, events: &Receiver<Event>) -> io::Result<()> {
         self.render()?;
-        if crate::startup::is_on() {
-            let highlighted = self.editor.current().1.syntax.is_some();
-            crate::startup::ready(if highlighted {
-                "ready: first frame drawn with syntax colors, taking keys"
-            } else {
-                "ready: first frame drawn, taking keys"
-            });
-        }
+        crate::startup::ready(if self.editor.current().1.syntax.is_some() {
+            "ready: first frame drawn with syntax colors, taking keys"
+        } else {
+            "ready: first frame drawn, taking keys"
+        });
         crate::startup::write();
         // Start the language server only now: the editor takes keys first.
         if let Some(lsp::DeferredLsp(config, spawner, events)) = self.deferred_lsp.take() {
@@ -532,31 +528,34 @@ impl<B: Backend> App<B> {
             debug_panic != "1",
             "VIBI_DEBUG_PANIC is set: panic after the first frame"
         );
-        loop {
-            match self.next_event(events) {
-                Wait::Event(first) => {
-                    for event in std::iter::once(first).chain(events.try_iter()) {
-                        if event == Event::Resize {
-                            on_resize(&mut self.backend);
-                        }
-                        self.handle_event_for_run(event, &debug_panic);
-                    }
-                }
-                Wait::Timeout => self.tick(),
-                Wait::Closed => break,
-            }
-            if self.editor.should_quit {
-                break;
-            }
+        while self.handle_next_events(events, &debug_panic) {
             self.render()?;
         }
         recovery::clear();
         Ok(())
     }
 
+    /// Wait for an event, then handle it and all queued events. Return false
+    /// if vibi must end: `should_quit` is set, or no more events can come.
+    fn handle_next_events(&mut self, events: &Receiver<Event>, debug_panic: &str) -> bool {
+        match self.next_event(events) {
+            Wait::Event(first) => {
+                for event in std::iter::once(first).chain(events.try_iter()) {
+                    self.handle_event_for_run(event, debug_panic);
+                }
+            }
+            Wait::Timeout => self.tick(),
+            Wait::Closed => return false,
+        }
+        !self.editor.should_quit
+    }
+
     /// Handle one event of `run`, then copy the unsaved text for the panic
     /// hook. Panic if the event is the key `debug_panic`.
     fn handle_event_for_run(&mut self, event: Event, debug_panic: &str) {
+        if event == Event::Resize {
+            self.backend.refresh_size();
+        }
         if let Event::Key(key) = &event {
             assert!(
                 debug_panic.is_empty() || key.to_string() != debug_panic,
@@ -566,6 +565,16 @@ impl<B: Backend> App<B> {
         self.handle_event(event);
         recovery::snapshot(&self.editor);
     }
+}
+
+/// True if the user started to work, so the start screen must go away.
+fn work_started(editor: &Editor) -> bool {
+    let doc = editor.current().1;
+    doc.text.len_chars() > 0
+        || doc.path.is_some()
+        || doc.is_modified()
+        || editor.views.len() > 1
+        || matches!(editor.mode, Mode::Insert | Mode::Replace | Mode::Visual(_))
 }
 
 /// What `next_event` got.
@@ -590,6 +599,14 @@ impl<B: Backend> App<B> {
     }
 }
 
+/// Build the theme of `editor` from its options and the background color of
+/// the terminal, if the terminal gave one.
+fn resolve_theme(editor: &mut Editor, background: Option<Rgb>) {
+    let choice = editor.config.options.theme;
+    editor.config.theme =
+        crate::config::themes::resolve(&choice, background, crate::term::probe::appearance_is_dark);
+}
+
 /// How long `run_headless` waits for the jobs of the pickers after a key.
 const HEADLESS_SETTLE: Duration = Duration::from_secs(10);
 
@@ -612,19 +629,12 @@ pub fn run_in_terminal(mut editor: Editor) -> io::Result<()> {
     raw::install_panic_hook(recovery::rescue);
     let raw_mode = RawMode::enable()?;
     crate::startup::mark("terminal: raw mode on");
-    let mut out = io::stdout();
-    write!(
-        out,
-        "{ENTER_ALT_SCREEN}{ENABLE_BRACKETED_PASTE}{ENABLE_KEY_REPORTING}{ENABLE_FOCUS_EVENTS}{ENABLE_SCHEME_EVENTS}"
-    )?;
-    out.flush()?;
+    raw::enter_screen()?;
     let size = sys::terminal_size();
     crate::startup::mark("terminal: alternate screen entered");
     let background = crate::term::probe::query_background();
     crate::startup::mark("terminal: background color probed");
-    let choice = editor.config.options.theme;
-    editor.config.theme =
-        crate::config::themes::resolve(&choice, background, crate::term::probe::appearance_is_dark);
+    resolve_theme(&mut editor, background);
     crate::startup::mark("theme: resolved");
     let esc_timeout = Duration::from_millis(editor.config.options.esc_timeout_ms);
     let (tx, rx) = mpsc::channel();
@@ -638,7 +648,7 @@ pub fn run_in_terminal(mut editor: Editor) -> io::Result<()> {
     app.set_event_sender(tx.clone());
     crate::startup::mark("app: created");
     app.defer_lsp(lsp_config, crate::lsp::client::process_spawner(), tx);
-    let result = app.run(&rx, TerminalBackend::refresh_size);
+    let result = app.run(&rx);
     crate::startup::mark("exit");
     crate::startup::write();
     raw::restore_terminal();

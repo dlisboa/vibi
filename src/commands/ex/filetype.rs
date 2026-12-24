@@ -15,15 +15,10 @@ use super::{ExArgs, ExCommand};
 use crate::editor::Editor;
 
 /// The command of this module.
-pub static COMMANDS: [ExCommand; 1] = [ExCommand {
-    name: "filetype",
-    abbrev: "filet",
-    aliases: &["ft"],
-    doc: "Show or set the filetype of the buffer: :filetype yaml, :filetype detect",
-    bang: false,
-    takes_args: true,
-    run: filetype,
-}];
+pub static COMMANDS: &[ExCommand] = &[ExCommand::new("filetype", "filet", filetype)
+    .with_doc("Show or set the filetype of the buffer: :filetype yaml, :filetype detect")
+    .with_aliases(&["ft"])
+    .with_args()];
 
 /// The argument of `:filetype` that removes the override.
 pub const DETECT: &str = "detect";

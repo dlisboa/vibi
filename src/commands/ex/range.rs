@@ -31,6 +31,16 @@ pub struct LineRange {
     pub end: usize,
 }
 
+impl LineRange {
+    /// One line.
+    pub fn single(line: usize) -> Self {
+        Self {
+            start: line,
+            end: line,
+        }
+    }
+}
+
 /// What `evaluate` needs from the editor.
 #[derive(Debug, Clone, Copy)]
 pub struct RangeCtx<'a> {

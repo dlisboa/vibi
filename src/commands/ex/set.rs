@@ -22,15 +22,10 @@ use crate::editor::Editor;
 use crate::editor::document::Document;
 
 /// The command of this module.
-pub static COMMANDS: [ExCommand; 1] = [ExCommand {
-    name: "set",
-    abbrev: "se",
-    aliases: &["option"],
-    doc: "Set or show options: :set nu nonu nu! ts=2 ts? (alone: list on/off options)",
-    bang: false,
-    takes_args: true,
-    run: set,
-}];
+pub static COMMANDS: &[ExCommand] = &[ExCommand::new("set", "se", set)
+    .with_doc("Set or show options: :set nu nonu nu! ts=2 ts? (alone: list on/off options)")
+    .with_aliases(&["option"])
+    .with_args()];
 
 /// The value kinds of options.
 #[derive(Debug, Clone, Copy)]
@@ -183,7 +178,7 @@ fn set(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
     for word in args.args.split_whitespace() {
         let result = match super::filetype::set_word(editor, word) {
             Some(result) => result,
-            None => apply_editor(editor, word),
+            None => apply_word(editor, word),
         };
         if let Some(text) = result? {
             shown.push(text);
@@ -195,7 +190,7 @@ fn set(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
     Ok(())
 }
 
-/// Global options with the current document's effective indent overrides.
+/// The options as they are in `doc`, with its own indent settings.
 fn effective_options(opts: &Options, doc: &Document) -> Options {
     Options {
         tab_width: doc.effective_tab_width(opts),
@@ -204,80 +199,94 @@ fn effective_options(opts: &Options, doc: &Document) -> Options {
     }
 }
 
-/// Apply one `:set` word against global options and buffer-local overrides.
-fn apply_editor(editor: &mut Editor, word: &str) -> Result<Option<String>, String> {
-    let unknown = || format!("E518: Unknown option: {word}");
+/// What a `:set` word does to its option.
+enum Change<'a> {
+    /// `nu?`
+    Show,
+    /// `nu`, `nonu`
+    Turn(bool),
+    /// `nu!`, `invnu`
+    Toggle,
+    /// `ts=2`, with the text after `=`
+    Assign(&'a str),
+}
+
+/// The option name in a `:set` word, and what the word does.
+fn parse_word(word: &str) -> (&str, Change<'_>) {
     if let Some((name, value)) = word.split_once('=') {
-        let spec = find_option(name).ok_or_else(unknown)?;
-        let OptionKind::Number(_, set_val) = spec.kind else {
-            return Err(format!("E474: Invalid argument: {word}"));
-        };
-        let n = value
-            .parse()
-            .map_err(|_| format!("E521: Number required after =: {word}"))?;
-        set_val(&mut editor.config.options, n);
-        if spec.name == "tabstop" {
-            let doc = editor.current_mut().1;
-            doc.indent.tab_width = Some(n.max(1));
-            doc.editorconfig.tab_width = None;
-            doc.editorconfig.indent_size = None;
-        }
-        return Ok(None);
+        return (name, Change::Assign(value));
     }
     if let Some(name) = word.strip_suffix('?') {
-        let spec = find_option(name).ok_or_else(unknown)?;
-        return Ok(Some(show_effective(editor, spec)));
+        return (name, Change::Show);
     }
-    let (name, change) = bool_change(word);
-    let spec = find_option(name).ok_or_else(unknown)?;
-    match spec.kind {
-        OptionKind::Bool(get, set_val) => {
-            let cur = if spec.name == "expandtab" {
-                editor.doc_expand_tab(editor.current().1)
-            } else {
-                get(&editor.config.options)
-            };
-            let was_ec = editor.config.options.editorconfig;
-            let next = change.unwrap_or(!cur);
-            set_val(&mut editor.config.options, next);
-            after_bool_set(editor, spec.name, next, was_ec);
+    if let Some(name) = word.strip_suffix('!').or_else(|| word.strip_prefix("inv")) {
+        return (name, Change::Toggle);
+    }
+    match word.strip_prefix("no") {
+        Some(name) if find_option(name).is_some() => (name, Change::Turn(false)),
+        _ => (word, Change::Turn(true)),
+    }
+}
+
+/// Apply one `:set` word. Return the text to show, if the word shows a
+/// value.
+fn apply_word(editor: &mut Editor, word: &str) -> Result<Option<String>, String> {
+    let (name, change) = parse_word(word);
+    let spec = find_option(name).ok_or_else(|| format!("E518: Unknown option: {word}"))?;
+    let effective = effective_options(&editor.config.options, editor.current().1);
+    match (spec.kind, change) {
+        (OptionKind::Bool(_, write), Change::Turn(on)) => set_bool(editor, spec.name, write, on),
+        (OptionKind::Bool(read, write), Change::Toggle) => {
+            set_bool(editor, spec.name, write, !read(&effective));
         }
-        OptionKind::Number(..) => return Ok(Some(show_effective(editor, spec))),
+        (OptionKind::Bool(..), Change::Assign(_)) => {
+            return Err(format!("E474: Invalid argument: {word}"));
+        }
+        (OptionKind::Number(_, write), Change::Assign(value)) => {
+            let n = value
+                .parse()
+                .map_err(|_| format!("E521: Number required after =: {word}"))?;
+            set_number(editor, spec.name, write, n);
+        }
+        // `:set ts` shows a number option too.
+        (_, Change::Show) | (OptionKind::Number(..), _) => {
+            return Ok(Some(show(&effective, spec)));
+        }
     }
     Ok(None)
 }
 
-/// Sync buffer-local indent and `.editorconfig` overrides after a bool `:set`.
-fn after_bool_set(editor: &mut Editor, name: &str, next: bool, was_ec: bool) {
-    if name == "expandtab" {
+/// Set a number option. The tab stop is also a setting of the buffer, and
+/// goes before its `.editorconfig`.
+fn set_number(editor: &mut Editor, name: &str, write: fn(&mut Options, usize), n: usize) {
+    write(&mut editor.config.options, n);
+    if name == "tabstop" {
         let doc = editor.current_mut().1;
-        doc.indent.expand_tab = Some(next);
-        doc.editorconfig.indent_style = None;
-    } else if name == "editorconfig" && !was_ec && editor.config.options.editorconfig {
-        for doc in editor.docs.values_mut() {
-            if doc.path.is_some() && doc.editorconfig.is_empty() {
-                doc.load_editorconfig();
-            }
-        }
-    } else if name == "inlayhints" {
-        editor.inlay_hints_override = false;
+        doc.indent.tab_width = Some(n.max(1));
+        doc.editorconfig.tab_width = None;
+        doc.editorconfig.indent_size = None;
     }
 }
 
-/// Show the effective value of `spec` for the current buffer.
-fn show_effective(editor: &Editor, spec: &OptionSpec) -> String {
-    let doc = editor.current().1;
-    let options = &editor.config.options;
-    match spec.name {
-        "tabstop" => format!("tabstop={}", doc.effective_tab_width(options)),
+/// Turn a bool option on or off, and update the state that depends on it.
+fn set_bool(editor: &mut Editor, name: &str, write: fn(&mut Options, bool), on: bool) {
+    let had_editorconfig = editor.config.options.editorconfig;
+    write(&mut editor.config.options, on);
+    match name {
         "expandtab" => {
-            if doc.effective_expand_tab(options) {
-                "expandtab".to_string()
-            } else {
-                "noexpandtab".to_string()
+            let doc = editor.current_mut().1;
+            doc.indent.expand_tab = Some(on);
+            doc.editorconfig.indent_style = None;
+        }
+        "editorconfig" if on && !had_editorconfig => {
+            for doc in editor.docs.values_mut() {
+                if doc.path.is_some() && doc.editorconfig.is_empty() {
+                    doc.load_editorconfig();
+                }
             }
         }
-        _ => show(options, spec),
+        "inlayhints" => editor.inlay_hints_override = false,
+        _ => {}
     }
 }
 
@@ -308,20 +317,7 @@ pub fn bool_listing(options: &Options) -> String {
     )
 }
 
-/// `nu` → on, `nonu` → off, `nu!` and `invnu` → toggle (`None`).
-fn bool_change(word: &str) -> (&str, Option<bool>) {
-    if let Some(name) = word.strip_suffix('!') {
-        return (name, None);
-    }
-    if let Some(name) = word.strip_prefix("inv") {
-        return (name, None);
-    }
-    match word.strip_prefix("no") {
-        Some(name) if find_option(name).is_some() => (name, Some(false)),
-        _ => (word, Some(true)),
-    }
-}
-
+/// The option as `:set nu?` shows it: `number`, `nonumber`, `tabstop=4`.
 fn show(options: &Options, spec: &OptionSpec) -> String {
     match spec.kind {
         OptionKind::Bool(get, _) => {

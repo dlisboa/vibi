@@ -43,6 +43,22 @@ pub enum CharTarget {
     },
 }
 
+impl CharTarget {
+    fn doc(self) -> &'static str {
+        match self {
+            CharTarget::Command(c) | CharTarget::TwoChars(c) => c.doc,
+            CharTarget::Mark { exact: false } => "Line of mark (')",
+            CharTarget::Mark { exact: true } => "Position of mark (`)",
+            CharTarget::Find { forward, till } => match (forward, till) {
+                (true, false) => "Find char forward (f)",
+                (true, true) => "Till char forward (t)",
+                (false, false) => "Find char backward (F)",
+                (false, true) => "Till char backward (T)",
+            },
+        }
+    }
+}
+
 /// What a complete key sequence does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
@@ -78,41 +94,12 @@ impl Action {
     /// A one-line description, for which-key and the reference docs.
     pub fn doc(&self) -> &'static str {
         match self {
-            Action::Command(c)
-            | Action::AwaitChar(CharTarget::Command(c) | CharTarget::TwoChars(c)) => c.doc,
+            Action::Command(c) => c.doc,
             Action::Motion(m) => m.doc(),
-            Action::Operator(Operator::Delete) => "Delete (operator)",
-            Action::Operator(Operator::Change) => "Change (operator)",
-            Action::Operator(Operator::Yank) => "Yank (operator)",
-            Action::Operator(Operator::Lower) => "Lowercase (operator)",
-            Action::Operator(Operator::Upper) => "Uppercase (operator)",
-            Action::Operator(Operator::ToggleCase) => "Toggle case (operator)",
-            Action::Operator(Operator::Indent) => "Indent (operator)",
-            Action::Operator(Operator::Dedent) => "Dedent (operator)",
-            Action::Operator(Operator::Reindent) => "Reindent (operator)",
-            Action::Operator(Operator::Filter) => "Filter lines through a shell command (operator)",
-            Action::Operator(Operator::Surround) => "Surround (operator)",
-            Action::Operator(Operator::Format) => "Format with the language server (operator)",
-            Action::Surround => "Surround: ss{c}, S{c}, ds{c}, cs{old}{new}",
-            Action::AwaitChar(CharTarget::Mark { exact: false }) => "Line of mark (')",
-            Action::AwaitChar(CharTarget::Mark { exact: true }) => "Position of mark (`)",
-            Action::AwaitChar(CharTarget::Find {
-                forward: true,
-                till: false,
-            }) => "Find char forward (f)",
-            Action::AwaitChar(CharTarget::Find {
-                forward: true,
-                till: true,
-            }) => "Till char forward (t)",
-            Action::AwaitChar(CharTarget::Find {
-                forward: false,
-                till: false,
-            }) => "Find char backward (F)",
-            Action::AwaitChar(CharTarget::Find {
-                forward: false,
-                till: true,
-            }) => "Till char backward (T)",
+            Action::Operator(op) => op.doc(),
+            Action::AwaitChar(target) => target.doc(),
             Action::TextObject { obj, .. } => obj.doc(),
+            Action::Surround => "Surround: ss{c}, S{c}, ds{c}, cs{old}{new}",
             Action::Search { forward: true } => "Search forward",
             Action::Search { forward: false } => "Search backward",
         }
@@ -131,6 +118,23 @@ pub enum Node {
         /// The next keys.
         children: BTreeMap<KeyEvent, Node>,
     },
+}
+
+impl Node {
+    fn empty_group(label: &'static str) -> Self {
+        Node::Group {
+            label,
+            children: BTreeMap::new(),
+        }
+    }
+
+    /// The children of a group. `keys` is the binding, for the panic text.
+    fn children_mut(&mut self, keys: &str) -> &mut BTreeMap<KeyEvent, Node> {
+        match self {
+            Node::Group { children, .. } => children,
+            Node::Leaf(_) => panic!("key binding {keys:?} goes through a complete sequence"),
+        }
+    }
 }
 
 /// The result of a lookup.
@@ -153,10 +157,7 @@ pub struct Keymap {
 impl Default for Keymap {
     fn default() -> Self {
         Self {
-            root: Node::Group {
-                label: "",
-                children: BTreeMap::new(),
-            },
+            root: Node::empty_group(""),
         }
     }
 }
@@ -171,12 +172,8 @@ impl Keymap {
     /// an existing leaf. Key bindings are built at start-up, and a test
     /// builds the defaults, so a bad binding fails early.
     pub fn bind(&mut self, keys: &str, action: Action) {
-        let seq = parse_keys(keys).unwrap_or_else(|e| panic!("bad key binding {keys:?}: {e}"));
-        let (last, prefix) = seq
-            .split_last()
-            .unwrap_or_else(|| panic!("empty key binding"));
-        let group = self.group_mut(prefix, keys);
-        group.insert(*last, Node::Leaf(action));
+        let (group, last) = self.group_of(keys);
+        group.insert(last, Node::Leaf(action));
     }
 
     /// Remove the binding or group at `keys`, if there is one.
@@ -185,11 +182,8 @@ impl Keymap {
     ///
     /// Panics as `bind` does.
     pub fn unbind(&mut self, keys: &str) {
-        let seq = parse_keys(keys).unwrap_or_else(|e| panic!("bad key binding {keys:?}: {e}"));
-        let (last, prefix) = seq
-            .split_last()
-            .unwrap_or_else(|| panic!("empty key binding"));
-        self.group_mut(prefix, keys).remove(last);
+        let (group, last) = self.group_of(keys);
+        group.remove(&last);
     }
 
     /// Give the group at `keys` a label for which-key.
@@ -198,36 +192,30 @@ impl Keymap {
     ///
     /// Panics as `bind` does.
     pub fn label(&mut self, keys: &str, label: &'static str) {
-        let seq = parse_keys(keys).unwrap_or_else(|e| panic!("bad key binding {keys:?}: {e}"));
-        let (last, prefix) = seq
-            .split_last()
-            .unwrap_or_else(|| panic!("empty key binding"));
-        let parent = self.group_mut(prefix, keys);
-        let node = parent.entry(*last).or_insert_with(|| Node::Group {
-            label,
-            children: BTreeMap::new(),
-        });
+        let (group, last) = self.group_of(keys);
+        let node = group
+            .entry(last)
+            .or_insert_with(|| Node::empty_group(label));
         if let Node::Group { label: l, .. } = node {
             *l = label;
         }
     }
 
-    /// The children of the group at `prefix`. Missing groups are created.
-    fn group_mut(&mut self, prefix: &[KeyEvent], keys: &str) -> &mut BTreeMap<KeyEvent, Node> {
-        let mut node = &mut self.root;
+    /// The group that holds the last key of `keys`, and that key. Missing
+    /// groups are created.
+    fn group_of(&mut self, keys: &str) -> (&mut BTreeMap<KeyEvent, Node>, KeyEvent) {
+        let seq = parse_keys(keys).unwrap_or_else(|e| panic!("bad key binding {keys:?}: {e}"));
+        let (last, prefix) = seq
+            .split_last()
+            .unwrap_or_else(|| panic!("empty key binding"));
+        let mut group = self.root.children_mut(keys);
         for key in prefix {
-            let Node::Group { children, .. } = node else {
-                panic!("key binding {keys:?} goes through a complete sequence");
-            };
-            node = children.entry(*key).or_insert_with(|| Node::Group {
-                label: "",
-                children: BTreeMap::new(),
-            });
+            group = group
+                .entry(*key)
+                .or_insert_with(|| Node::empty_group(""))
+                .children_mut(keys);
         }
-        match node {
-            Node::Group { children, .. } => children,
-            Node::Leaf(_) => panic!("key binding {keys:?} goes through a complete sequence"),
-        }
+        (group, *last)
     }
 
     /// The root group of the keymap.

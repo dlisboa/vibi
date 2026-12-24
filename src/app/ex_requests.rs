@@ -16,10 +16,12 @@
 //! `:s///c` leaves a `ConfirmState`; `confirm_key` answers it.
 
 use super::App;
+use crate::commands::ex::shell::shell_command;
 use crate::commands::ex::substitute;
 use crate::commands::visual;
 use crate::core::cursor::Cursor;
 use crate::core::position::last_line;
+use crate::core::rect::Rect;
 use crate::editor::ExRequest;
 use crate::editor::mode::Mode;
 use crate::input::key::{KeyCode, KeyEvent};
@@ -27,6 +29,7 @@ use crate::input::notation::parse_keys;
 use crate::input::pending::Pending;
 use crate::term::backend::Backend;
 use crate::ui::shell_output::ShellOutput;
+use crate::ui::surface::Surface;
 
 impl<B: Backend> App<B> {
     /// Run one ex command line, then the requests it made.
@@ -87,17 +90,11 @@ impl<B: Backend> App<B> {
     /// `:!cmd` in the real terminal: suspend the editor, run the command
     /// with the terminal, wait for `<CR>`, then resume and redraw.
     fn run_shell(&mut self, command: &str) {
-        crate::event::pause_input(true);
-        let _ = self.backend.suspend();
-        let status = std::process::Command::new(crate::commands::ex::shell::shell_program())
-            .arg("-c")
-            .arg(command)
-            .status();
-        wait_for_enter();
-        let _ = self.backend.resume();
-        self.backend.refresh_size();
-        crate::event::pause_input(false);
-        self.prev = crate::ui::surface::Surface::new(crate::core::rect::Rect::default());
+        let status = self.without_terminal(|_| {
+            let status = shell_command(command).status();
+            wait_for_enter();
+            status
+        });
         if let Err(e) = status {
             self.editor
                 .set_error(format!("E282: Cannot run the shell: {e}"));
@@ -112,20 +109,25 @@ impl<B: Backend> App<B> {
                 .set_info("Suspend requires an interactive terminal");
             return;
         }
-        crate::event::pause_input(true);
-        let _ = self.backend.suspend();
-        let result = self.backend.stop_process();
-        let _ = self.backend.resume();
-        self.backend.refresh_size();
-        crate::event::pause_input(false);
-        self.prev = crate::ui::surface::Surface::new(crate::core::rect::Rect::default());
-        for doc in self.editor.docs.values_mut() {
-            doc.refresh_git_branch();
-        }
-        self.backend.request_background();
+        let result = self.without_terminal(Backend::stop_process);
+        self.refresh_after_shell();
         if let Err(e) = result {
             self.editor.set_error(format!("Cannot suspend: {e}"));
         }
+    }
+
+    /// Give the terminal to the shell while `f` runs, then take it back.
+    /// The input thread waits, so that it does not read the keys of the
+    /// shell. The next frame draws the whole screen, at its new size.
+    fn without_terminal<T>(&mut self, f: impl FnOnce(&mut B) -> T) -> T {
+        crate::event::pause_input(true);
+        let _ = self.backend.suspend();
+        let result = f(&mut self.backend);
+        let _ = self.backend.resume();
+        self.backend.refresh_size();
+        crate::event::pause_input(false);
+        self.prev = Surface::new(Rect::default());
+        result
     }
 
     /// `:sh cmd`: run the command in the project root of the focused
@@ -134,8 +136,7 @@ impl<B: Backend> App<B> {
     fn run_shell_popup(&mut self, command: &str) {
         let cwd = self.editor.project_root();
         let job = super::shell_job::shell_job(command, &cwd, self.waker());
-        self.layers.remove("shell-output");
-        self.layers.push(Box::new(ShellOutput::new(command, job)));
+        self.layers.replace(ShellOutput::new(command, job));
     }
 
     fn cursor_to_line(&mut self, line: usize) {

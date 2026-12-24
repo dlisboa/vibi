@@ -13,8 +13,7 @@
 
 use std::io::{self, Write};
 
-use super::escape;
-use super::sys;
+use super::{escape, raw, sys};
 use crate::core::rect::Rect;
 use crate::ui::cursor::CursorState;
 use crate::ui::style::Style;
@@ -108,9 +107,10 @@ impl<W: Write> TerminalBackend<W> {
         self
     }
 
-    /// Read the screen size from the terminal again, after `SIGWINCH`.
-    pub fn refresh_size(&mut self) {
-        self.size = sys::terminal_size();
+    /// Write `text` to the terminal now.
+    fn send(&mut self, text: &str) -> io::Result<()> {
+        self.out.write_all(text.as_bytes())?;
+        self.out.flush()
     }
 
     /// Give back the writer. For tests.
@@ -136,7 +136,8 @@ impl<W: Write> Backend for TerminalBackend<W> {
     }
 
     fn suspend(&mut self) -> io::Result<()> {
-        super::raw::suspend()
+        raw::restore_terminal();
+        Ok(())
     }
 
     fn stop_process(&mut self) -> io::Result<()> {
@@ -144,16 +145,15 @@ impl<W: Write> Backend for TerminalBackend<W> {
     }
 
     fn resume(&mut self) -> io::Result<()> {
-        super::raw::resume()?;
+        raw::resume()?;
         if self.mouse {
-            self.out.write_all(escape::ENABLE_MOUSE.as_bytes())?;
-            self.out.flush()?;
+            self.send(escape::ENABLE_MOUSE)?;
         }
         Ok(())
     }
 
     fn refresh_size(&mut self) {
-        TerminalBackend::refresh_size(self);
+        self.size = sys::terminal_size();
     }
 
     fn set_mouse(&mut self, on: bool) {
@@ -164,24 +164,18 @@ impl<W: Write> Backend for TerminalBackend<W> {
             } else {
                 escape::DISABLE_MOUSE
             };
-            let _ = self.out.write_all(seq.as_bytes());
-            let _ = self.out.flush();
+            let _ = self.send(seq);
         }
     }
 
     fn request_background(&mut self) {
         if std::env::var_os("VIBI_BACKGROUND").is_none() {
-            let _ = self
-                .out
-                .write_all(super::escape::QUERY_BACKGROUND.as_bytes());
-            let _ = self.out.flush();
+            let _ = self.send(escape::QUERY_BACKGROUND);
         }
     }
 
     fn draw(&mut self, frame: &Surface, prev: &Surface, cursor: CursorState) -> io::Result<()> {
-        let bytes = frame_bytes(frame, prev, cursor, self.truecolor);
-        self.out.write_all(bytes.as_bytes())?;
-        self.out.flush()
+        self.send(&frame_bytes(frame, prev, cursor, self.truecolor))
     }
 }
 

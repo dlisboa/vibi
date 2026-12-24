@@ -160,11 +160,7 @@ impl Pending {
                 Waiting::Char
             });
         }
-        let map = match (self.operator.is_some(), visual) {
-            (true, _) => &maps.operator_pending,
-            (false, true) => &maps.visual,
-            (false, false) => &maps.normal,
-        };
+        let map = self.keymap(maps, visual);
         if self.keys.is_empty() {
             return match self.operator? {
                 Operator::Surround => Some(Waiting::Objects(map.root())),
@@ -174,6 +170,16 @@ impl Pending {
         match map.lookup(&self.keys) {
             Lookup::Prefix(node @ Node::Group { label, .. }) => Some(Waiting::Group(label, node)),
             _ => None,
+        }
+    }
+
+    /// The keymap for the next key. A pending operator uses the
+    /// operator-pending map in all modes.
+    fn keymap<'a>(&self, maps: &'a Keymaps, visual: bool) -> &'a Keymap {
+        match (self.operator.is_some(), visual) {
+            (true, _) => &maps.operator_pending,
+            (false, true) => &maps.visual,
+            (false, false) => &maps.normal,
         }
     }
 
@@ -210,12 +216,7 @@ impl Pending {
             return Step::Wait;
         }
         self.keys.push(key);
-        let map = match (self.operator.is_some(), visual) {
-            (true, _) => &maps.operator_pending,
-            (false, true) => &maps.visual,
-            (false, false) => &maps.normal,
-        };
-        match map.lookup(&self.keys) {
+        match self.keymap(maps, visual).lookup(&self.keys) {
             Lookup::Prefix(_) => Step::Wait,
             Lookup::Found(action) => self.resolve_action(*action),
             Lookup::NotFound => self.same_operator_again(&maps.normal),

@@ -18,15 +18,15 @@ use ropey::Rope;
 
 use crate::config::filetypes::Filetypes;
 use crate::config::options::Options;
-use crate::core::changeset::{Assoc, ChangeSet};
+use crate::core::changeset::{Assoc, ChangeSet, Edit};
 use crate::core::cursor::Cursors;
 use crate::core::editorconfig::{self as core_ec, Charset, EditorConfig};
 use crate::core::history::History;
 use crate::core::indent::{self, DetectedIndent};
 use crate::core::line_ending::{self, LineEnding};
-use crate::core::position::clamp_normal;
 use crate::editor::editorconfig;
 use crate::editor::git::{self, DiffKind};
+use crate::editor::inlay::VisualLine;
 use crate::editor::language;
 use crate::editor::lsp_state::{Diagnostic, DocLsp, InlayHint, LspChange};
 use crate::editor::recovery::Recovery;
@@ -192,6 +192,27 @@ impl Document {
         }
     }
 
+    /// Apply `edits` as one change, as `apply` does. The edits must be
+    /// sorted and must not overlap (`ChangeSet::from_edits`).
+    pub fn apply_edits(&mut self, edits: impl IntoIterator<Item = Edit>, cursors: &mut Cursors) {
+        self.apply(ChangeSet::from_edits(self.text.len_chars(), edits), cursors);
+    }
+
+    /// Apply `edits` as `apply_edits` does. Return where each of `positions`
+    /// is after the change: at an insert, before the new text.
+    pub fn apply_edits_and_map(
+        &mut self,
+        edits: impl IntoIterator<Item = Edit>,
+        cursors: &mut Cursors,
+        positions: &[usize],
+    ) -> Vec<usize> {
+        let cs = ChangeSet::from_edits(self.text.len_chars(), edits);
+        let map = |&pos: &usize| cs.map_pos(pos, Assoc::Before);
+        let mapped = positions.iter().map(map).collect();
+        self.apply(cs, cursors);
+        mapped
+    }
+
     /// Map the marks and tracked positions through `cs`, and log it for
     /// the other views.
     fn map_positions(&mut self, cs: &ChangeSet) {
@@ -220,6 +241,29 @@ impl Document {
         }
     }
 
+    /// Forget the language server and what it sent: the diagnostics and the
+    /// inlay hints.
+    pub fn detach_server(&mut self) {
+        self.lsp = None;
+        self.diagnostics.clear();
+        self.inlay_hints.clear();
+    }
+
+    /// The most severe diagnostic that starts on `line`.
+    pub fn worst_diagnostic(&self, line: usize) -> Option<&Diagnostic> {
+        let len = self.text.len_chars();
+        self.diagnostics
+            .iter()
+            .filter(|d| self.text.char_to_line(d.range.0.min(len)) == line)
+            .min_by_key(|d| d.severity)
+    }
+
+    /// The version of the text that the language server has. `None` if no
+    /// server has the document.
+    pub fn lsp_version(&self) -> Option<i64> {
+        self.lsp.as_ref().map(|l| l.version)
+    }
+
     /// The language id of the document (an LSP language id), or `None`.
     /// The statusline, the sign column, the LSP, the syntax tree, the indent
     /// rules and the comment commands all use this id. It does not read the
@@ -240,6 +284,16 @@ impl Document {
         self.syntax.is_some() || !has_grammar
     }
 
+    /// The `.editorconfig` properties. None is set if `enabled` (the option
+    /// `editorconfig`) is false.
+    fn active_editorconfig(&self, enabled: bool) -> EditorConfig {
+        if enabled {
+            self.editorconfig.clone()
+        } else {
+            EditorConfig::default()
+        }
+    }
+
     /// Effective tab width for this document: `.editorconfig`,
     /// buffer-local override (`:set` or detected), per-language default,
     /// then `options.tab_width`.
@@ -248,11 +302,19 @@ impl Document {
             .indent
             .tab_width
             .unwrap_or_else(|| options.tab_width_for(self.language()));
-        if options.editorconfig {
-            self.editorconfig.effective_tab_width(fallback)
+        self.active_editorconfig(options.editorconfig)
+            .effective_tab_width(fallback)
+    }
+
+    /// Line `line` as the screen shows it, with the inlay hints if
+    /// `show_hints` is true (`Editor::inlay_hints_active`).
+    pub fn visual_line(&self, line: usize, options: &Options, show_hints: bool) -> VisualLine<'_> {
+        let hints = if show_hints {
+            self.inlay_hints.as_slice()
         } else {
-            fallback.max(1)
-        }
+            &[]
+        };
+        VisualLine::new(&self.text, line, hints, self.effective_tab_width(options))
     }
 
     /// Effective indent width for this document (`indent_size` when set in
@@ -267,11 +329,8 @@ impl Document {
             .indent
             .tab_width
             .unwrap_or_else(|| options.tab_width_for(language));
-        if options.editorconfig {
-            self.editorconfig.effective_indent_size(fallback)
-        } else {
-            fallback.max(1)
-        }
+        self.active_editorconfig(options.editorconfig)
+            .effective_indent_size(fallback)
     }
 
     /// Effective `expand_tab` for this document: `.editorconfig`,
@@ -287,11 +346,8 @@ impl Document {
             .indent
             .expand_tab
             .unwrap_or_else(|| options.expand_tab_for(language));
-        if options.editorconfig {
-            self.editorconfig.effective_expand_tab(fallback)
-        } else {
-            fallback
-        }
+        self.active_editorconfig(options.editorconfig)
+            .effective_expand_tab(fallback)
     }
 
     /// True if char position `pos` sits inside a parsed string literal.
@@ -364,16 +420,14 @@ impl Document {
 
     /// Effective line ending written on save and shown in the status line.
     pub fn effective_line_ending(&self, use_editorconfig: bool) -> LineEnding {
-        if use_editorconfig {
-            self.editorconfig.end_of_line.unwrap_or(self.line_ending)
-        } else {
-            self.line_ending
-        }
+        self.active_editorconfig(use_editorconfig)
+            .end_of_line
+            .unwrap_or(self.line_ending)
     }
 
     /// Effective charset declared by `.editorconfig`, if enabled.
     pub fn effective_charset(&self, use_editorconfig: bool) -> Option<Charset> {
-        use_editorconfig.then_some(self.editorconfig.charset)?
+        self.active_editorconfig(use_editorconfig).charset
     }
 
     /// Reload `.editorconfig` properties from the document's path.
@@ -425,9 +479,7 @@ impl Document {
             }
             Err(e) => return Err(format!("\"{shown}\" {e}")),
         };
-        if crate::startup::is_on() {
-            crate::startup::mark(&format!("file: read {shown}"));
-        }
+        crate::startup::mark_with(|| format!("file: read {shown}"));
         let text =
             String::from_utf8(bytes).map_err(|_| format!("\"{shown}\" is not valid UTF-8"))?;
         Ok(finish_open_doc(id, path, rules, &text, ec))
@@ -472,7 +524,11 @@ impl Document {
                     .to_string(),
             );
         }
-        let ec = self.editorconfig_for_save(&target, own_file, use_editorconfig);
+        let ec = if use_editorconfig && !own_file {
+            editorconfig::load(&target)
+        } else {
+            self.active_editorconfig(use_editorconfig)
+        };
         let le = ec.end_of_line.unwrap_or(self.line_ending);
         let content = self.disk_text_with(&ec);
         write_atomic(&target, content.as_bytes()).map_err(|e| {
@@ -486,21 +542,6 @@ impl Document {
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
         Ok(format!("\"{name}\" {} written", count_label(&content, le)))
-    }
-
-    fn editorconfig_for_save(
-        &self,
-        target: &Path,
-        own_file: bool,
-        use_editorconfig: bool,
-    ) -> EditorConfig {
-        if !use_editorconfig {
-            EditorConfig::default()
-        } else if own_file {
-            self.editorconfig.clone()
-        } else {
-            editorconfig::load(target)
-        }
     }
 
     fn finish_save(
@@ -542,15 +583,11 @@ impl Document {
         if edits.is_empty() {
             return;
         }
-        let cs = ChangeSet::from_edits(self.text.len_chars(), edits);
         if let Some(cursors) = cursors {
-            self.apply(cs, cursors);
-            for cursor in cursors.iter_mut() {
-                cursor.pos = clamp_normal(&self.text, cursor.pos);
-            }
+            self.apply_edits(edits, cursors);
+            cursors.clamp_normal(&self.text);
         } else {
-            let mut dummy = Cursors::single(0);
-            self.apply(cs, &mut dummy);
+            self.apply_edits(edits, &mut Cursors::single(0));
         }
     }
 
@@ -633,10 +670,30 @@ fn open_new_doc(id: DocId, path: &Path, rules: &Filetypes, ec: EditorConfig) -> 
     let mut doc = Document::scratch(id);
     doc.path = Some(path.to_path_buf());
     doc.set_language(language::detect(rules, path, ""));
-    let charset_note = charset_warning(&ec);
     doc.editorconfig = ec;
+    let charset_note = charset_warning(&doc.editorconfig);
     let message = format!("\"{}\" [New]{charset_note}", doc.display_name());
     (doc, message)
+}
+
+/// A document with the text `raw` of a file. If `ec` declares a UTF-8
+/// charset, a byte order mark is not part of the text. If `ec` declares
+/// `end_of_line = cr` and the text has CR and no LF, each CR is a line
+/// break.
+fn doc_from_file_text(id: DocId, raw: &str, ec: &EditorConfig) -> Document {
+    let mut text = raw;
+    if ec.charset.is_some_and(Charset::is_utf8) {
+        text = raw.strip_prefix('\u{feff}').unwrap_or(raw);
+    }
+    let cr_breaks =
+        ec.end_of_line == Some(LineEnding::Cr) && !text.contains('\n') && text.contains('\r');
+    if !cr_breaks {
+        return Document::from_str(id, text);
+    }
+    let normalized = line_ending::normalize_cr_to_lf(text.to_string());
+    let mut doc = Document::from_str(id, &normalized);
+    doc.line_ending = LineEnding::Cr;
+    doc
 }
 
 /// Populate a loaded document from UTF-8 file text and `.editorconfig`.
@@ -647,47 +704,27 @@ fn finish_open_doc(
     raw: &str,
     ec: EditorConfig,
 ) -> (Document, String) {
-    let stripped = if ec.charset.is_some_and(Charset::is_utf8) {
-        raw.strip_prefix('\u{feff}').unwrap_or(raw)
-    } else {
-        raw
-    };
-    let (mut doc, count_le) = if ec.end_of_line == Some(LineEnding::Cr)
-        && !stripped.contains('\n')
-        && stripped.contains('\r')
-    {
-        let had_final = stripped.ends_with('\r');
-        let normalized = line_ending::normalize_cr_to_lf(stripped.to_string());
-        let mut d = Document::from_str(id, &normalized);
-        d.line_ending = LineEnding::Cr;
-        d.had_final_newline = had_final;
-        (d, LineEnding::Cr)
-    } else {
-        (Document::from_str(id, stripped), LineEnding::Lf)
-    };
+    let mut doc = doc_from_file_text(id, raw, &ec);
     doc.path = Some(path.to_path_buf());
     doc.mtime = modified_time(path);
     doc.read_only = !writable(path);
     doc.modifiable = !doc.read_only;
     doc.indent = detected_indent_config(&doc.text);
-    let charset_note = charset_warning(&ec);
     doc.editorconfig = ec;
     doc.refresh_git_branch();
     crate::startup::mark("file: git branch read");
-    let language = language::detect(
-        rules,
-        path,
-        doc.text.line(0).to_string().trim_end_matches('\n'),
-    );
-    let note = if doc.set_language(language) {
+    let first_line = doc.text.line(0).to_string();
+    let language = language::detect(rules, path, first_line.trim_end_matches('\n'));
+    let size_note = if doc.set_language(language) {
         ""
     } else {
         " (too large for syntax colors)"
     };
     let message = format!(
-        "\"{}\" {}{note}{charset_note}",
+        "\"{}\" {}{size_note}{}",
         doc.display_name(),
-        count_label(raw, count_le)
+        count_label(raw, doc.line_ending),
+        charset_warning(&doc.editorconfig)
     );
     (doc, message)
 }
@@ -762,6 +799,17 @@ mod tests {
         assert!(doc.is_modified());
         doc.mark_saved();
         assert!(!doc.is_modified());
+    }
+
+    #[test]
+    fn edits_apply_as_one_step() {
+        let mut doc = Document::from_str(DocId(1), "abc\n");
+        let mut cursors = Cursors::single(2);
+        doc.apply_edits([Edit::insert(0, "x"), Edit::delete(1..2)], &mut cursors);
+        assert_eq!(doc.text, "xac\n");
+        assert_eq!(cursors.primary().pos, 2);
+        doc.undo();
+        assert_eq!(doc.text, "abc\n");
     }
 
     #[test]

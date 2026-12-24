@@ -10,79 +10,39 @@ use crate::editor::language::detect;
 const E37: &str = "E37: No write since last change (add ! to override)";
 
 /// The commands of this module, in match order.
-pub static COMMANDS: [ExCommand; 8] = [
-    ExCommand {
-        name: "write",
-        abbrev: "w",
-        aliases: &[],
-        doc: "Write the buffer to its file, or to the given file",
-        bang: true,
-        takes_args: true,
-        run: write,
-    },
-    ExCommand {
-        name: "wq",
-        abbrev: "wq",
-        aliases: &["write-quit"],
-        doc: "Write the buffer, then quit",
-        bang: true,
-        takes_args: true,
-        run: write_quit,
-    },
-    ExCommand {
-        name: "xit",
-        abbrev: "x",
-        aliases: &["exit", "write-quit-if-modified"],
-        doc: "Write the buffer if it is modified, then quit",
-        bang: true,
-        takes_args: true,
-        run: xit,
-    },
-    ExCommand {
-        name: "quit",
-        abbrev: "q",
-        aliases: &[],
-        doc: "Quit; refuse if the buffer has unsaved changes, unless !",
-        bang: true,
-        takes_args: false,
-        run: quit,
-    },
-    ExCommand {
-        name: "qall",
-        abbrev: "qa",
-        aliases: &["quit-all"],
-        doc: "Quit; refuse if any buffer has unsaved changes, unless !",
-        bang: true,
-        takes_args: false,
-        run: quit_all,
-    },
-    ExCommand {
-        name: "edit",
-        abbrev: "e",
-        aliases: &["open"],
-        doc: "Open a file; without a file, reload the current file",
-        bang: true,
-        takes_args: true,
-        run: edit,
-    },
-    ExCommand {
-        name: "enew",
-        abbrev: "ene",
-        aliases: &[],
-        doc: "Edit a new empty buffer, with a file name if given",
-        bang: false,
-        takes_args: true,
-        run: enew,
-    },
-    ExCommand {
-        name: "recover",
-        abbrev: "rec",
-        aliases: &[],
-        doc: "Load the unsaved text from a crash; with !, delete it",
-        bang: true,
-        takes_args: false,
-        run: recover,
-    },
+pub static COMMANDS: &[ExCommand] = &[
+    ExCommand::new("write", "w", write)
+        .with_doc("Write the buffer to its file, or to the given file")
+        .with_bang()
+        .with_args(),
+    ExCommand::new("wq", "wq", write_quit)
+        .with_doc("Write the buffer, then quit")
+        .with_aliases(&["write-quit"])
+        .with_bang()
+        .with_args(),
+    ExCommand::new("xit", "x", xit)
+        .with_doc("Write the buffer if it is modified, then quit")
+        .with_aliases(&["exit", "write-quit-if-modified"])
+        .with_bang()
+        .with_args(),
+    ExCommand::new("quit", "q", quit)
+        .with_doc("Quit; refuse if the buffer has unsaved changes, unless !")
+        .with_bang(),
+    ExCommand::new("qall", "qa", quit_all)
+        .with_doc("Quit; refuse if any buffer has unsaved changes, unless !")
+        .with_aliases(&["quit-all"])
+        .with_bang(),
+    ExCommand::new("edit", "e", edit)
+        .with_doc("Open a file; without a file, reload the current file")
+        .with_aliases(&["open"])
+        .with_bang()
+        .with_args(),
+    ExCommand::new("enew", "ene", enew)
+        .with_doc("Edit a new empty buffer, with a file name if given")
+        .with_args(),
+    ExCommand::new("recover", "rec", recover)
+        .with_doc("Load the unsaved text from a crash; with !, delete it")
+        .with_bang(),
 ];
 
 fn write(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
@@ -134,21 +94,21 @@ fn quit(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
     quit_window(editor, args.bang)
 }
 
-/// Close the focused window, or quit if it is the last one. Quitting
-/// refuses while any buffer has unsaved changes, unless `force`.
+/// Close the focused window, or quit if it is the last one.
 fn quit_window(editor: &mut Editor, force: bool) -> Result<(), String> {
     if editor.close_focused() {
         return Ok(());
     }
-    if editor.any_modified() && !force {
-        return Err(E37.to_string());
-    }
-    editor.should_quit = true;
-    Ok(())
+    quit_editor(editor, force)
 }
 
 fn quit_all(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
-    if editor.any_modified() && !args.bang {
+    quit_editor(editor, args.bang)
+}
+
+/// Quit vibi. Refuse while any buffer has unsaved changes, unless `force`.
+pub(super) fn quit_editor(editor: &mut Editor, force: bool) -> Result<(), String> {
+    if editor.any_modified() && !force {
         return Err(E37.to_string());
     }
     editor.should_quit = true;

@@ -106,13 +106,11 @@ impl<T> Source<T> {
         }
     }
 
-    /// The query changed. A live search cancels its job and waits for
-    /// `DEBOUNCE`. A listing does nothing.
+    /// The query of a live search changed: cancel the job and wait for
+    /// `DEBOUNCE`.
     pub(super) fn query_changed(&mut self) {
-        if self.is_live() {
-            self.job = None;
-            self.due = Some(Due::Changed);
-        }
+        self.job = None;
+        self.due = Some(Due::Changed);
     }
 
     /// `<C-c>`: cancel the job and the waiting search.

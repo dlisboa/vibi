@@ -25,6 +25,9 @@ const DENSITY: f64 = 0.5;
 /// A position.
 pub type Point = (f64, f64);
 
+/// An edge between two circles: `(from, to, weight)`.
+pub type Link = (usize, usize, f64);
+
 /// A circle around the nodes of one group.
 #[derive(Clone, Copy, Debug)]
 pub struct Bubble {
@@ -64,8 +67,8 @@ struct Params {
 type Pull = Option<(f64, f64, f64)>;
 
 /// Place nodes. `group[i]` is the group of node `i` and `radius[i]` its
-/// radius. `edges` are `(from, to, weight)`.
-pub fn place(group: &[usize], radius: &[f64], edges: &[(usize, usize, f64)]) -> Placed {
+/// radius.
+pub fn place(group: &[usize], radius: &[f64], edges: &[Link]) -> Placed {
     let groups = group.iter().max().map_or(0, |m| m + 1);
     let mut members = vec![Vec::new(); groups];
     for (i, g) in group.iter().enumerate() {
@@ -156,7 +159,7 @@ fn finish(mut pos: Vec<Point>, mut bubbles: Vec<Option<Bubble>>, radius: &[f64])
 }
 
 /// Place the circles of the groups.
-fn place_groups(group: &[usize], big: &[f64], edges: &[(usize, usize, f64)]) -> Vec<Point> {
+fn place_groups(group: &[usize], big: &[f64], edges: &[Link]) -> Vec<Point> {
     let mut weights: BTreeMap<(usize, usize), f64> = BTreeMap::new();
     for (a, b, w) in edges {
         let (ga, gb) = (group[*a], group[*b]);
@@ -164,16 +167,13 @@ fn place_groups(group: &[usize], big: &[f64], edges: &[(usize, usize, f64)]) -> 
             *weights.entry((ga.min(gb), ga.max(gb))).or_default() += w;
         }
     }
-    let links: Vec<(usize, usize, f64)> =
-        weights.into_iter().map(|((a, b), w)| (a, b, w)).collect();
+    let links: Vec<Link> = weights.into_iter().map(|((a, b), w)| (a, b, w)).collect();
     let mut order: Vec<usize> = (0..big.len()).collect();
     order.sort_by(|a, b| big[*b].total_cmp(&big[*a]).then(a.cmp(b)));
     let average = big.iter().sum::<f64>() / big.len().max(1) as f64;
     let mut pos = vec![(0.0, 0.0); big.len()];
     for (rank, g) in order.iter().enumerate() {
-        let angle = rank as f64 * GOLDEN;
-        let distance = average * 1.6 * (rank as f64 + 0.5).sqrt();
-        pos[*g] = (distance * angle.cos(), distance * angle.sin());
+        pos[*g] = on_spiral(rank, average * 1.6);
     }
     let params = Params {
         iterations: 400,
@@ -187,6 +187,14 @@ fn place_groups(group: &[usize], big: &[f64], edges: &[(usize, usize, f64)]) -> 
     separate(&mut pos, big, MARGIN, None, 200);
     compact(&mut pos, big);
     pos
+}
+
+/// Point `n` of a spiral around the origin. `size` sets the space between
+/// the points.
+fn on_spiral(n: usize, size: f64) -> Point {
+    let angle = n as f64 * GOLDEN;
+    let distance = size * (n as f64 + 0.5).sqrt();
+    (distance * angle.cos(), distance * angle.sin())
 }
 
 /// Pull all circles towards the center a little at a time, and push apart the
@@ -210,7 +218,7 @@ fn place_members(
     big: f64,
     centers: &[Point],
     group: &[usize],
-    edges: &[(usize, usize, f64)],
+    edges: &[Link],
 ) -> Vec<Point> {
     if members.len() == 1 {
         return vec![(0.0, 0.0)];
@@ -227,28 +235,10 @@ fn place_members(
             (None, None) => {}
         }
     }
-    let pulls: Vec<Pull> = outside
-        .iter()
-        .map(|(x, y)| {
-            let length = x.hypot(*y);
-            (length > 0.0).then(|| {
-                (
-                    x / length * inner * 0.8,
-                    y / length * inner * 0.8,
-                    (length / 3.0).min(1.0),
-                )
-            })
-        })
-        .collect();
+    let pulls: Vec<Pull> = outside.iter().map(|sum| pull_of(*sum, inner)).collect();
     let radii: Vec<f64> = members.iter().map(|m| radius[*m]).collect();
     let size = inner / (members.len() as f64).sqrt() * 0.9;
-    let mut pos: Vec<Point> = (0..members.len())
-        .map(|j| {
-            let angle = j as f64 * GOLDEN;
-            let distance = size * (j as f64 + 0.5).sqrt();
-            (distance * angle.cos(), distance * angle.sin())
-        })
-        .collect();
+    let mut pos: Vec<Point> = (0..members.len()).map(|j| on_spiral(j, size)).collect();
     let params = Params {
         iterations: 250,
         step: 10.0,
@@ -273,50 +263,45 @@ fn add_pull(sum: &mut Point, from: Point, to: Point, weight: f64) {
     sum.1 += dy / length * strength;
 }
 
+/// The pull on a node, from the sum that `add_pull` made. It goes to a point
+/// near the rim of the group, whose circle has the radius `inner`.
+fn pull_of(sum: Point, inner: f64) -> Pull {
+    let length = sum.0.hypot(sum.1);
+    (length > 0.0).then(|| {
+        (
+            sum.0 / length * inner * 0.8,
+            sum.1 / length * inner * 0.8,
+            (length / 3.0).min(1.0),
+        )
+    })
+}
+
 /// Run a force simulation. Circles that overlap push each other away. Edges
 /// pull the circles together until they almost touch. A cooling limit on the
 /// length of a move makes the simulation settle.
 fn relax(
     pos: &mut [Point],
     radius: &[f64],
-    edges: &[(usize, usize, f64)],
+    edges: &[Link],
     pulls: &[Pull],
     clamp: Option<f64>,
     params: &Params,
 ) {
-    let n = pos.len();
     let top = edges.iter().map(|e| (1.0 + e.2).ln()).fold(1e-9, f64::max);
     for iteration in 0..params.iterations {
         let heat = 1.0 - iteration as f64 / params.iterations as f64;
         let limit = 1.0 + params.step * heat;
-        let mut force = vec![(0.0, 0.0); n];
-        for i in 0..n {
-            for j in i + 1..n {
-                let (ux, uy, dist) = direction(pos[i], pos[j], i, j);
-                let touch = radius[i] + radius[j] + params.gap;
-                let push = if dist < touch {
-                    (touch - dist) * 0.5 + touch * 0.02
-                } else {
-                    touch * touch * params.far / dist
-                };
-                force[i].0 += ux * push;
-                force[i].1 += uy * push;
-                force[j].0 -= ux * push;
-                force[j].1 -= uy * push;
-            }
-        }
+        let mut force = repulsion(pos, radius, params);
         for (a, b, w) in edges {
-            let (ux, uy, dist) = direction(pos[*a], pos[*b], *a, *b);
+            let (unit, dist) = direction(pos[*a], pos[*b], *a, *b);
             let rest = radius[*a] + radius[*b] + params.gap;
             if dist > rest {
                 let pull = (dist - rest) * params.attract * (1.0 + w).ln() / top;
-                force[*a].0 -= ux * pull;
-                force[*a].1 -= uy * pull;
-                force[*b].0 += ux * pull;
-                force[*b].1 += uy * pull;
+                shift(&mut force[*a], unit, -pull);
+                shift(&mut force[*b], unit, pull);
             }
         }
-        for i in 0..n {
+        for i in 0..pos.len() {
             force[i].0 -= pos[i].0 * params.gravity;
             force[i].1 -= pos[i].1 * params.gravity;
             if let Some(Some((x, y, strength))) = pulls.get(i) {
@@ -325,13 +310,32 @@ fn relax(
             }
             let length = force[i].0.hypot(force[i].1);
             let scale = if length > limit { limit / length } else { 1.0 };
-            pos[i].0 += force[i].0 * scale;
-            pos[i].1 += force[i].1 * scale;
+            shift(&mut pos[i], force[i], scale);
         }
         if let Some(inner) = clamp {
             keep_inside(pos, radius, inner);
         }
     }
+}
+
+/// The push of all circles on each circle. The push is strong between two
+/// circles that touch, and gets weaker with the distance.
+fn repulsion(pos: &[Point], radius: &[f64], params: &Params) -> Vec<Point> {
+    let mut force = vec![(0.0, 0.0); pos.len()];
+    for i in 0..pos.len() {
+        for j in i + 1..pos.len() {
+            let (unit, dist) = direction(pos[i], pos[j], i, j);
+            let touch = radius[i] + radius[j] + params.gap;
+            let push = if dist < touch {
+                (touch - dist) * 0.5 + touch * 0.02
+            } else {
+                touch * touch * params.far / dist
+            };
+            shift(&mut force[i], unit, push);
+            shift(&mut force[j], unit, -push);
+        }
+    }
+    force
 }
 
 /// Push overlapping circles apart until none overlaps, or for `rounds` rounds.
@@ -340,14 +344,12 @@ fn separate(pos: &mut [Point], radius: &[f64], gap: f64, clamp: Option<f64>, rou
         let mut moved = false;
         for i in 0..pos.len() {
             for j in i + 1..pos.len() {
-                let (ux, uy, dist) = direction(pos[i], pos[j], i, j);
+                let (unit, dist) = direction(pos[i], pos[j], i, j);
                 let touch = radius[i] + radius[j] + gap;
                 if dist < touch - 0.01 {
                     let half = (touch - dist) / 2.0 + 0.01;
-                    pos[i].0 += ux * half;
-                    pos[i].1 += uy * half;
-                    pos[j].0 -= ux * half;
-                    pos[j].1 -= uy * half;
+                    shift(&mut pos[i], unit, half);
+                    shift(&mut pos[j], unit, -half);
                     moved = true;
                 }
             }
@@ -359,6 +361,12 @@ fn separate(pos: &mut [Point], radius: &[f64], gap: f64, clamp: Option<f64>, rou
             break;
         }
     }
+}
+
+/// Add `by` times the vector `v` to a point.
+fn shift(p: &mut Point, v: Point, by: f64) {
+    p.0 += v.0 * by;
+    p.1 += v.1 * by;
 }
 
 /// Move each circle into the disc of radius `inner` around the origin.
@@ -375,21 +383,21 @@ fn keep_inside(pos: &mut [Point], radius: &[f64], inner: f64) {
 
 /// The unit vector from `b` to `a` and the distance. Two equal points get a
 /// direction that depends on their indices.
-fn direction(a: Point, b: Point, i: usize, j: usize) -> (f64, f64, f64) {
+fn direction(a: Point, b: Point, i: usize, j: usize) -> (Point, f64) {
     let (dx, dy) = (a.0 - b.0, a.1 - b.1);
     let dist = dx.hypot(dy);
     if dist < 1e-6 {
         let angle = (i * 7 + j * 13) as f64;
-        return (angle.cos(), angle.sin(), 1e-6);
+        return ((angle.cos(), angle.sin()), 1e-6);
     }
-    (dx / dist, dy / dist, dist)
+    ((dx / dist, dy / dist), dist)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    type Sample = (Vec<usize>, Vec<f64>, Vec<(usize, usize, f64)>);
+    type Sample = (Vec<usize>, Vec<f64>, Vec<Link>);
 
     fn distance(a: Point, b: Point) -> f64 {
         (a.0 - b.0).hypot(a.1 - b.1)

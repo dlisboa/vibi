@@ -45,8 +45,32 @@ last line that vi shows:
 | `"a\nb\n"` | 3 | 1 |
 | `"\n\n"` | 3 | 1 |
 
-`line_len_no_eol(text, line)` gives the length of a line without its `\n`. `line_end_char(text,
-line)` gives the char index of that `\n`, or the end of the text if the line has no `\n`.
+### The parts of a line
+
+`core::position` has one function for each part of a line. Use them instead of a new loop over the
+line: they handle the last line, which can have no `\n`, and the empty text.
+
+```
+····fn main() {␊
+│   │          ││
+│   indent_end │next_line_start
+│              line_end_char
+Rope::line_to_char
+```
+
+| Function | Result |
+|---|---|
+| `visible_line(text, pos)` | the line of `pos`, clamped to `last_line` |
+| `line_end_char(text, line)` | the index of the `\n`, or the end of the text |
+| `next_line_start(text, line)` | the index after the `\n`, or the end of the text |
+| `line_bounds(text, line)` | the char range of the line, without the `\n` |
+| `line_len_no_eol(text, line)` | the length of that range |
+| `line_text(text, line)` | that range as a `String` |
+| `indent_end(text, line)` | the index after the indent (spaces and tabs) |
+| `indent_text(text, line)` | the indent as a `String` |
+| `first_non_blank(text, line)` | where `^` goes: `indent_end`, but on a char of the line |
+
+`split_indent(s)` divides a `&str` at the same place as `indent_end`.
 
 ## 2. Line endings
 

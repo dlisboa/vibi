@@ -128,6 +128,15 @@ pub struct Theme {
 }
 
 impl Theme {
+    /// The style of a row in a popup list.
+    pub fn popup_row(&self, selected: bool) -> Style {
+        if selected {
+            self.popup_selected
+        } else {
+            self.popup
+        }
+    }
+
     /// The style of `scope`. A scope that is not in the theme falls back to
     /// its parent: `function.method`, then `function`. No match gives the
     /// empty style (the terminal's colors).

@@ -8,7 +8,6 @@
 //! merged into the best rows: the old items are not scored again.
 
 use std::cmp::Ordering;
-use std::ops::Range;
 
 use super::picker::PickerItem;
 use crate::fuzzy::score;
@@ -16,8 +15,15 @@ use crate::fuzzy::score;
 /// The most rows that a picker keeps and draws.
 pub const MAX_ROWS: usize = 200;
 
-/// One row: the item index, its score, and the matched char positions.
-pub(super) type Row = (usize, i32, Vec<usize>);
+/// One row of the list.
+#[derive(Debug)]
+pub(super) struct Row {
+    /// The index of the item.
+    pub(super) item: usize,
+    score: i32,
+    /// The char indices in the text of the item that match, sorted.
+    pub(super) hits: Vec<usize>,
+}
 
 /// The matches of the query, and the best rows.
 #[derive(Debug, Default)]
@@ -32,7 +38,7 @@ impl Matches {
     /// Score all `items` against `query`. An empty query matches all.
     pub(super) fn new<T: PickerItem>(items: &[T], query: &str) -> Self {
         let mut matches = Self::default();
-        matches.extend(items, query, 0..items.len());
+        matches.add(items, query, 0..items.len());
         matches
     }
 
@@ -42,11 +48,6 @@ impl Matches {
         let mut matches = Self::default();
         matches.add(items, query, self.all.iter().copied());
         matches
-    }
-
-    /// Score the new items `new` and merge them into the matches.
-    pub(super) fn extend<T: PickerItem>(&mut self, items: &[T], query: &str, new: Range<usize>) {
-        self.add(items, query, new);
     }
 
     /// The best rows, best first.
@@ -59,7 +60,8 @@ impl Matches {
         self.all.len()
     }
 
-    fn add<T: PickerItem>(
+    /// Score the items at `indices` and merge them into the matches.
+    pub(super) fn add<T: PickerItem>(
         &mut self,
         items: &[T],
         query: &str,
@@ -70,16 +72,20 @@ impl Matches {
             self.all.extend(indices);
             let room = MAX_ROWS.saturating_sub(self.top.len());
             let new = self.all[start..].iter().take(room);
-            self.top.extend(new.map(|&i| (i, 0, Vec::new())));
+            self.top.extend(new.map(|&item| Row {
+                item,
+                score: 0,
+                hits: Vec::new(),
+            }));
             return;
         }
         let scored: Vec<Row> = indices
-            .filter_map(|i| {
-                let (s, hits) = score(query, &items[i].text())?;
-                Some((i, s, hits))
+            .filter_map(|item| {
+                let (score, hits) = score(query, &items[item].text())?;
+                Some(Row { item, score, hits })
             })
             .collect();
-        self.all.extend(scored.iter().map(|row| row.0));
+        self.all.extend(scored.iter().map(|row| row.item));
         self.top.extend(scored);
         keep_best(&mut self.top);
     }
@@ -87,7 +93,7 @@ impl Matches {
 
 /// Best first: the higher score, then the lower index.
 fn better(a: &Row, b: &Row) -> Ordering {
-    b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0))
+    b.score.cmp(&a.score).then_with(|| a.item.cmp(&b.item))
 }
 
 /// Keep the best `MAX_ROWS` rows of `rows`, sorted.

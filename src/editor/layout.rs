@@ -298,26 +298,16 @@ fn f32_from(n: i32) -> f32 {
 /// at least the minimum size while the space allows.
 fn child_rects(dir: Dir, children: &[(Layout, f32)], area: Rect) -> Vec<Rect> {
     let n = u16::try_from(children.len()).unwrap_or(u16::MAX).max(1);
+    let weights: Vec<f32> = children.iter().map(|(_, w)| *w).collect();
     let (total, min) = match dir {
         Dir::Horizontal => (area.h, MIN_H),
         Dir::Vertical => (area.w.saturating_sub(n - 1), MIN_W),
     };
-    let sizes = share_space(
-        &children.iter().map(|(_, w)| *w).collect::<Vec<_>>(),
-        total,
-        min,
-    );
-    let mut at = if dir == Dir::Horizontal {
-        area.y
-    } else {
-        area.x
+    let (mut at, end, gap) = match dir {
+        Dir::Horizontal => (area.y, area.bottom(), 0),
+        Dir::Vertical => (area.x, area.right(), 1),
     };
-    let end = if dir == Dir::Horizontal {
-        area.bottom()
-    } else {
-        area.right()
-    };
-    sizes
+    share_space(&weights, total, min)
         .into_iter()
         .map(|size| {
             at = at.min(end);
@@ -325,9 +315,7 @@ fn child_rects(dir: Dir, children: &[(Layout, f32)], area: Rect) -> Vec<Rect> {
                 Dir::Horizontal => Rect::new(area.x, at, area.w, size),
                 Dir::Vertical => Rect::new(at, area.y, size, area.h),
             };
-            at = at
-                .saturating_add(size)
-                .saturating_add(u16::from(dir == Dir::Vertical));
+            at = at.saturating_add(size).saturating_add(gap);
             rect
         })
         .collect()
@@ -346,29 +334,25 @@ fn share_space(weights: &[f32], total: u16, min: u16) -> Vec<u16> {
         .iter()
         .map(|w| ((f32::from(total) * w / sum).floor() as u16).max(min))
         .collect();
-    let used: u16 = sizes[..n - 1]
-        .iter()
-        .fold(0u16, |a, b| a.saturating_add(*b));
-    sizes[n - 1] = total.saturating_sub(used);
-    let mut excess = sizes
-        .iter()
-        .fold(0u16, |a, b| a.saturating_add(*b))
-        .saturating_sub(total);
+    sizes[n - 1] = total.saturating_sub(sum_of(&sizes[..n - 1]));
+    shrink(&mut sizes, total, min);
+    shrink(&mut sizes, total, 0);
+    sizes
+}
+
+/// Take cells from `sizes`, the last one first, until the sum is `total` or
+/// less. No size goes below `floor`.
+fn shrink(sizes: &mut [u16], total: u16, floor: u16) {
+    let mut excess = sum_of(sizes).saturating_sub(total);
     for size in sizes.iter_mut().rev() {
-        let give = excess.min(size.saturating_sub(min));
+        let give = excess.min(size.saturating_sub(floor));
         *size -= give;
         excess -= give;
     }
-    let mut over = sizes
-        .iter()
-        .fold(0u16, |a, b| a.saturating_add(*b))
-        .saturating_sub(total);
-    for size in sizes.iter_mut().rev() {
-        let give = over.min(*size);
-        *size -= give;
-        over -= give;
-    }
-    sizes
+}
+
+fn sum_of(sizes: &[u16]) -> u16 {
+    sizes.iter().fold(0, |sum, size| sum.saturating_add(*size))
 }
 
 #[cfg(test)]

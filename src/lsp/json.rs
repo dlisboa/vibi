@@ -112,14 +112,6 @@ impl Json {
         self.as_i64().and_then(|n| usize::try_from(n).ok())
     }
 
-    /// The bool, if this is a bool.
-    pub fn as_bool(&self) -> Option<bool> {
-        match *self {
-            Json::Bool(b) => Some(b),
-            _ => None,
-        }
-    }
-
     /// The items, if this is an array.
     pub fn as_arr(&self) -> Option<&[Json]> {
         match self {
@@ -128,9 +120,15 @@ impl Json {
         }
     }
 
-    /// True for `null`.
-    pub fn is_null(&self) -> bool {
-        *self == Json::Null
+    /// The string at `key` in an object.
+    pub fn get_str(&self, key: &str) -> Option<&str> {
+        self.get(key)?.as_str()
+    }
+
+    /// The items of the array at `key` in an object. Empty if there is no
+    /// array at `key`.
+    pub fn get_items(&self, key: &str) -> &[Json] {
+        self.get(key).and_then(Json::as_arr).unwrap_or_default()
     }
 
     /// Set `key` in an object: replace its value, or add it at the end.
@@ -505,6 +503,18 @@ mod tests {
             Some(3)
         );
         assert_eq!(parse(" [ ] ").expect("valid"), Json::Arr(vec![]));
+    }
+
+    #[test]
+    fn get_str_and_get_items_ignore_other_types() {
+        let value = parse(r#"{"s":"x","list":[1,2],"n":null}"#).expect("valid");
+        assert_eq!(value.get_str("s"), Some("x"));
+        assert_eq!(value.get_str("list"), None);
+        assert_eq!(value.get_str("missing"), None);
+        assert_eq!(value.get_items("list"), [Json::Int(1), Json::Int(2)]);
+        assert_eq!(value.get_items("n"), []);
+        assert_eq!(value.get_items("missing"), []);
+        assert_eq!(Json::Null.get_items("list"), []);
     }
 
     #[test]

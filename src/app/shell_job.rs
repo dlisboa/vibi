@@ -2,17 +2,16 @@
 //! output line by line, then send how it ended.
 
 use std::path::Path;
-use std::process::Command;
 
-use crate::commands::ex::shell::shell_program;
+use crate::commands::ex::shell::shell_command;
 use crate::job::{self, Job, Waker};
 use crate::ui::shell_output::{Chunk, MAX_LINES};
 
 /// Start `command` in `cwd`. The job sends at most `MAX_LINES` lines and
 /// then the `Chunk::Done`. A command that writes more lines is killed.
 pub fn shell_job(command: &str, cwd: &Path, wake: Option<Waker>) -> Job<Chunk> {
-    let mut cmd = Command::new(shell_program());
-    cmd.arg("-c").arg(command).current_dir(cwd);
+    let mut cmd = shell_command(command);
+    cmd.current_dir(cwd);
     // One extra item for `Done`.
     job::spawn(wake, MAX_LINES + 1, move |sink| {
         let mut lines = 0;

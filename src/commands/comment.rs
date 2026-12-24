@@ -7,10 +7,10 @@
 use ropey::Rope;
 
 use crate::command;
-use crate::core::changeset::{ChangeSet, Edit};
+use crate::core::changeset::Edit;
 use crate::core::comment::{CommentStyle, style_for, toggle_lines_edits};
-use crate::core::cursor::{Cursor, Cursors};
-use crate::core::position::{clamp_normal, last_line};
+use crate::core::cursor::Cursors;
+use crate::core::position::{last_line, visible_line};
 use crate::editor::Editor;
 use crate::editor::document::Document;
 
@@ -48,19 +48,15 @@ fn toggle_lines(editor: &mut Editor, lines: &[usize], move_to_first: bool) {
         return;
     }
     edits.sort_by_key(|e| e.start);
-    let cs = ChangeSet::from_edits(doc.text.len_chars(), edits);
     doc.history.begin_step(&view.cursors);
-    doc.apply(cs, &mut view.cursors);
+    doc.apply_edits(edits, &mut view.cursors);
     if move_to_first
         && view.cursors.len() == 1
         && let Some(&first) = lines.first()
     {
-        let pos = super::first_non_blank_at(&doc.text, doc.text.line_to_char(first));
-        *view.cursors.primary_mut() = Cursor::at(clamp_normal(&doc.text, pos));
+        super::cursor_to_line(view, &doc.text, first);
     } else {
-        for cursor in view.cursors.iter_mut() {
-            cursor.pos = clamp_normal(&doc.text, cursor.pos);
-        }
+        view.cursors.clamp_normal(&doc.text);
         view.cursors.normalize();
     }
     doc.history.end_step(&view.cursors);
@@ -87,37 +83,19 @@ fn by_style(doc: &Document, lines: &[usize]) -> Vec<(CommentStyle, Vec<usize>)> 
     groups
 }
 
-/// Sorted, unique 0-based lines covered by `count` lines from each cursor.
+/// The lines of `count` lines from each cursor.
 fn target_lines(text: &Rope, cursors: &Cursors, count: usize) -> Vec<usize> {
     let last = last_line(text);
-    let span = count.saturating_sub(1);
-    let mut lines: Vec<usize> = cursors
-        .iter()
-        .flat_map(|c| {
-            let start = text.char_to_line(c.pos.min(text.len_chars())).min(last);
-            start..=start.saturating_add(span).min(last)
-        })
-        .collect();
-    lines.sort_unstable();
-    lines.dedup();
-    lines
+    cursors.lines(|cursor| {
+        let first = visible_line(text, cursor.pos);
+        first..=first.saturating_add(count.saturating_sub(1)).min(last)
+    })
 }
 
-/// Sorted, unique 0-based lines touched by each visual selection.
+/// The lines that the visual selections touch.
 fn visual_lines(text: &Rope, cursors: &Cursors) -> Vec<usize> {
-    let last = last_line(text);
-    let len = text.len_chars();
-    let mut lines: Vec<usize> = cursors
-        .iter()
-        .flat_map(|c| {
-            let a = text
-                .char_to_line(c.anchor.unwrap_or(c.pos).min(len))
-                .min(last);
-            let b = text.char_to_line(c.pos.min(len)).min(last);
-            a.min(b)..=a.max(b)
-        })
-        .collect();
-    lines.sort_unstable();
-    lines.dedup();
-    lines
+    cursors.lines(|cursor| {
+        let (start, end) = cursor.range();
+        visible_line(text, start)..=visible_line(text, end - 1)
+    })
 }

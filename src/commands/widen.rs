@@ -89,11 +89,7 @@ fn step(editor: &mut Editor, out: bool) {
 /// The cursor for a range: a selection, or a point cursor if it is empty.
 fn select(start: usize, end: usize) -> Cursor {
     if end > start {
-        Cursor {
-            pos: end - 1,
-            anchor: Some(start),
-            want_col: None,
-        }
+        Cursor::selecting(start, end)
     } else {
         Cursor::at(start)
     }

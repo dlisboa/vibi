@@ -3,10 +3,9 @@
 use std::ops::Range;
 
 use ropey::Rope;
-use tree_sitter::{Node, QueryCursor, StreamingIterator};
 
-use super::Highlight;
 use super::layers::Layer;
+use super::{Highlight, each_match};
 
 /// One capture found by a query, in bytes.
 struct Found {
@@ -86,15 +85,7 @@ fn collect(layer: &Layer, text: &Rope, bytes: Range<usize>, out: &mut Vec<Found>
     let Some(query) = layer.config.query() else {
         return;
     };
-    let mut cursor = QueryCursor::new();
-    cursor.set_byte_range(bytes);
-    let provider = |node: Node| {
-        text.byte_slice(node.byte_range())
-            .chunks()
-            .map(str::as_bytes)
-    };
-    let mut matches = cursor.matches(query, layer.tree.root_node(), provider);
-    while let Some(m) = matches.next() {
+    each_match(query, &layer.tree, text, Some(bytes), |m| {
         for c in m.captures() {
             let name = query.capture_names()[c.index as usize];
             if !is_hint(name) {
@@ -108,7 +99,7 @@ fn collect(layer: &Layer, text: &Rope, bytes: Range<usize>, out: &mut Vec<Found>
                 push_clipped(found, included.as_deref(), out);
             }
         }
-    }
+    });
 }
 
 /// Add `found`, cut to the `included` ranges of its layer.

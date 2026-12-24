@@ -2,11 +2,17 @@
 //!
 //! `place` finds a rect for a box of a wanted size near an anchor and
 //! clamps it into the screen. `draw_box` draws the rounded border, the
-//! optional title and the background.
+//! optional title and the background. `draw_large_box` and
+//! `split_preview` make the frame of a picker: a list, and a preview of the
+//! selected row. `wrap_words` breaks a text into lines that fit in a box.
 
 use super::style::Style;
 use super::surface::Surface;
+use super::theme::Theme;
 use crate::core::rect::Rect;
+
+/// The narrowest popup body with a preview beside the list, in cells.
+const MIN_PREVIEW_BODY: u16 = 40;
 
 /// Where a popup goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -103,4 +109,91 @@ pub fn draw_box(
         surface.set_str(rect.x + 2, rect.y, &format!(" {title} "), border, max_x);
     }
     rect.inner(1)
+}
+
+/// Draw the box of a large popup in the middle of `screen`: 85% of its
+/// width and 80% of its height, but at least `min_h` rows. Return the inner
+/// rect.
+pub fn draw_large_box(
+    surface: &mut Surface,
+    screen: Rect,
+    min_h: u16,
+    title: &str,
+    theme: &Theme,
+) -> Rect {
+    let w = (screen.w * 85 / 100).max(24).min(screen.w);
+    let h = (screen.h * 80 / 100)
+        .max(min_h)
+        .min(screen.h.saturating_sub(2));
+    let rect = place(Anchor::Center, w, h, screen);
+    draw_box(surface, rect, title, theme.popup_border, theme.popup)
+}
+
+/// Split `body` into a list, `percent` of the width, and a preview at the
+/// right of it. Draw the line between them. A body of less than
+/// `MIN_PREVIEW_BODY` cells has no preview.
+pub fn split_preview(
+    surface: &mut Surface,
+    body: Rect,
+    percent: u16,
+    theme: &Theme,
+) -> (Rect, Option<Rect>) {
+    if body.w < MIN_PREVIEW_BODY {
+        return (body, None);
+    }
+    let (list, rest) = body.split_left(body.w * percent / 100);
+    let (line, preview) = rest.split_left(1);
+    for y in line.y..line.bottom() {
+        surface.set_str(line.x, y, "│", theme.popup_border, line.right());
+    }
+    (list, Some(preview))
+}
+
+/// The first line of a preview with `height` rows of a text of `total`
+/// lines. The line `target` is a third of the way down.
+pub fn preview_top(target: usize, total: usize, height: usize) -> usize {
+    target
+        .saturating_sub(height / 3)
+        .min(total.saturating_sub(height))
+}
+
+/// Wrap the words of `text` into lines of at most `width` chars. A longer
+/// word has a line of its own. Each run of white space becomes one space.
+pub fn wrap_words(text: &str, width: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut line = String::new();
+    for word in text.split_whitespace() {
+        let len = line.chars().count();
+        if len > 0 && len + 1 + word.chars().count() > width {
+            out.push(std::mem::take(&mut line));
+        }
+        if !line.is_empty() {
+            line.push(' ');
+        }
+        line.push_str(word);
+    }
+    if !line.is_empty() {
+        out.push(line);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_target_of_a_preview_is_a_third_down() {
+        assert_eq!(preview_top(50, 100, 9), 47);
+        assert_eq!(preview_top(1, 100, 9), 0);
+        assert_eq!(preview_top(99, 100, 9), 91);
+        assert_eq!(preview_top(3, 5, 9), 0);
+    }
+
+    #[test]
+    fn wrap_words_breaks_between_words_only() {
+        assert_eq!(wrap_words("one  two\tthree", 7), ["one two", "three"]);
+        assert_eq!(wrap_words("a longword b", 4), ["a", "longword", "b"]);
+        assert_eq!(wrap_words("  ", 4), Vec::<String>::new());
+    }
 }

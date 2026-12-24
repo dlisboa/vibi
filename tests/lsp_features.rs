@@ -371,6 +371,37 @@ fn code_action_apply() {
 }
 
 #[test]
+fn code_action_without_an_edit_is_resolved_first() {
+    let fake = FakeLsp::new();
+    let (mut h, dir) = start("lspf_resolve", &fake);
+    let main = uri(&dir, "main.rs");
+    let action = obj! { "title" => "Prefix with _", "data" => 7 };
+    let picked = action.clone();
+    fake.on("textDocument/codeAction", move |_| {
+        Json::Arr(vec![action.clone()])
+    });
+    fake.on("codeAction/resolve", move |params| {
+        let mut changes = obj! {};
+        changes.set(&main, vec![edit(1, 8, 1, 9, "_x")]);
+        let mut resolved = params.clone();
+        resolved.set("edit", obj! { "changes" => changes });
+        resolved.set("command", obj! { "title" => "t", "command" => "demo.run" });
+        resolved
+    });
+    h.keys("jw<Space>a");
+    h.wait_until(|h| h.app.layers.has("menu"));
+    h.keys("1");
+    h.wait_until(|h| h.text() == "fn main() {\n    let _x = 1;\n}\n");
+    assert_eq!(h.message().as_deref(), Some("Changed 1 file(s)"));
+    let sent = &fake.messages("codeAction/resolve")[0];
+    assert_eq!(sent.get("params"), Some(&picked));
+    h.wait_until(|_| fake.count("workspace/executeCommand") == 1);
+    let sent = &fake.messages("workspace/executeCommand")[0];
+    let params = obj! { "command" => "demo.run", "arguments" => Json::Arr(Vec::new()) };
+    assert_eq!(sent.get("params"), Some(&params));
+}
+
+#[test]
 fn format_whole_buffer() {
     let fake = FakeLsp::new();
     let (mut h, _) = start("lspf_format", &fake);
@@ -387,6 +418,21 @@ fn format_whole_buffer() {
     );
     h.keys("u");
     assert_eq!(h.text(), MAIN);
+}
+
+#[test]
+fn format_reply_for_an_old_text_is_dropped() {
+    let fake = FakeLsp::new();
+    let (mut h, _) = start("lspf_format_stale", &fake);
+    let (edited, wait) = std::sync::mpsc::channel::<()>();
+    fake.on("textDocument/formatting", move |_| {
+        wait.recv().expect("the test edits the text");
+        Json::Arr(vec![edit(1, 0, 1, 4, "  ")])
+    });
+    h.keys(":format<CR>x");
+    edited.send(()).expect("the fake server waits");
+    h.wait_until(|h| h.message().as_deref() == Some("The text changed: format again"));
+    assert_eq!(h.text(), &MAIN[1..]);
 }
 
 #[test]
@@ -556,6 +602,26 @@ fn signature_help_message() {
     });
     h.keys("A<C-k>");
     h.wait_until(|h| h.message().is_some_and(|m| m.contains("fn add")));
+    assert!(!h.app.layers.has("hover"), "no documentation, no popup");
+}
+
+#[test]
+fn signature_help_with_documentation_opens_a_popup() {
+    let fake = FakeLsp::new();
+    let (mut h, _) = start("lspf_signature_doc", &fake);
+    fake.on("textDocument/signatureHelp", |_| {
+        let first = obj! { "label" => "fn add(a: i32) -> i32" };
+        let doc = obj! { "kind" => "markdown", "value" => "Adds two numbers." };
+        let second = obj! { "label" => "fn add(a: i32, b: i32) -> i32", "documentation" => doc };
+        obj! { "signatures" => vec![first, second], "activeSignature" => 1 }
+    });
+    h.keys("A<C-k>");
+    h.wait_until(|h| h.app.layers.has("hover"));
+    assert_eq!(
+        h.message().as_deref(),
+        Some("fn add(a: i32, b: i32) -> i32")
+    );
+    assert!(h.screen().contains("Adds two numbers."), "{}", h.screen());
 }
 
 #[test]

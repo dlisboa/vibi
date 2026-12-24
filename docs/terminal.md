@@ -19,11 +19,12 @@ Code: `src/term/`. vibi does not use `crossterm` or `termion` (ADR
 1. Check that stdin and stdout are terminals (`sys::is_tty`). If not, exit with an error.
 2. `raw::install_panic_hook`, with `editor::recovery::rescue`.
 3. `RawMode::enable`.
-4. Write `ENTER_ALT_SCREEN` and `ENABLE_BRACKETED_PASTE`.
+4. `raw::enter_screen`: the alternate screen, bracketed paste, and the key, focus and color scheme
+   reports.
 5. Read the size with `sys::terminal_size`. Some ptys report 0 × 0 when no size is set; then the
    size is 80 × 24.
 6. Start the input thread (`event::spawn_input_thread`) and run `App::run`. On `Event::Resize`,
-   the backend reads the size again (`TerminalBackend::refresh_size`).
+   the backend reads the size again (`Backend::refresh_size`).
 7. On exit: `raw::restore_terminal`, then the `RawMode` guard restores the termios settings.
 
 ## Raw mode
@@ -73,7 +74,7 @@ flowchart LR
 - A recovery file is never the user's file. Its name has a hash of the real path of the user's
   file, so a symlink and a relative path find it. The time in the name keeps the files of two crashes
   apart. The mode is `0600`.
-- `Editor::read_doc` and `Editor::reload` call `recovery::offer`. The newest file is offered.
+- `Editor::read_doc` calls `recovery::offer`, for an open and for `:e`. The newest file is offered.
 - `:recover` applies the text as one undo step and sets `Recovery::loaded`. `Document::finish_save`
   then deletes the file. A save without `:recover` keeps it. If vibi panics after `:recover`, the new
   file replaces the loaded one.

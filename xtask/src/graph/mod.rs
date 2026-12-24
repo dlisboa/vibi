@@ -29,11 +29,15 @@ mod source;
 mod svg;
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use analysis::Project;
 use model::{Graph, Metrics};
+use svg::Drawn;
+
+/// The names of the graphs, and of their files.
+const NAMES: [&str; 3] = ["modules", "types", "functions"];
 
 /// What the command line asked for.
 struct Options {
@@ -61,7 +65,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     );
     fs::create_dir_all(&options.out).map_err(|e| format!("{}: {e}", options.out.display()))?;
     let mut drawn = Vec::new();
-    for name in ["modules", "types", "functions"] {
+    for name in NAMES {
         if options.only.as_deref().is_some_and(|only| only != name) {
             continue;
         }
@@ -102,7 +106,7 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
         }
     }
     if let Some(only) = &options.only
-        && !["modules", "types", "functions"].contains(&only.as_str())
+        && !NAMES.contains(&only.as_str())
     {
         return Err(format!("--only takes modules, types or functions\n{USAGE}"));
     }
@@ -113,7 +117,7 @@ const USAGE: &str =
     "usage: cargo xtask graph [--out DIR] [--lsif FILE] [--only NAME] [--tests] [--keep-isolated]";
 
 /// Run `rust-analyzer lsif` on the workspace. It takes about ten seconds.
-fn rust_analyzer_dump(root: &std::path::Path) -> Result<String, String> {
+fn rust_analyzer_dump(root: &Path) -> Result<String, String> {
     println!("graph: running `rust-analyzer lsif .` (about 10 s)");
     let output = Command::new("rust-analyzer")
         .args(["lsif", "."])
@@ -131,45 +135,32 @@ fn rust_analyzer_dump(root: &std::path::Path) -> Result<String, String> {
 }
 
 /// Lay out one graph, then write its picture and its data.
-fn write_graph(name: &'static str, graph: Graph, options: &Options) -> Result<html::Drawn, String> {
+fn write_graph(name: &'static str, graph: Graph, options: &Options) -> Result<Drawn, String> {
     let metrics = graph.metrics();
     let style = style_of(name, &graph, &metrics);
-    let (visual, space) = svg::radii(&graph, &metrics, &style);
-    let (groups, _) = graph.group_indices();
-    let edges: Vec<(usize, usize, f64)> = graph
-        .edges
-        .iter()
-        .map(|e| (e.from, e.to, f64::from(e.weight)))
-        .collect();
-    let placed = layout::place(&groups, &space, &edges);
-    let picture = svg::render(&graph, &metrics, &placed, &visual, &style);
+    let drawn = Drawn::new(name, graph, metrics, style);
     let svg_path = options.out.join(format!("{name}.svg"));
     let json_path = options.out.join(format!("{name}.json"));
-    fs::write(&svg_path, picture).map_err(|e| format!("{}: {e}", svg_path.display()))?;
-    fs::write(&json_path, graph.to_json(&metrics))
-        .map_err(|e| format!("{}: {e}", json_path.display()))?;
+    write_file(&svg_path, &svg::render(&drawn))?;
+    write_file(&json_path, &drawn.graph.to_json(&drawn.metrics))?;
     println!(
         "graph: {name}: {} nodes, {} edges -> {}",
-        graph.nodes.len(),
-        graph.edges.len(),
+        drawn.graph.nodes.len(),
+        drawn.graph.edges.len(),
         svg_path.display()
     );
-    print_widest(&graph, &metrics);
-    Ok(html::Drawn {
-        key: name,
-        graph,
-        metrics,
-        placed,
-        visual,
-        style,
-    })
+    print_widest(&drawn);
+    Ok(drawn)
+}
+
+fn write_file(path: &Path, text: &str) -> Result<(), String> {
+    fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// Write the guide (`index.html`) and one page for each graph.
-fn write_pages(drawn: &[html::Drawn], project: &Project, options: &Options) -> Result<(), String> {
+fn write_pages(drawn: &[Drawn], project: &Project, options: &Options) -> Result<(), String> {
     for (name, page) in html::pages(drawn, &project.tops, &git_version()) {
-        let path = options.out.join(&name);
-        fs::write(&path, page).map_err(|e| format!("{}: {e}", path.display()))?;
+        write_file(&options.out.join(&name), &page)?;
     }
     println!(
         "graph: pages -> {}",
@@ -259,13 +250,11 @@ fn label_threshold(graph: &Graph, metrics: &Metrics) -> usize {
 }
 
 /// Print the five nodes where a change would spread the furthest.
-fn print_widest(graph: &Graph, metrics: &Metrics) {
-    let mut order: Vec<usize> = (0..graph.nodes.len()).collect();
-    order.sort_by(|a, b| metrics.blast[*b].cmp(&metrics.blast[*a]).then(a.cmp(b)));
-    for i in order.iter().take(5) {
+fn print_widest(d: &Drawn) {
+    for i in d.metrics.widest(5) {
         println!(
             "         blast radius {:>4}  fan-in {:>3}  {}",
-            metrics.blast[*i], metrics.fan_in[*i], graph.nodes[*i].detail
+            d.metrics.blast[i], d.metrics.fan_in[i], d.graph.nodes[i].detail
         );
     }
 }

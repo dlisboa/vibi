@@ -200,25 +200,14 @@ pub enum ThemeChoice {
 
 impl Default for Options {
     fn default() -> Self {
+        let two_spaces = LanguageIndent {
+            tab_width: 2,
+            expand_tab: true,
+        };
         Self {
             tab_width: 4,
             expand_tab: false,
-            language_indent: BTreeMap::from([
-                (
-                    "ruby",
-                    LanguageIndent {
-                        tab_width: 2,
-                        expand_tab: true,
-                    },
-                ),
-                (
-                    "json",
-                    LanguageIndent {
-                        tab_width: 2,
-                        expand_tab: true,
-                    },
-                ),
-            ]),
+            language_indent: BTreeMap::from([("json", two_spaces), ("ruby", two_spaces)]),
             scrolloff: 5,
             number: true,
             relative_number: false,

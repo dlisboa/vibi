@@ -17,7 +17,7 @@
 use ropey::Rope;
 
 use crate::core::cursor::Cursor;
-use crate::core::position::line_len_no_eol;
+use crate::core::position::{char_to_pos, line_len_no_eol, next_line_start};
 use crate::core::width::{char_col_at_display, char_width, display_col};
 
 /// The three visual modes.
@@ -83,14 +83,9 @@ pub fn block_columns(
 
 /// Whole lines `first..=last` with the line break of `last`.
 fn line_span(text: &Rope, first: usize, last: usize) -> Span {
-    let end = if last + 1 < text.len_lines() {
-        text.line_to_char(last + 1)
-    } else {
-        text.len_chars()
-    };
     Span {
         start: text.line_to_char(first),
-        end,
+        end: next_line_start(text, last),
     }
 }
 
@@ -117,9 +112,8 @@ fn block_spans(text: &Rope, anchor: usize, head: usize, to_eol: bool, tab: usize
 
 /// The first and last display column of the char at `pos`.
 fn char_columns(text: &Rope, pos: usize, tab: usize) -> (usize, usize) {
-    let line = text.char_to_line(pos);
-    let col = pos - text.line_to_char(line);
-    let left = display_col(text, line, col, tab);
+    let at = char_to_pos(text, pos);
+    let left = display_col(text, at.line, at.col, tab);
     let width = text
         .get_char(pos)
         .filter(|&c| c != '\n')

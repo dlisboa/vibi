@@ -13,8 +13,9 @@
 //! A language without a grammar gives no region.
 
 use ropey::Rope;
-use tree_sitter::{Node, Query, QueryCursor, QueryMatch, Range, StreamingIterator};
+use tree_sitter::{Node, Query, QueryMatch, Range};
 
+use super::each_match;
 use super::languages::{LanguageConfig, for_injection};
 use super::layers::Layer;
 
@@ -64,28 +65,20 @@ pub(super) fn regions(layer: &Layer, text: &Rope) -> Vec<Region> {
         return Vec::new();
     };
     let parent = (layer.depth > 0).then(|| layer.tree.included_ranges());
-    let mut cursor = QueryCursor::new();
-    let provider = |node: Node| {
-        text.byte_slice(node.byte_range())
-            .chunks()
-            .map(str::as_bytes)
-    };
-    let mut matches = cursor.matches(query, layer.tree.root_node(), provider);
     let mut out = Regions::default();
-    while let Some(m) = matches.next() {
+    each_match(query, &layer.tree, text, None, |m| {
         let Some(found) = read(query, m, text) else {
-            continue;
+            return;
         };
         let mut ranges = content_ranges(found.content, found.include_children);
         if let Some(parent) = &parent {
             ranges = intersect(&ranges, parent);
         }
-        if ranges.is_empty() {
-            continue;
+        if !ranges.is_empty() {
+            let parent_node = found.content.parent().map_or(0, |p| p.id());
+            out.add((m.pattern_index, parent_node), &found, ranges);
         }
-        let parent_node = found.content.parent().map_or(0, |p| p.id());
-        out.add((m.pattern_index, parent_node), &found, ranges);
-    }
+    });
     out.all
 }
 

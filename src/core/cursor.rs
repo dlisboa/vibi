@@ -12,7 +12,12 @@
 //! each command that moves or adds cursors. Phase 2C extends it to merge
 //! overlapping selections.
 
+use std::ops::RangeInclusive;
+
+use ropey::Rope;
+
 use crate::core::changeset::{Assoc, ChangeSet};
+use crate::core::position::clamp_normal;
 
 /// One cursor. All fields are char indices or display columns.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,6 +37,16 @@ impl Cursor {
         Self {
             pos,
             anchor: None,
+            want_col: None,
+        }
+    }
+
+    /// A selection of the chars `start..end`, which must not be empty. The
+    /// cursor is on the last char.
+    pub fn selecting(start: usize, end: usize) -> Self {
+        Self {
+            pos: end - 1,
+            anchor: Some(start),
             want_col: None,
         }
     }
@@ -80,6 +95,17 @@ impl Cursors {
         }
     }
 
+    /// One point cursor at each of `positions`, of which there must be one
+    /// or more. The cursor of `positions[primary]` is the primary cursor.
+    pub fn from_positions(positions: &[usize], primary: usize) -> Self {
+        let mut cursors = Self::single(positions[0]);
+        let rest = positions[1..].iter().map(|&pos| Cursor::at(pos));
+        cursors.list.extend(rest);
+        cursors.primary = primary;
+        cursors.normalize();
+        cursors
+    }
+
     /// The primary cursor.
     pub fn primary(&self) -> &Cursor {
         &self.list[self.primary]
@@ -108,6 +134,15 @@ impl Cursors {
     /// Always false: a `Cursors` list is never empty.
     pub fn is_empty(&self) -> bool {
         false
+    }
+
+    /// The lines that `lines_of` gives for each cursor, in order and without
+    /// duplicates.
+    pub fn lines(&self, lines_of: impl Fn(&Cursor) -> RangeInclusive<usize>) -> Vec<usize> {
+        let mut lines: Vec<usize> = self.iter().flat_map(lines_of).collect();
+        lines.sort_unstable();
+        lines.dedup();
+        lines
     }
 
     /// Add a cursor. The primary cursor does not change.
@@ -143,6 +178,14 @@ impl Cursors {
         self.normalize();
     }
 
+    /// Move each cursor to a position that is valid in normal mode
+    /// (`position::clamp_normal`).
+    pub fn clamp_normal(&mut self, text: &Rope) {
+        for cursor in &mut self.list {
+            cursor.pos = clamp_normal(text, cursor.pos);
+        }
+    }
+
     /// Remove all cursors except the primary cursor.
     pub fn collapse_to_primary(&mut self) {
         let primary = *self.primary();
@@ -169,11 +212,7 @@ impl Cursors {
             if overlap && !same {
                 let start = kept.0.range().0.min(later.0.range().0);
                 let end = kept.0.range().1.max(later.0.range().1);
-                kept.0 = Cursor {
-                    pos: end - 1,
-                    anchor: Some(start),
-                    want_col: None,
-                };
+                kept.0 = Cursor::selecting(start, end);
             }
             if same || overlap {
                 kept.1 |= later.1;
@@ -203,6 +242,7 @@ mod tests {
             want_col: None,
         };
         assert_eq!(sel.range(), (2, 6));
+        assert_eq!(Cursor::selecting(2, 6).range(), (2, 6));
     }
 
     #[test]
@@ -258,6 +298,19 @@ mod tests {
         cursors.normalize();
         assert_eq!(cursors.len(), 1);
         assert_eq!(cursors.primary().range(), (0, 4));
+    }
+
+    #[test]
+    fn from_positions_merges_and_keeps_primary() {
+        let cursors = Cursors::from_positions(&[2, 7, 7], 2);
+        assert_eq!(positions(&cursors), vec![2, 7]);
+        assert_eq!(cursors.primary().pos, 7);
+    }
+
+    #[test]
+    fn lines_are_sorted_and_unique() {
+        let cursors = Cursors::from_positions(&[4, 5, 1], 0);
+        assert_eq!(cursors.lines(|c| c.pos..=c.pos + 1), vec![1, 2, 4, 5, 6]);
     }
 
     #[test]

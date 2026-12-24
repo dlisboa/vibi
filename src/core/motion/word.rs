@@ -9,7 +9,7 @@
 
 use ropey::Rope;
 
-use crate::core::chars::{CharClass, char_class};
+use crate::core::chars::{run_end, run_start};
 use crate::core::position::{last_line, line_end_char};
 
 /// `w`: the start of the next word. If there is no next word, the end of
@@ -20,14 +20,18 @@ pub fn start(text: &Rope, pos: usize, big: bool) -> Option<usize> {
     if pos >= end {
         return None;
     }
-    let mut p = skip_class(text, pos, end, big);
+    let mut p = if text.char(pos).is_whitespace() {
+        pos
+    } else {
+        run_end(text, pos, end, big)
+    };
     loop {
         if p >= end {
             return Some(end);
         }
         match text.char(p) {
             '\n' if p + 1 < text.len_chars() && text.char(p + 1) == '\n' => return Some(p + 1),
-            c if is_blank(c) => p += 1,
+            c if c.is_whitespace() => p += 1,
             _ => return Some(p),
         }
     }
@@ -38,85 +42,44 @@ pub fn start(text: &Rope, pos: usize, big: bool) -> Option<usize> {
 pub fn end(text: &Rope, pos: usize, big: bool) -> Option<usize> {
     let end = doc_end(text);
     let mut p = pos + 1;
-    while p < end && is_blank(text.char(p)) {
+    while p < end && text.char(p).is_whitespace() {
         p += 1;
     }
-    if p >= end {
-        return None;
-    }
-    let class = char_class(text.char(p), big);
-    while p + 1 < end && char_class(text.char(p + 1), big) == class {
-        p += 1;
-    }
-    Some(p)
+    (p < end).then(|| run_end(text, p, end, big) - 1)
 }
 
 /// `b`: the start of the previous word, or the previous empty line.
 pub fn back(text: &Rope, pos: usize, big: bool) -> Option<usize> {
-    if pos == 0 {
-        return None;
-    }
-    let mut p = pos.min(text.len_chars()) - 1;
+    let mut p = pos.min(text.len_chars()).checked_sub(1)?;
     loop {
         let c = text.char(p);
         if c == '\n' && (p == 0 || text.char(p - 1) == '\n') {
             return Some(p);
         }
-        if !is_blank(c) {
-            break;
+        if !c.is_whitespace() {
+            return Some(run_start(text, p, 0, big));
         }
         if p == 0 {
             return Some(0);
         }
         p -= 1;
     }
-    let class = char_class(text.char(p), big);
-    while p > 0 && char_class(text.char(p - 1), big) == class {
-        p -= 1;
-    }
-    Some(p)
 }
 
 /// `ge`: the last char of the previous word. Empty lines count as words.
 pub fn end_back(text: &Rope, pos: usize, big: bool) -> Option<usize> {
-    let pos = pos.min(text.len_chars());
-    if pos == 0 {
-        return None;
+    let mut p = pos.min(text.len_chars());
+    if text.get_char(p).is_some_and(|c| !c.is_whitespace()) {
+        p = run_start(text, p, 0, big);
     }
-    let mut p = pos;
-    let class = text.get_char(p).map(|c| char_class(c, big));
-    if matches!(class, Some(CharClass::Word | CharClass::Punct)) {
-        while p > 0 && text.get_char(p - 1).map(|c| char_class(c, big)) == class {
-            p -= 1;
-        }
-    }
-    if p == 0 {
-        return None;
-    }
-    p -= 1;
-    while p > 0 && is_blank(text.char(p)) && !(text.char(p) == '\n' && text.char(p - 1) == '\n') {
+    p = p.checked_sub(1)?;
+    while p > 0
+        && text.char(p).is_whitespace()
+        && !(text.char(p) == '\n' && text.char(p - 1) == '\n')
+    {
         p -= 1;
     }
     Some(p)
-}
-
-/// If `pos` is on a word or punctuation char, skip the run of chars of
-/// that class. Return the first position after the run.
-fn skip_class(text: &Rope, pos: usize, end: usize, big: bool) -> usize {
-    let class = char_class(text.char(pos), big);
-    if !matches!(class, CharClass::Word | CharClass::Punct) {
-        return pos;
-    }
-    let mut p = pos;
-    while p < end && char_class(text.char(p), big) == class {
-        p += 1;
-    }
-    p
-}
-
-/// True for spaces, tabs and line endings.
-fn is_blank(c: char) -> bool {
-    matches!(char_class(c, false), CharClass::Space | CharClass::Eol)
 }
 
 /// The position after the last char of the last visible line.

@@ -7,8 +7,8 @@
 
 use std::fmt::Write;
 
-use super::layout::Placed;
-use super::model::{Edge, Graph, Metrics};
+use super::layout::{self, Link, Placed, Point};
+use super::model::{Edge, Graph, Metrics, Node};
 
 /// The space around the picture.
 const MARGIN: f64 = 56.0;
@@ -33,23 +33,79 @@ pub struct Style {
     pub notes: Vec<String>,
 }
 
+impl Style {
+    /// True if a node that `fan_in` nodes use gets a label.
+    pub fn shows_label(&self, fan_in: usize) -> bool {
+        fan_in >= self.label_min_fan_in
+    }
+}
+
+/// One graph, laid out and measured.
+pub struct Drawn {
+    /// `modules`, `types` or `functions`.
+    pub key: &'static str,
+    /// The graph.
+    pub graph: Graph,
+    /// The metrics of the graph.
+    pub metrics: Metrics,
+    /// The positions and bubbles.
+    pub placed: Placed,
+    /// The radius of each node.
+    pub visual: Vec<f64>,
+    /// How the graph is drawn.
+    pub style: Style,
+}
+
+impl Drawn {
+    /// Give each node of `graph` its size and its place.
+    pub fn new(key: &'static str, graph: Graph, metrics: Metrics, style: Style) -> Drawn {
+        let (visual, space) = radii(&graph, &metrics, &style);
+        let (groups, _) = graph.group_indices();
+        let links: Vec<Link> = graph
+            .edges
+            .iter()
+            .map(|e| (e.from, e.to, f64::from(e.weight)))
+            .collect();
+        let placed = layout::place(&groups, &space, &links);
+        Drawn {
+            key,
+            graph,
+            metrics,
+            placed,
+            visual,
+            style,
+        }
+    }
+
+    /// The width and height of the picture, with the title and the margins.
+    fn size(&self) -> (f64, f64) {
+        let (width, height) = self.placed.size;
+        (
+            (width + 2.0 * MARGIN).max(960.0),
+            height + 2.0 * MARGIN + HEADER,
+        )
+    }
+
+    /// The place in the picture of a point of the layout.
+    fn at(&self, p: Point) -> Point {
+        let left = (self.size().0 - self.placed.size.0) / 2.0;
+        (p.0 + left, p.1 + (MARGIN + HEADER))
+    }
+}
+
 /// The radius of each node, and the space that each node needs in the layout.
 /// The space includes the label.
-pub fn radii(graph: &Graph, metrics: &Metrics, style: &Style) -> (Vec<f64>, Vec<f64>) {
+fn radii(graph: &Graph, metrics: &Metrics, style: &Style) -> (Vec<f64>, Vec<f64>) {
     let mut visual = Vec::new();
     let mut space = Vec::new();
     for (i, node) in graph.nodes.iter().enumerate() {
         #[allow(clippy::cast_precision_loss)]
         let r = (style.base + style.scale * (metrics.fan_in[i] as f64).sqrt()).min(style.cap);
         visual.push(r);
-        let labeled = metrics.fan_in[i] >= style.label_min_fan_in;
         #[allow(clippy::cast_precision_loss)]
-        let half_label = if labeled {
-            let chars = node.label.chars().count().max(if style.show_sub {
-                node.sub.chars().count()
-            } else {
-                0
-            });
+        let half_label = if style.shows_label(metrics.fan_in[i]) {
+            let sub = if style.show_sub { &node.sub } else { "" };
+            let chars = node.label.chars().count().max(sub.chars().count());
             (chars as f64 * style.font * 0.3).min(30.0)
         } else {
             0.0
@@ -59,75 +115,34 @@ pub fn radii(graph: &Graph, metrics: &Metrics, style: &Style) -> (Vec<f64>, Vec<
     (visual, space)
 }
 
-/// Draw the graph.
-pub fn render(
-    graph: &Graph,
-    metrics: &Metrics,
-    placed: &Placed,
-    visual: &[f64],
-    style: &Style,
-) -> String {
-    let width = (placed.size.0 + 2.0 * MARGIN).max(960.0);
-    let height = placed.size.1 + 2.0 * MARGIN + HEADER;
-    let shift = ((width - placed.size.0) / 2.0, MARGIN + HEADER);
-    let at = |p: (f64, f64)| (p.0 + shift.0, p.1 + shift.1);
-    let colors = graph
-        .nodes
-        .iter()
-        .map(|n| n.color)
-        .max()
-        .map_or(1, |m| m + 1);
+/// Draw the graph as SVG.
+pub fn render(d: &Drawn) -> String {
+    let (width, height) = d.size();
+    let nodes = &d.graph.nodes;
+    let colors = nodes.iter().map(|n| n.color).max().map_or(1, |m| m + 1);
     let mut out = String::new();
     let _ = writeln!(
         out,
         "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {width:.0} {height:.0}\" width=\"{width:.0}\" height=\"{height:.0}\">"
     );
-    let _ = writeln!(out, "<title>{}</title>", escape(&graph.title));
+    let _ = writeln!(out, "<title>{}</title>", escape(&d.graph.title));
     out.push_str(&styles(colors));
     out.push_str(&markers(colors));
     let _ = writeln!(
         out,
         "<rect class=\"bg\" width=\"{width:.0}\" height=\"{height:.0}\"/>"
     );
-    out.push_str(&header(graph, metrics, style, width));
-    out.push_str(&bubbles(graph, placed, shift));
-    let mut edges: Vec<&Edge> = graph.edges.iter().collect();
+    out.push_str(&header(d));
+    out.push_str(&bubbles(d));
+    let mut edges: Vec<&Edge> = d.graph.edges.iter().collect();
     edges.sort_by_key(|e| e.weight);
     out.push_str("<g class=\"edges\">\n");
     for edge in edges {
-        out.push_str(&edge_path(graph, edge, placed, visual, &at));
+        out.push_str(&edge_path(d, edge));
     }
     out.push_str("</g>\n<g class=\"nodes\">\n");
-    for (i, node) in graph.nodes.iter().enumerate() {
-        let (x, y) = at(placed.pos[i]);
-        let labeled = metrics.fan_in[i] >= style.label_min_fan_in;
-        let _ = writeln!(out, "<g class=\"n c{}\" data-i=\"{i}\">", node.color);
-        let _ = writeln!(
-            out,
-            "<title>{}</title>",
-            escape(&format!(
-                "{}\nused by {} \u{b7} uses {} \u{b7} blast radius {} \u{b7} closeness {:.2}",
-                node.detail,
-                metrics.fan_in[i],
-                metrics.fan_out[i],
-                metrics.blast[i],
-                metrics.closeness[i]
-            ))
-        );
-        let _ = writeln!(
-            out,
-            "<circle cx=\"{x:.1}\" cy=\"{y:.1}\" r=\"{:.1}\"/>",
-            visual[i]
-        );
-        if labeled {
-            out.push_str(&label(
-                node.label.as_str(),
-                &node.sub,
-                (x, y + visual[i]),
-                style,
-            ));
-        }
-        out.push_str("</g>\n");
+    for i in 0..nodes.len() {
+        out.push_str(&node_circle(d, i));
     }
     out.push_str("</g>\n");
     out.push_str(SCRIPT);
@@ -135,13 +150,37 @@ pub fn render(
     out
 }
 
-fn label(text: &str, sub: &str, below: (f64, f64), style: &Style) -> String {
+/// Node `i` with its tooltip, and its label if it has one.
+fn node_circle(d: &Drawn, i: usize) -> String {
+    let node = &d.graph.nodes[i];
+    let metrics = &d.metrics;
+    let (x, y) = d.at(d.placed.pos[i]);
+    let radius = d.visual[i];
+    let tooltip = format!(
+        "{}\nused by {} \u{b7} uses {} \u{b7} blast radius {} \u{b7} closeness {:.2}",
+        node.detail, metrics.fan_in[i], metrics.fan_out[i], metrics.blast[i], metrics.closeness[i]
+    );
+    let mut out = format!("<g class=\"n c{}\" data-i=\"{i}\">\n", node.color);
+    let _ = writeln!(out, "<title>{}</title>", escape(&tooltip));
+    let _ = writeln!(
+        out,
+        "<circle cx=\"{x:.1}\" cy=\"{y:.1}\" r=\"{radius:.1}\"/>"
+    );
+    if d.style.shows_label(metrics.fan_in[i]) {
+        out.push_str(&label(node, (x, y + radius), &d.style));
+    }
+    out.push_str("</g>\n");
+    out
+}
+
+/// The name of a node, under the point `below`.
+fn label(node: &Node, below: Point, style: &Style) -> String {
     let mut out = format!(
         "<text class=\"l\" x=\"{:.1}\" y=\"{:.1}\" font-size=\"{}\">{}</text>\n",
         below.0,
         below.1 + style.font + 2.0,
         style.font,
-        escape(text)
+        escape(&node.label)
     );
     if style.show_sub {
         let _ = writeln!(
@@ -150,7 +189,7 @@ fn label(text: &str, sub: &str, below: (f64, f64), style: &Style) -> String {
             below.0,
             below.1 + style.font * 2.0 + 3.0,
             style.font - 2.0,
-            escape(sub)
+            escape(&node.sub)
         );
     }
     out
@@ -204,7 +243,8 @@ fn markers(colors: usize) -> String {
     out
 }
 
-fn header(graph: &Graph, metrics: &Metrics, style: &Style, width: f64) -> String {
+fn header(d: &Drawn) -> String {
+    let graph = &d.graph;
     let mut out = String::new();
     let _ = writeln!(
         out,
@@ -222,7 +262,7 @@ fn header(graph: &Graph, metrics: &Metrics, style: &Style, width: f64) -> String
         graph.edges.len()
     );
     let mut lines = vec![counts];
-    lines.extend(style.notes.iter().cloned());
+    lines.extend(d.style.notes.iter().cloned());
     for (i, line) in lines.iter().enumerate() {
         #[allow(clippy::cast_precision_loss)]
         let y = 100.0 + i as f64 * 16.0;
@@ -232,30 +272,25 @@ fn header(graph: &Graph, metrics: &Metrics, style: &Style, width: f64) -> String
             escape(line)
         );
     }
-    out.push_str(&widest(graph, metrics, width));
+    out.push_str(&widest(d));
     out
 }
 
 /// The list of the nodes with the widest blast radius, on the right.
-fn widest(graph: &Graph, metrics: &Metrics, width: f64) -> String {
-    let mut order: Vec<usize> = (0..graph.nodes.len()).collect();
-    order.sort_by(|a, b| metrics.blast[*b].cmp(&metrics.blast[*a]).then(a.cmp(b)));
-    let x = width - MARGIN;
+fn widest(d: &Drawn) -> String {
+    let x = d.size().0 - MARGIN;
     let mut out = format!(
         "<text class=\"top-h\" x=\"{x}\" y=\"34\" text-anchor=\"end\">Widest blast radius</text>\n"
     );
-    for (row, i) in order.iter().take(5).enumerate() {
+    for (row, i) in d.metrics.widest(5).into_iter().enumerate() {
         #[allow(clippy::cast_precision_loss)]
         let y = 56.0 + row as f64 * 17.0;
-        let name = escape(&format!(
-            "{} {}",
-            graph.nodes[*i].label,
-            small(&graph.nodes[*i].sub)
-        ));
+        let node = &d.graph.nodes[i];
+        let name = escape(&format!("{} {}", node.label, small(&node.sub)));
         let _ = writeln!(
             out,
             "<text class=\"top-n\" x=\"{x}\" y=\"{y}\" text-anchor=\"end\"><tspan class=\"top-i\" fill=\"var(--ink)\">{name}</tspan>  {}</text>",
-            metrics.blast[*i]
+            d.metrics.blast[i]
         );
     }
     out
@@ -271,15 +306,15 @@ fn small(sub: &str) -> String {
 }
 
 /// The circles of the groups, with their names.
-fn bubbles(graph: &Graph, placed: &Placed, shift: (f64, f64)) -> String {
-    let (_, first) = graph.group_indices();
+fn bubbles(d: &Drawn) -> String {
+    let (_, first) = d.graph.group_indices();
     let mut out = String::from("<g class=\"bubbles\">\n");
-    for (g, bubble) in placed.bubbles.iter().enumerate() {
+    for (g, bubble) in d.placed.bubbles.iter().enumerate() {
         let Some(b) = bubble else {
             continue;
         };
-        let node = &graph.nodes[first[g]];
-        let (x, y) = (b.center.0 + shift.0, b.center.1 + shift.1);
+        let node = &d.graph.nodes[first[g]];
+        let (x, y) = d.at(b.center);
         let _ = writeln!(
             out,
             "<g class=\"c{}\"><circle class=\"bubble\" cx=\"{x:.1}\" cy=\"{y:.1}\" r=\"{:.1}\"/><text class=\"gl\" x=\"{x:.1}\" y=\"{:.1}\">{}</text></g>",
@@ -296,25 +331,15 @@ fn bubbles(graph: &Graph, placed: &Placed, shift: (f64, f64)) -> String {
 /// One edge as a curve. It starts and ends at the rim of the two circles. The
 /// curve bends to the left of the direction, so two opposite edges do not
 /// lie on each other.
-fn edge_path(
-    graph: &Graph,
-    edge: &Edge,
-    placed: &Placed,
-    visual: &[f64],
-    at: &dyn Fn((f64, f64)) -> (f64, f64),
-) -> String {
-    let (a, b) = (at(placed.pos[edge.from]), at(placed.pos[edge.to]));
+fn edge_path(d: &Drawn, edge: &Edge) -> String {
+    let a = d.at(d.placed.pos[edge.from]);
+    let b = d.at(d.placed.pos[edge.to]);
     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
     let length = dx.hypot(dy).max(1e-6);
     let (ux, uy) = (dx / length, dy / length);
-    let start = (
-        a.0 + ux * (visual[edge.from] + 1.0),
-        a.1 + uy * (visual[edge.from] + 1.0),
-    );
-    let end = (
-        b.0 - ux * (visual[edge.to] + 2.0),
-        b.1 - uy * (visual[edge.to] + 2.0),
-    );
+    let (gap_a, gap_b) = (d.visual[edge.from] + 1.0, d.visual[edge.to] + 2.0);
+    let start = (a.0 + ux * gap_a, a.1 + uy * gap_a);
+    let end = (b.0 - ux * gap_b, b.1 - uy * gap_b);
     let bend = (length * 0.14).clamp(2.0, 70.0);
     let control = ((a.0 + b.0) / 2.0 + uy * bend, (a.1 + b.1) / 2.0 - ux * bend);
     let weight = f64::from(edge.weight);
@@ -324,7 +349,7 @@ fn edge_path(
         .kinds
         .keys()
         .all(|k| matches!(*k, "param" | "return" | "bound"));
-    let color = graph.nodes[edge.from].color;
+    let color = d.graph.nodes[edge.from].color;
     format!(
         "<path class=\"e c{color}\" data-f=\"{}\" data-t=\"{}\" d=\"M{:.1},{:.1} Q{:.1},{:.1} {:.1},{:.1}\" stroke-width=\"{width:.2}\" stroke-opacity=\"{opacity:.2}\"{} marker-end=\"url(#a{color})\"><title>{}</title></path>\n",
         edge.from,
@@ -340,7 +365,7 @@ fn edge_path(
         } else {
             ""
         },
-        escape(&edge_title(graph, edge)),
+        escape(&edge_title(&d.graph, edge)),
     )
 }
 
@@ -381,8 +406,8 @@ const SCRIPT: &str = "<script><![CDATA[
 ]]></script>
 ";
 
-/// Escape the characters that XML reserves.
-fn escape(text: &str) -> String {
+/// Escape the characters that XML and HTML reserve.
+pub fn escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         match c {
@@ -399,8 +424,7 @@ fn escape(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::graph::layout;
-    use crate::graph::model::{EdgeSet, Node};
+    use crate::graph::model::EdgeSet;
 
     fn sample() -> (Graph, Metrics) {
         let node = |label: &str, group: &str| Node {
@@ -439,11 +463,7 @@ mod tests {
     #[test]
     fn draws_a_well_formed_picture() {
         let (graph, metrics) = sample();
-        let style = style();
-        let (visual, space) = radii(&graph, &metrics, &style);
-        let (groups, _) = graph.group_indices();
-        let placed = layout::place(&groups, &space, &[(0, 1, 1.0), (2, 1, 1.0)]);
-        let svg = render(&graph, &metrics, &placed, &visual, &style);
+        let svg = render(&Drawn::new("modules", graph, metrics, style()));
         assert!(svg.starts_with("<svg "));
         assert!(svg.trim_end().ends_with("</svg>"));
         assert_eq!(svg.matches("class=\"n c").count(), 3);

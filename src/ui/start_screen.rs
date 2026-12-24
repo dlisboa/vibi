@@ -25,11 +25,7 @@ pub fn render(editor: &Editor, area: Rect, surface: &mut Surface) {
     let mut y = area.y + area.h.saturating_sub(total_h) / 2;
 
     let heading = theme.get("markup.heading").bold();
-    let key_style = Style {
-        fg: theme.which_key_key.fg,
-        ..Style::new()
-    }
-    .bold();
+    let key_style = theme.which_key_key.only_fg().bold();
 
     draw_centered(surface, area, y, &title, heading);
     y = y.saturating_add(2);

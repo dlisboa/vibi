@@ -7,7 +7,7 @@
 //! 4. Functions longer than 40 lines are listed as warnings.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::{cargo, docs, root};
 
@@ -32,8 +32,12 @@ pub fn run() -> Result<(), String> {
 
 /// Check every `` `src/x.rs:name` `` reference in the Markdown files under `docs/`.
 fn check_doc_references() -> Result<(), String> {
+    let dir = root().join("docs");
+    let mut files = files_under(&dir, "md");
+    // The specs and the plans describe the code before it was written.
+    files.retain(|md| !md.starts_with(dir.join("superpowers")));
     let mut missing = Vec::new();
-    for md in markdown_files(&root().join("docs")) {
+    for md in files {
         let text = fs::read_to_string(&md).map_err(|e| e.to_string())?;
         for (file, function) in references(&text) {
             let source = fs::read_to_string(root().join(&file)).unwrap_or_default();
@@ -70,16 +74,17 @@ fn defines(source: &str, name: &str) -> bool {
         .any(|(i, _)| matches!(source[i + needle.len()..].chars().next(), Some('(' | '<')))
 }
 
-fn markdown_files(dir: &Path) -> Vec<std::path::PathBuf> {
+/// The files with `extension` in `dir` and in all directories below it.
+fn files_under(dir: &Path, extension: &str) -> Vec<PathBuf> {
     let mut out = Vec::new();
     let Ok(entries) = fs::read_dir(dir) else {
         return out;
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.is_dir() && !path.ends_with("superpowers") {
-            out.extend(markdown_files(&path));
-        } else if path.extension().is_some_and(|e| e == "md") {
+        if path.is_dir() {
+            out.extend(files_under(&path, extension));
+        } else if path.extension().is_some_and(|e| e == extension) {
             out.push(path);
         }
     }
@@ -88,7 +93,7 @@ fn markdown_files(dir: &Path) -> Vec<std::path::PathBuf> {
 
 /// Print the non-test functions in `src/` that have more than 40 lines.
 fn warn_long_functions() {
-    for file in rust_files(&root().join("src")) {
+    for file in files_under(&root().join("src"), "rs") {
         let text = fs::read_to_string(&file).unwrap_or_default();
         let body = text.split("#[cfg(test)]").next().unwrap_or("");
         for (name, lines) in long_functions(body, 40) {
@@ -127,22 +132,6 @@ fn long_functions(text: &str, limit: usize) -> Vec<(String, usize)> {
         {
             let name = rest.split(['(', '<']).next().unwrap_or(rest).to_string();
             out.push((name, len + 2));
-        }
-    }
-    out
-}
-
-fn rust_files(dir: &Path) -> Vec<std::path::PathBuf> {
-    let mut out = Vec::new();
-    let Ok(entries) = fs::read_dir(dir) else {
-        return out;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            out.extend(rust_files(&path));
-        } else if path.extension().is_some_and(|e| e == "rs") {
-            out.push(path);
         }
     }
     out

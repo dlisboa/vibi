@@ -9,11 +9,15 @@ use std::collections::BTreeMap;
 
 use ropey::Rope;
 
+use crate::core::bracket::{closer, opener};
 use crate::core::changeset::Edit;
+use crate::core::chars::is_blank;
 use crate::core::comment::{
     self, CommentSyntax, block_base_indent, block_comment_opener, has_closing_star_slash,
 };
-use crate::core::position::{line_end_char, line_len_no_eol};
+use crate::core::position::{
+    indent_end, indent_text, line_bounds, line_len_no_eol, line_text, split_indent,
+};
 
 /// Maximum lines inspected when detecting a file's indentation style.
 const MAX_DETECT_LINES: usize = 1000;
@@ -24,15 +28,13 @@ const MAX_MATCH_SCAN: usize = 500;
 /// Candidate space-indent widths for auto-detection.
 const DETECT_WIDTHS: [usize; 4] = [2, 4, 8, 3];
 
-/// The three indent changes.
+/// The indent changes that do not depend on other lines.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IndentOp {
     /// `>`
     Indent,
     /// `<`
     Dedent,
-    /// `=`
-    Reindent,
 }
 
 /// What a syntax tree says about the indent of one line.
@@ -63,6 +65,12 @@ pub enum DetectedIndent {
     /// Indented with `width` spaces per level (`expand_tab = true`).
     Spaces(usize),
 }
+
+/// The first words that open a block in Ruby.
+const RUBY_OPENERS: [&str; 15] = [
+    "def", "class", "module", "if", "unless", "while", "until", "for", "case", "begin", "else",
+    "elsif", "when", "rescue", "ensure",
+];
 
 /// Keyword-delimited block style for languages without braces.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -115,22 +123,6 @@ pub fn indent_unit(expand_tab: bool, tab_width: usize) -> String {
     }
 }
 
-/// The leading blanks of `line`.
-pub fn leading_blanks(text: &Rope, line: usize) -> String {
-    text.line(line)
-        .chars()
-        .take_while(|&c| c == ' ' || c == '\t')
-        .collect()
-}
-
-/// The indent of the first non-blank line above `line`, or empty.
-pub fn previous_indent(text: &Rope, line: usize) -> String {
-    (0..line)
-        .rev()
-        .find(|&l| line_len_no_eol(text, l) > 0)
-        .map_or_else(String::new, |l| leading_blanks(text, l))
-}
-
 /// Detect whether `text` uses tabs or spaces (and how many spaces per level).
 /// Return `None` when the text has no clear indentation signal.
 pub fn detect_indent(text: &Rope) -> Option<DetectedIndent> {
@@ -141,12 +133,11 @@ pub fn detect_indent(text: &Rope) -> Option<DetectedIndent> {
     let limit = text.len_lines().min(MAX_DETECT_LINES);
 
     for line in 0..limit {
-        let s = line_str(text, line);
-        let trimmed = s.trim_start_matches([' ', '\t']);
+        let s = line_text(text, line);
+        let (blanks, trimmed) = split_indent(&s);
         if trimmed.is_empty() {
             continue;
         }
-        let blanks = &s[..s.len() - trimmed.len()];
         if blanks.starts_with('\t') {
             tab_lines += 1;
         } else if !blanks.contains('\t') && !trimmed.starts_with('*') {
@@ -202,15 +193,10 @@ pub fn newline_indent(
 ) -> (String, Option<String>) {
     let pos = pos.min(text.len_chars());
     let line = text.char_to_line(pos);
-    let line_start = text.line_to_char(line);
-    let line_end = line_end_char(text, line);
-    let indent: String = text
-        .slice(line_start..pos)
-        .chars()
-        .take_while(|&c| c == ' ' || c == '\t')
-        .collect();
-    let before = text.slice(line_start..pos).to_string();
-    let after = text.slice(pos..line_end).to_string();
+    let bounds = line_bounds(text, line);
+    let before = text.slice(bounds.start..pos).to_string();
+    let after = text.slice(pos..bounds.end).to_string();
+    let (indent, _) = split_indent(&before);
 
     if between_matching_brackets(&before, &after) {
         return (format!("{indent}{unit}"), Some(format!("\n{indent}")));
@@ -218,13 +204,13 @@ pub fn newline_indent(
     if opens_block(&before, rules) {
         return (format!("{indent}{unit}"), None);
     }
-    (indent, None)
+    (indent.to_string(), None)
 }
 
 /// Compute the initial indent for `o` below `line` on a code line.
 pub fn open_below_indent(text: &Rope, line: usize, unit: &str, rules: IndentRules) -> String {
-    let indent = leading_blanks(text, line);
-    if opens_block(&line_str(text, line), rules) {
+    let indent = indent_text(text, line);
+    if opens_block(&line_text(text, line), rules) {
         format!("{indent}{unit}")
     } else {
         indent
@@ -233,11 +219,12 @@ pub fn open_below_indent(text: &Rope, line: usize, unit: &str, rules: IndentRule
 
 /// Compute the initial indent for `O` above `line` on a code line.
 pub fn open_above_indent(text: &Rope, line: usize, unit: &str, rules: IndentRules) -> String {
-    let cur_indent = leading_blanks(text, line);
-    if line > 0 && !is_blank(text, line - 1) && opens_block(&line_str(text, line - 1), rules) {
-        return format!("{}{unit}", leading_blanks(text, line - 1));
+    let cur_indent = indent_text(text, line);
+    if line > 0 && !is_blank_line(text, line - 1) && opens_block(&line_text(text, line - 1), rules)
+    {
+        return format!("{}{unit}", indent_text(text, line - 1));
     }
-    let cur = line_str(text, line);
+    let cur = line_text(text, line);
     let trimmed = cur.trim_start();
     if trimmed.starts_with(['}', ')', ']']) {
         return format!("{cur_indent}{unit}");
@@ -252,23 +239,16 @@ pub fn closing_dedent(text: &Rope, pos: usize, ch: char, rules: IndentRules) -> 
         return None;
     }
     let line = text.char_to_line(pos.min(text.len_chars()));
-    let line_start = text.line_to_char(line);
-    let line_end = line_end_char(text, line);
-    let before = text.slice(line_start..pos).to_string();
-    let after = text.slice(pos..line_end).to_string();
-    if before.is_empty()
-        || !before.chars().all(|c| c == ' ' || c == '\t')
-        || !after.trim().is_empty()
-    {
+    let bounds = line_bounds(text, line);
+    let before = text.slice(bounds.start..pos).to_string();
+    let after = text.slice(pos..bounds.end).to_string();
+    if before.is_empty() || !before.chars().all(is_blank) || !after.trim().is_empty() {
         return None;
     }
     let open_line = matching_opener_line(text, line, &[ch], rules)?;
-    let target = leading_blanks(text, open_line);
-    (target.chars().count() < before.chars().count()).then(|| Edit {
-        start: line_start,
-        end: pos,
-        text: Some(format!("{target}{ch}")),
-    })
+    let target = indent_text(text, open_line);
+    (target.chars().count() < before.chars().count())
+        .then(|| Edit::replace(bounds.start..pos, format!("{target}{ch}")))
 }
 
 /// Compute reindent edits (`=`) for `lines` (sorted, deduplicated). A line
@@ -284,7 +264,7 @@ pub fn reindent_edits(
     let mut computed: BTreeMap<usize, String> = BTreeMap::new();
     let mut edits = Vec::new();
     for &line in lines {
-        if is_blank(text, line) {
+        if is_blank_line(text, line) {
             continue;
         }
         let own = style(line);
@@ -292,10 +272,7 @@ pub fn reindent_edits(
             Some(hint) => hinted_indent(text, line, hint, &own.unit, &computed),
             None => target_indent_for(text, line, &own, &style, &computed),
         };
-        let reindent = IndentOp::Reindent;
-        if let Some(edit) = indent_edit(text, line, reindent, &own.unit, own.tab, &target) {
-            edits.push(edit);
-        }
+        edits.extend(reindent_edit(text, line, &target));
         computed.insert(line, target);
     }
     edits
@@ -311,14 +288,14 @@ pub fn hinted_indent(
     computed: &BTreeMap<usize, String>,
 ) -> String {
     match hint {
-        Hint::Keep => leading_blanks(text, line),
+        Hint::Keep => indent_text(text, line),
         Hint::Level { anchor, levels } => {
             let base = anchor.map_or_else(String::new, |a| indent_of(text, a, computed));
             base + &unit.repeat(levels)
         }
         Hint::Shift { from } => {
-            let now = leading_blanks(text, line);
-            let was = leading_blanks(text, from);
+            let now = indent_text(text, line);
+            let was = indent_text(text, from);
             let is = indent_of(text, from, computed);
             // A line that is left of line `from` has no suffix to keep.
             now.strip_prefix(&was)
@@ -327,41 +304,27 @@ pub fn hinted_indent(
     }
 }
 
-/// The edit that changes the indent of `line` for `op`, if any.
-/// `target` is the indent for `=`.
-pub fn indent_edit(
-    text: &Rope,
-    line: usize,
-    op: IndentOp,
-    unit: &str,
-    tab: usize,
-    target: &str,
-) -> Option<Edit> {
+/// The edit that adds one level to the indent of `line`, or removes one.
+/// `None` for an empty line, or if there is no indent to remove.
+pub fn indent_edit(text: &Rope, line: usize, op: IndentOp, own: &LineIndent) -> Option<Edit> {
     if line_len_no_eol(text, line) == 0 {
         return None;
     }
     let start = text.line_to_char(line);
-    let current = leading_blanks(text, line);
     match op {
-        IndentOp::Indent => Some(Edit {
-            start,
-            end: start,
-            text: Some(unit.to_string()),
-        }),
+        IndentOp::Indent => Some(Edit::insert(start, &own.unit)),
         IndentOp::Dedent => {
-            let remove = dedent_width(&current, tab);
-            (remove > 0).then_some(Edit {
-                start,
-                end: start + remove,
-                text: None,
-            })
+            let remove = dedent_width(&indent_text(text, line), own.tab);
+            (remove > 0).then(|| Edit::delete(start..start + remove))
         }
-        IndentOp::Reindent => (current != target).then(|| Edit {
-            start,
-            end: start + current.chars().count(),
-            text: Some(target.to_string()),
-        }),
     }
+}
+
+/// The edit that gives `line` the indent `target` (`=`), if it has another
+/// indent now.
+fn reindent_edit(text: &Rope, line: usize, target: &str) -> Option<Edit> {
+    let indent = text.line_to_char(line)..indent_end(text, line);
+    (indent_text(text, line) != target).then(|| Edit::replace(indent, target))
 }
 
 /// Compute the target indent for `line` during `=` reindent.
@@ -373,7 +336,7 @@ fn target_indent_for(
     computed: &BTreeMap<usize, String>,
 ) -> String {
     let rules = own.rules;
-    let cur = line_str(text, line);
+    let cur = line_text(text, line);
     let trimmed = cur.trim_start();
     if rules.comments.c_block
         && trimmed.starts_with('*')
@@ -411,7 +374,7 @@ fn expected_after_prev(
     computed: &BTreeMap<usize, String>,
 ) -> String {
     let mut base = indent_of(text, prev, computed);
-    let prev_str = line_str(text, prev);
+    let prev_str = line_text(text, prev);
     let prev_trim = prev_str.trim_start();
     if rules.comments.c_block
         && prev_trim.starts_with('*')
@@ -438,21 +401,17 @@ fn matching_opener_line(
     let mut need: Vec<char> = leading_closers.iter().rev().copied().collect();
     let floor = line.saturating_sub(MAX_MATCH_SCAN);
     for l in (floor..line).rev() {
-        let code = strip_code(&line_str(text, l), rules);
+        let code = strip_code(&line_text(text, l), rules);
         for c in code.chars().rev() {
-            match c {
-                '}' | ')' | ']' => need.push(c),
-                '{' | '(' | '[' => {
-                    if need.last().copied() == Some(matching_close(c)) {
-                        need.pop();
-                        if need.is_empty() {
-                            return Some(l);
-                        }
-                    } else {
-                        return None;
-                    }
+            if opener(c).is_some() {
+                need.push(c);
+            } else if let Some(close) = closer(c) {
+                if need.pop() != Some(close) {
+                    return None;
                 }
-                _ => {}
+                if need.is_empty() {
+                    return Some(l);
+                }
             }
         }
     }
@@ -462,13 +421,8 @@ fn matching_opener_line(
 /// True if `before` ends with an opening bracket and `after` starts with its
 /// matching closing bracket.
 fn between_matching_brackets(before: &str, after: &str) -> bool {
-    let Some(open) = before.trim_end().chars().last() else {
-        return false;
-    };
-    let Some(close) = after.trim_start().chars().next() else {
-        return false;
-    };
-    matches!((open, close), ('{', '}') | ('(', ')') | ('[', ']'))
+    let close = before.trim_end().chars().last().and_then(closer);
+    close.is_some() && close == after.trim_start().chars().next()
 }
 
 /// True if `line` opens a new indentation level.
@@ -511,49 +465,25 @@ fn net_brackets(code: &str) -> isize {
 fn keyword_opens(trimmed: &str, kind: KeywordBlocks) -> bool {
     let first = first_word(trimmed);
     let last = last_word(trimmed);
+    if last == "end" {
+        // The block closes on the same line.
+        return false;
+    }
     match kind {
         KeywordBlocks::None => false,
         KeywordBlocks::Ruby => {
-            if last == "end" {
-                return false;
-            }
-            last == "do"
-                || trimmed.contains(" do |")
-                || matches!(
-                    first,
-                    "def"
-                        | "class"
-                        | "module"
-                        | "if"
-                        | "unless"
-                        | "while"
-                        | "until"
-                        | "for"
-                        | "case"
-                        | "begin"
-                        | "else"
-                        | "elsif"
-                        | "when"
-                        | "rescue"
-                        | "ensure"
-                )
+            last == "do" || trimmed.contains(" do |") || RUBY_OPENERS.contains(&first)
         }
         KeywordBlocks::Lua => {
-            if last == "end" {
-                return false;
-            }
             matches!(last, "then" | "do" | "else" | "repeat")
                 || first == "function"
                 || trimmed.starts_with("local function")
         }
         KeywordBlocks::Shell => matches!(last, "then" | "do" | "else"),
-        KeywordBlocks::Fish => {
-            last != "end"
-                && matches!(
-                    first,
-                    "function" | "if" | "else" | "for" | "while" | "switch" | "begin" | "case"
-                )
-        }
+        KeywordBlocks::Fish => matches!(
+            first,
+            "function" | "if" | "else" | "for" | "while" | "switch" | "begin" | "case"
+        ),
     }
 }
 
@@ -646,8 +576,7 @@ fn skip_char_literal(chars: &[(usize, char)], i: usize) -> Option<usize> {
 
 /// Remove one indent level from the end of `indent`.
 fn dedent_once(indent: &str, tab: usize) -> String {
-    let remove = dedent_width(indent, tab);
-    indent.chars().skip(remove).collect()
+    indent[dedent_width(indent, tab)..].to_string()
 }
 
 /// How many leading chars `<` removes: one tab, or up to `tab` spaces.
@@ -662,34 +591,20 @@ fn dedent_width(blanks: &str, tab: usize) -> usize {
         .count()
 }
 
-fn matching_close(open: char) -> char {
-    match open {
-        '{' => '}',
-        '(' => ')',
-        '[' => ']',
-        _ => '\0',
-    }
-}
-
 fn indent_of(text: &Rope, line: usize, computed: &BTreeMap<usize, String>) -> String {
     computed
         .get(&line)
         .cloned()
-        .unwrap_or_else(|| leading_blanks(text, line))
+        .unwrap_or_else(|| indent_text(text, line))
 }
 
 fn prev_non_blank(text: &Rope, line: usize) -> Option<usize> {
-    (0..line).rev().find(|&l| !is_blank(text, l))
+    (0..line).rev().find(|&l| !is_blank_line(text, l))
 }
 
-fn is_blank(text: &Rope, line: usize) -> bool {
-    line_str(text, line).trim().is_empty()
-}
-
-fn line_str(text: &Rope, line: usize) -> String {
-    let start = text.line_to_char(line);
-    let end = line_end_char(text, line);
-    text.slice(start..end).to_string()
+/// True if `line` has only white space, of any kind.
+fn is_blank_line(text: &Rope, line: usize) -> bool {
+    line_text(text, line).trim().is_empty()
 }
 
 fn first_word(s: &str) -> &str {

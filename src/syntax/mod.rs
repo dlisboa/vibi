@@ -28,11 +28,14 @@ pub mod objects;
 use std::ops::Range;
 
 use ropey::Rope;
-use tree_sitter::{InputEdit, Parser, Point, Tree};
+use tree_sitter::{
+    InputEdit, Node, Parser, Point, Query, QueryCursor, QueryMatch, StreamingIterator, Tree,
+};
 
 use crate::core::changeset::{ChangeSet, Op};
+use crate::startup;
 pub use highlight::canonical_scope;
-use languages::{MARKDOWN_INLINE, for_id};
+use languages::for_id;
 use layers::Layer;
 pub use layers::MAX_INJECTED_BYTES;
 
@@ -51,7 +54,7 @@ pub struct Syntax {
 impl std::fmt::Debug for Syntax {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Syntax")
-            .field("language", &self.layers[0].config.ids)
+            .field("language", &self.layers[0].config.id())
             .field("layers", &self.layers.len())
             .finish_non_exhaustive()
     }
@@ -77,15 +80,11 @@ impl Syntax {
         }
         let config = for_id(language)?;
         config.query()?;
-        if crate::startup::is_on() {
-            crate::startup::mark(&format!("syntax: {language} grammar and queries loaded"));
-        }
+        startup::mark_with(|| format!("syntax: {language} grammar and queries loaded"));
         let mut parser = Parser::new();
         parser.set_language(&config.language).ok()?;
         let tree = parse_rope(&mut parser, text, None)?;
-        if crate::startup::is_on() {
-            crate::startup::mark(&format!("syntax: {language} text parsed"));
-        }
+        startup::mark_with(|| format!("syntax: {language} text parsed"));
         let mut syntax = Syntax {
             parser,
             child: Parser::new(),
@@ -136,7 +135,7 @@ impl Syntax {
     /// there. `None` if `pos` is in the document's own language.
     pub fn embedded_language(&self, text: &Rope, pos: usize) -> Option<&'static str> {
         let layer = self.layer_at(text, pos);
-        (layer.depth > 0).then(|| layer.config.ids[0])
+        (layer.depth > 0).then(|| layer.config.id())
     }
 
     /// The deepest layer that holds char `pos`. The inline layers of
@@ -144,14 +143,14 @@ impl Syntax {
     fn layer_at(&self, text: &Rope, pos: usize) -> &Layer {
         let byte = text.char_to_byte(pos.min(text.len_chars()));
         (self.layers.iter().rev())
-            .find(|l| l.config.ids[0] != MARKDOWN_INLINE && l.contains(byte))
+            .find(|l| !l.is_markdown_inline() && l.contains(byte))
             .unwrap_or(&self.layers[0])
     }
 
     /// The trees as S-expressions, one line for each layer, for tests.
     pub fn sexp(&self) -> String {
         let lines: Vec<String> = (self.layers.iter())
-            .map(|l| format!("{} {}", l.config.ids[0], l.tree.root_node().to_sexp()))
+            .map(|l| format!("{} {}", l.config.id(), l.tree.root_node().to_sexp()))
             .collect();
         lines.join("\n")
     }
@@ -211,6 +210,30 @@ fn parse_rope(parser: &mut Parser, text: &Rope, old: Option<&Tree>) -> Option<Tr
         &chunk.as_bytes()[byte - start..]
     };
     parser.parse_with_options(&mut read, old, None)
+}
+
+/// Call `each` with every match of `query` in `tree`, the tree of `text`.
+/// With `bytes`, only with the matches that intersect that range.
+fn each_match<'tree>(
+    query: &Query,
+    tree: &'tree Tree,
+    text: &Rope,
+    bytes: Option<Range<usize>>,
+    mut each: impl FnMut(&QueryMatch<'_, 'tree>),
+) {
+    let mut cursor = QueryCursor::new();
+    if let Some(bytes) = bytes {
+        cursor.set_byte_range(bytes);
+    }
+    let node_text = |node: Node| {
+        text.byte_slice(node.byte_range())
+            .chunks()
+            .map(str::as_bytes)
+    };
+    let mut matches = cursor.matches(query, tree.root_node(), node_text);
+    while let Some(m) = matches.next() {
+        each(m);
+    }
 }
 
 /// The tree-sitter edits of `cs`, from the end of the text to the start.

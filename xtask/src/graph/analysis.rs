@@ -165,6 +165,15 @@ impl Project {
         Some((def.file, *item))
     }
 
+    /// The identifiers that use a function or a type, each with the item that
+    /// it names. The name at the definition itself is not a use.
+    pub fn item_uses(&self) -> impl Iterator<Item = (&Ref, ItemId)> {
+        self.refs
+            .iter()
+            .filter(|r| !r.is_def)
+            .filter_map(|r| Some((r, self.target_item(r.def?)?)))
+    }
+
     /// The identifier that starts at a byte of a file.
     pub fn ref_at(&self, file: usize, start: usize) -> Option<&Ref> {
         self.by_start.get(&(file, start)).map(|i| &self.refs[*i])

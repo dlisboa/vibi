@@ -244,7 +244,7 @@ reply ──▶ App::on_reply(kind) ──▶ jump │ quickfix │ popup │ me
 | `<Space>i` | inlay hints (temporary toggle) | flip hint visibility without changing `Options::inlay_hints`; `<Space>i` again or `<Esc>` restores it |
 | `:format`, `:fmt` | formatting | the edits, as one undo step; dropped if the text changed since the request |
 | `gq{motion}`, `gqq`, `gq` in visual mode | range formatting | as above. If the buffer has no server, or the server is not ready or cannot format a range, reflow the lines to `text_width` or 80 (`src/app/lsp_features.rs:format_range`, `src/commands/operators.rs:reflow_range`) |
-| `={motion}`, `==`, `=` in visual mode | range formatting | as `gq`. If the server is not ready or cannot format a range, vibi indents the lines itself, as without a server (`App::reindent`, [syntax.md](syntax.md#indent)) |
+| `={motion}`, `==`, `=` in visual mode | range formatting | as `gq`. If the server is not ready or cannot format a range, vibi indents the lines itself, as without a server (`src/commands/operators.rs:reindent_lines`, [syntax.md](syntax.md#indent)) |
 | `<C-x><C-o>`, or typing | completion | a menu filtered by the typed word |
 | `<C-k>` (insert) | signature help | the active signature on the message line |
 
@@ -311,11 +311,12 @@ state. An explicit `:set inlayhints` or `:set noinlayhints` clears the temporary
 - **Stale replies and refresh:** `src/app/lsp_inlay.rs:on_inlay_hints` drops replies for an older
   document version, an older request id, or when hints were hidden. `workspace/inlayHint/refresh`
   invalidates the cache and triggers an immediate refresh.
-- **Layout and column math:** `src/editor/inlay.rs:line_layout` interleaves real text and virtual
-  hints in one pass. `src/ui/editor_view.rs`, `src/editor/view.rs` and `src/app/mouse.rs` all use
-  `visual_col_at`, `visual_line_width`, `visual_spans` and `char_col_at_visual` so cursors,
-  syntax colors, selections, search highlights, horizontal scrolling, soft-wrap and mouse clicks
-  stay aligned with real text. Hints use `Theme::inlay_hint` (`ui.virtual.inlay-hint`).
+- **Layout and column math:** `VisualLine` (`src/editor/inlay.rs`) is one line with the hints that
+  are shown now. `VisualLine::pieces` interleaves real text and virtual hints in one pass.
+  `src/ui/editor_view.rs`, `src/editor/view.rs` and `src/app/mouse.rs` all use its methods `col_of`,
+  `width`, `spans` and `char_at`, so cursors, syntax colors, selections, search highlights,
+  horizontal scrolling, soft-wrap and mouse clicks stay aligned with real text. Hints use
+  `Theme::inlay_hint` (`ui.virtual.inlay-hint`).
 
 ### A real server
 

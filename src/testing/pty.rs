@@ -39,6 +39,17 @@ struct WinSize {
     ypixel: u16,
 }
 
+impl WinSize {
+    fn new(cols: u16, rows: u16) -> Self {
+        Self {
+            rows,
+            cols,
+            xpixel: 0,
+            ypixel: 0,
+        }
+    }
+}
+
 unsafe extern "C" {
     fn openpty(
         master: *mut c_int,
@@ -148,12 +159,7 @@ impl Pty {
     ///
     /// Returns the OS error if the call fails.
     pub fn resize(&mut self, cols: u16, rows: u16) -> io::Result<()> {
-        let win = WinSize {
-            rows,
-            cols,
-            xpixel: 0,
-            ypixel: 0,
-        };
+        let win = WinSize::new(cols, rows);
         // SAFETY: TIOCSWINSZ reads one `struct winsize` from the pointer,
         // which is valid for the call.
         let ret = unsafe { ioctl(self.master.as_raw_fd(), TIOCSWINSZ, &raw const win) };
@@ -194,12 +200,7 @@ impl Drop for Pty {
 /// Open a pty pair of `size` (columns, rows). Return (master, slave).
 fn open_pty(size: (u16, u16)) -> io::Result<(File, File)> {
     let (mut master_fd, mut slave_fd) = (0, 0);
-    let win = WinSize {
-        rows: size.1,
-        cols: size.0,
-        xpixel: 0,
-        ypixel: 0,
-    };
+    let win = WinSize::new(size.0, size.1);
     // SAFETY: the pointers are valid for the call. openpty writes two
     // file descriptors and reads `win`. A null name and termios are
     // allowed.

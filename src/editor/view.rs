@@ -4,14 +4,10 @@
 //! The view area includes the status line in its last row. Phase 2 adds
 //! more views (splits). Several views can show the same document.
 
-use ropey::Rope;
-
 use super::document::{DocId, Document};
-use super::inlay::{hints_on_line, visual_col_at};
-use super::lsp_state::InlayHint;
 use crate::config::options::{GutterKind, Options};
 use crate::core::cursor::Cursors;
-use crate::core::position::last_line;
+use crate::core::position::{last_line, visible_line};
 use crate::core::rect::Rect;
 
 /// A unique id for a view.
@@ -91,66 +87,22 @@ impl View {
             .fold(0u16, u16::saturating_add)
     }
 
-    /// The width of the gutter using default gutter layout and `number`.
-    pub fn gutter_width(doc: &Document, number: bool) -> u16 {
-        let signs = u16::from(!doc.diagnostics.is_empty() || doc.sign_column);
-        if !number {
-            return signs;
-        }
-        let digits = (last_line(&doc.text) + 1).to_string().len().max(3);
-        u16::try_from(digits + 1).unwrap_or(u16::MAX) + signs
-    }
-
-    /// Scroll so that the primary cursor is visible, with `scrolloff`
-    /// lines above and below it where the file allows.
-    pub fn scroll_to_cursor(
-        &mut self,
-        text: &Rope,
-        scrolloff: usize,
-        tab_width: usize,
-        gutter: u16,
-    ) {
-        self.scroll_to_cursor_opts(text, scrolloff, tab_width, gutter, false);
-    }
-
-    /// Scroll so that the primary cursor is visible, respecting `soft_wrap`.
-    pub fn scroll_to_cursor_opts(
-        &mut self,
-        text: &Rope,
-        scrolloff: usize,
-        tab_width: usize,
-        gutter: u16,
-        soft_wrap: bool,
-    ) {
-        self.scroll_to_cursor_inlay(text, &[], scrolloff, tab_width, gutter, soft_wrap);
-    }
-
-    /// Scroll so that the primary cursor is visible, accounting for active
-    /// inline inlay `hints` and `soft_wrap`.
-    pub fn scroll_to_cursor_inlay(
-        &mut self,
-        text: &Rope,
-        hints: &[InlayHint],
-        scrolloff: usize,
-        tab_width: usize,
-        gutter: u16,
-        soft_wrap: bool,
-    ) {
+    /// Scroll so that the primary cursor is visible, with `scrolloff` lines
+    /// above and below it where the file allows. `doc` is the document of
+    /// this view. With `show_hints`, its inlay hints move the cursor column.
+    pub fn scroll_to_cursor(&mut self, doc: &Document, opts: &Options, show_hints: bool) {
+        let text = &doc.text;
         let area = self.text_area();
         let pos = self.cursors.primary().pos.min(text.len_chars());
-        let line = text.char_to_line(pos).min(last_line(text));
-        self.scroll_vertical(line, usize::from(area.h), scrolloff, last_line(text));
-        if soft_wrap {
+        let line = visible_line(text, pos);
+        self.scroll_vertical(line, usize::from(area.h), opts.scrolloff, last_line(text));
+        if opts.soft_wrap {
             self.left_col = 0;
         } else {
-            let line_hints = hints_on_line(text, line, hints);
-            let col = visual_col_at(
-                text,
-                line,
-                pos - text.line_to_char(line),
-                line_hints,
-                tab_width,
-            );
+            let col = doc
+                .visual_line(line, opts, show_hints)
+                .col_of(pos - text.line_to_char(line));
+            let gutter = Self::gutter_width_for(doc, opts);
             self.scroll_horizontal(col, usize::from(area.w.saturating_sub(gutter)));
         }
     }
@@ -159,7 +111,7 @@ impl View {
         if height == 0 {
             return;
         }
-        let so = scrolloff.min((height - 1) / 2);
+        let so = limit_scrolloff(scrolloff, height);
         if line < self.top_line + so {
             self.top_line = line.saturating_sub(so);
         } else if line + so >= self.top_line + height {
@@ -178,4 +130,9 @@ impl View {
             self.left_col = col + 1 - width;
         }
     }
+}
+
+/// `scrolloff` for a view of `height` rows: never more than half of them.
+pub fn limit_scrolloff(scrolloff: usize, height: usize) -> usize {
+    scrolloff.min(height.saturating_sub(1) / 2)
 }

@@ -1,7 +1,8 @@
 # Syntax highlighting
 
-Code: `src/syntax/mod.rs` (`Syntax`), `src/syntax/languages.rs` (the grammars), `src/ui/editor_view.rs`
-(`syntax_styles`, `draw_syntax`). Decision: ADR [0009](adr/0009-tree-sitter.md).
+Code: `src/syntax/mod.rs` (`Syntax`), `src/syntax/languages.rs` (the grammars), `src/ui/highlight.rs`
+(the style of each scope), `src/ui/editor_view.rs` (`syntax_styles`, `draw_syntax`). Decision: ADR
+[0009](adr/0009-tree-sitter.md).
 
 ```text
 Document::open ──▶ detect(rules, path, first line) ──▶ Document::set_language(id)
@@ -128,7 +129,7 @@ default of the language (`Options::language_indent`), for all parts of the file.
 The syntax text objects and `]f` search the object queries of all layers. `<C-9>` takes the
 smallest larger node of all layers, so it grows through the script and then into the page.
 
-The picker preview has no document. `load_preview` calls `detect` with the same rules
+The picker preview has no document. `CachedFile::load` calls `detect` with the same rules
 (`Config::filetypes`), so the preview and the buffer agree.
 
 vibi sets the language when a file opens (also a new file and `:e` on the current file), and when
@@ -174,8 +175,8 @@ with the name `x` if the line is blank, and parses the copy from the old tree. I
 layer at the cursor. The document does not change. If the answer is column 0 and no multi-line
 statement ends there, vibi uses the bracket rules: the text can be an indented fragment.
 
-To add a language, write its query, add it to `languages::indent_source` and add a test to
-`tests/syntax_indent.rs`.
+To add a language, write its query, add it as `indents` to the entry of the language in
+`languages::LANGUAGES` and add a test to `tests/syntax_indent.rs`.
 
 ## Set the filetype
 
@@ -218,9 +219,10 @@ that an inner node (an escape in a string) is painted
 over its parent; for equal spans, the earlier pattern last, because the first pattern in a query
 file wins.
 
-`editor_view` maps each span's scope to a style with `Theme::get` (with parent fallback,
-`function.method` → `function`) and paints the foreground before the cursor line, selection and
-search layers. A span that crosses lines is clipped to each line.
+`ui::highlight::styled_ranges` maps each span's scope to a style with `Theme::get` (with parent
+fallback, `function.method` → `function`). `editor_view` paints the foreground before the cursor
+line, selection and search layers. A span that crosses lines is clipped to each line. The picker
+preview and the code blocks of Markdown popups read the style of one char with `style_at`.
 
 ## Pictures
 

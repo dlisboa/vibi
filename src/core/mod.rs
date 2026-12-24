@@ -2,11 +2,13 @@
 //! the rest of vibi. See `docs/text-model.md` and `docs/rope.md`.
 
 pub mod autopair;
+pub mod bracket;
 pub mod case;
 pub mod changeset;
 pub mod chars;
 pub mod comment;
 pub mod cursor;
+pub mod cycle;
 pub mod editorconfig;
 pub mod grapheme;
 pub mod grid;
@@ -14,6 +16,7 @@ pub mod history;
 pub mod indent;
 pub mod line_ending;
 pub mod motion;
+pub mod op_range;
 pub mod position;
 pub mod rect;
 pub mod reflow;

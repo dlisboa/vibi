@@ -16,11 +16,20 @@
 //!
 //! A pair or a quote that does not contain the cursor is searched forward
 //! on the line, as Vim 9 does: `ci(` on `|foo(bar)` changes `bar`.
+//!
+//! `word_at` is not an object of `select`. It gives the word that `*` and
+//! `<C-n>` search for.
+
+use std::ops::Range;
 
 use ropey::Rope;
 
-use crate::core::chars::{CharClass, char_class};
-use crate::core::position::{last_line, line_end_char, line_len_no_eol};
+use crate::core::bracket::{find_close, find_open};
+use crate::core::chars::{CharClass, char_class, is_word, run_end, run_start};
+use crate::core::op_range::OpRange;
+use crate::core::position::{
+    indent_end, last_line, line_bounds, line_end_char, line_len_no_eol, visible_line,
+};
 
 /// A kind of text object.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,17 +84,6 @@ impl SyntaxObject {
     }
 }
 
-/// The range of a text object.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ObjectRange {
-    /// The first char.
-    pub start: usize,
-    /// The char after the last char.
-    pub end: usize,
-    /// True for whole lines (paragraphs).
-    pub linewise: bool,
-}
-
 impl TextObject {
     /// A one-line description, for which-key and the reference docs.
     pub fn doc(self) -> &'static str {
@@ -110,6 +108,28 @@ impl TextObject {
     }
 }
 
+/// The word (letters, digits, `_`) at `pos`, or the first word after `pos` on
+/// the line.
+pub fn word_at(text: &Rope, pos: usize) -> Option<Range<usize>> {
+    let line = text.char_to_line(pos.min(text.len_chars()));
+    let in_word = (pos..line_end_char(text, line)).find(|&i| is_word(text.char(i)))?;
+    Some(word_start(text, in_word)..word_end(text, in_word))
+}
+
+/// The start of the word that holds `pos` or ends at `pos`. If there is no
+/// such word, `pos`.
+pub fn word_start(text: &Rope, pos: usize) -> usize {
+    let pos = pos.min(text.len_chars());
+    let before = text.chars_at(pos).reversed();
+    pos - before.take_while(|&c| is_word(c)).count()
+}
+
+/// The end of the word that holds `pos`. If there is no such word, `pos`.
+pub fn word_end(text: &Rope, pos: usize) -> usize {
+    let pos = pos.min(text.len_chars());
+    pos + text.chars_at(pos).take_while(|&c| is_word(c)).count()
+}
+
 /// The range of `obj` at `pos`. `count` selects more words, sentences or
 /// paragraphs, or an outer pair or tag.
 pub fn select(
@@ -118,7 +138,7 @@ pub fn select(
     obj: TextObject,
     inner: bool,
     count: usize,
-) -> Option<ObjectRange> {
+) -> Option<OpRange> {
     if text.len_chars() == 0 {
         return None;
     }
@@ -133,35 +153,17 @@ pub fn select(
         TextObject::Tag => tag(text, pos, inner, count)?,
         TextObject::Syntax(_) => return None,
     };
-    (start < end || inner).then_some(ObjectRange {
-        start,
-        end,
-        linewise: false,
-    })
-}
-
-/// The class of the char at `pos`, with line breaks as blanks.
-fn class_at(text: &Rope, pos: usize, big: bool) -> CharClass {
-    char_class(text.char(pos), big)
+    (start < end || inner).then_some(OpRange::chars(start, end))
 }
 
 /// The run of chars of the same class as `pos`, inside its line.
 fn run(text: &Rope, pos: usize, big: bool) -> (usize, usize) {
-    let line = text.char_to_line(pos);
-    let (line_start, line_end) = (text.line_to_char(line), line_end_char(text, line));
-    if pos >= line_end {
+    let line = line_bounds(text, text.char_to_line(pos));
+    if pos >= line.end {
         return (pos, pos);
     }
-    let class = class_at(text, pos, big);
-    let mut start = pos;
-    while start > line_start && class_at(text, start - 1, big) == class {
-        start -= 1;
-    }
-    let mut end = pos + 1;
-    while end < line_end && class_at(text, end, big) == class {
-        end += 1;
-    }
-    (start, end)
+    let start = run_start(text, pos, line.start, big);
+    (start, run_end(text, pos, line.end, big))
 }
 
 fn is_space_at(text: &Rope, pos: usize) -> bool {
@@ -235,10 +237,10 @@ fn sentence(text: &Rope, pos: usize, inner: bool) -> (usize, usize) {
 }
 
 /// `ip`, `ap`: whole lines.
-fn paragraph(text: &Rope, pos: usize, inner: bool, count: usize) -> ObjectRange {
+fn paragraph(text: &Rope, pos: usize, inner: bool, count: usize) -> OpRange {
     let last = last_line(text);
     let blank = |line: usize| line_len_no_eol(text, line) == 0;
-    let line = text.char_to_line(pos).min(last);
+    let line = visible_line(text, pos);
     let mut first = line;
     while first > 0 && blank(first - 1) == blank(line) {
         first -= 1;
@@ -256,17 +258,7 @@ fn paragraph(text: &Rope, pos: usize, inner: bool, count: usize) -> ObjectRange 
             end_line += 1;
         }
     }
-    let start = text.line_to_char(first);
-    let end = if end_line + 1 < text.len_lines() {
-        text.line_to_char(end_line + 1)
-    } else {
-        text.len_chars()
-    };
-    ObjectRange {
-        start,
-        end,
-        linewise: true,
-    }
+    OpRange::whole_lines(text, first, end_line)
 }
 
 /// A bracket pair around `pos` (the `count`-th level), or the first pair
@@ -291,10 +283,7 @@ fn pair(
     }
     let close_line = text.char_to_line(c);
     let close_line_start = text.line_to_char(close_line);
-    let only_blanks = text
-        .slice(close_line_start..c)
-        .chars()
-        .all(|ch| ch == ' ' || ch == '\t');
+    let only_blanks = indent_end(text, close_line) >= c;
     if close_line > text.char_to_line(o) && only_blanks && close_line_start >= start {
         end = close_line_start;
     }
@@ -309,54 +298,16 @@ fn enclosing_pair(
     close: char,
     count: usize,
 ) -> Option<(usize, usize)> {
-    let mut from = pos;
-    let mut found = None;
-    for _ in 0..count {
-        let o = if text.char(from) == open && found.is_none() {
-            from
-        } else {
-            find_open(text, from, open, close)?
-        };
-        let c = find_close(text, o, open, close)?;
-        found = Some((o, c));
-        from = o;
+    let mut o = if text.char(pos) == open {
+        pos
+    } else {
+        find_open(text, pos, open, close)?
+    };
+    for _ in 1..count {
+        o = find_open(text, o, open, close)?;
     }
-    found
-}
-
-/// The unmatched `open` before `pos`.
-fn find_open(text: &Rope, pos: usize, open: char, close: char) -> Option<usize> {
-    let mut depth = 0usize;
-    let mut i = pos;
-    if text.char(i) == close {
-        depth = 0;
-    }
-    while i > 0 {
-        i -= 1;
-        match text.char(i) {
-            c if c == close => depth += 1,
-            c if c == open && depth == 0 => return Some(i),
-            c if c == open => depth -= 1,
-            _ => {}
-        }
-    }
-    None
-}
-
-/// The `close` that matches the `open` at `o`.
-fn find_close(text: &Rope, o: usize, open: char, close: char) -> Option<usize> {
-    let mut depth = 0usize;
-    for (i, c) in text.chars_at(o + 1).enumerate() {
-        if c == open {
-            depth += 1;
-        } else if c == close {
-            if depth == 0 {
-                return Some(o + 1 + i);
-            }
-            depth -= 1;
-        }
-    }
-    None
+    // If a pair on the way out has no close, no pair around it has one.
+    Some((o, find_close(text, o, open, close)?))
 }
 
 /// The first `open` after `pos` on its line, and its match.
@@ -370,36 +321,26 @@ fn pair_ahead(text: &Rope, pos: usize, open: char, close: char) -> Option<(usize
 /// (`\"`) skipped. Inner: between the quotes. Around: with the quotes and
 /// the trailing white space (or the leading white space if none follows).
 fn quote(text: &Rope, pos: usize, q: char, inner: bool) -> Option<(usize, usize)> {
-    let line = text.char_to_line(pos);
-    let (line_start, line_end) = (text.line_to_char(line), line_end_char(text, line));
-    let quotes: Vec<usize> = (line_start..line_end)
-        .filter(|&i| text.char(i) == q && (i == line_start || text.char(i - 1) != '\\'))
+    let line = line_bounds(text, text.char_to_line(pos));
+    let quotes: Vec<usize> = line
+        .clone()
+        .filter(|&i| text.char(i) == q && (i == line.start || text.char(i - 1) != '\\'))
         .collect();
-    let (o, c) = quotes
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|&[o, c]| (o, c))
-        .find(|&(o, c)| o <= pos && pos <= c)
-        .or_else(|| {
-            quotes
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|&[o, c]| (o, c))
-                .find(|&(o, _)| o > pos)
-        })?;
+    // The first pair that does not end before `pos`: it holds `pos`, or it
+    // is the next one.
+    let (pairs, _) = quotes.as_chunks::<2>();
+    let &[o, c] = pairs.iter().find(|&&[_, c]| pos <= c)?;
     if inner {
         return Some((o + 1, c));
     }
     let mut end = c + 1;
     let mut start = o;
-    if end < line_end && is_space_at(text, end) {
-        while end < line_end && is_space_at(text, end) {
+    if end < line.end && is_space_at(text, end) {
+        while end < line.end && is_space_at(text, end) {
             end += 1;
         }
     } else {
-        while start > line_start && is_space_at(text, start - 1) {
+        while start > line.start && is_space_at(text, start - 1) {
             start -= 1;
         }
     }
@@ -471,4 +412,30 @@ fn scan_tags(text: &Rope) -> Vec<Tag> {
         }
     }
     tags
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn word_at_takes_the_word_at_or_after_the_position() {
+        let text = Rope::from_str("a_1 (日本)\nx");
+        assert_eq!(word_at(&text, 1), Some(0..3));
+        assert_eq!(word_at(&text, 3), Some(5..7), "the next word");
+        assert_eq!(word_at(&text, 7), None, "not the word on the next line");
+        assert_eq!(word_at(&text, 9), Some(9..10));
+        assert_eq!(word_at(&text, 10), None, "the end of the text");
+        assert_eq!(word_at(&Rope::new(), 0), None);
+    }
+
+    #[test]
+    fn a_word_starts_before_a_position_at_its_end() {
+        let text = Rope::from_str("let foo = 1");
+        assert_eq!(word_start(&text, 7), 4);
+        assert_eq!(word_end(&text, 7), 7);
+        assert_eq!(word_end(&text, 5), 7);
+        assert_eq!((word_start(&text, 8), word_end(&text, 8)), (8, 8));
+        assert_eq!((word_start(&text, 99), word_end(&text, 99)), (10, 11));
+    }
 }

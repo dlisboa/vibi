@@ -23,7 +23,7 @@ use vibi::testing::pty::Pty;
 use vibi::testing::svg::{SvgColors, surface_to_svg};
 use vibi::testing::vt::Screen;
 
-use crate::{cargo, root};
+use crate::{build_release, root};
 
 const QUIET: Duration = Duration::from_millis(200);
 
@@ -36,8 +36,8 @@ pub fn run(args: &[String]) -> Result<(), String> {
         Some("--out") => PathBuf::from(args.get(2).ok_or("--out needs a directory")?),
         _ => root().join("target/shots"),
     };
-    build_release()?;
-    for picture in run_script(Path::new(script), &out)? {
+    let binary = build_release()?;
+    for picture in run_script(&binary, Path::new(script), &out)? {
         println!("wrote {}", picture.display());
     }
     Ok(())
@@ -45,7 +45,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
 
 /// `cargo xtask gallery`: run each `shots/*.keys` into `docs/screenshots/`.
 pub fn gallery() -> Result<(), String> {
-    build_release()?;
+    let binary = build_release()?;
     let out = root().join("docs/screenshots");
     let mut scripts: Vec<PathBuf> = fs::read_dir(root().join("shots"))
         .map_err(|e| e.to_string())?
@@ -56,13 +56,9 @@ pub fn gallery() -> Result<(), String> {
     scripts.sort();
     let mut pictures = Vec::new();
     for script in scripts {
-        pictures.extend(run_script(&script, &out)?);
+        pictures.extend(run_script(&binary, &script, &out)?);
     }
     write_gallery_readme(&out, &pictures)
-}
-
-fn build_release() -> Result<(), String> {
-    cargo(&["build", "--release", "--quiet", "-p", "vibi"])
 }
 
 /// The header line of a script: `# size WxH file=PATH bg=RRGGBB`.
@@ -111,23 +107,19 @@ fn svg_colors(bg: (u8, u8, u8)) -> SvgColors {
     SvgColors { fg, bg }
 }
 
-/// Run one script. Return the PNG paths.
-fn run_script(script: &Path, out: &Path) -> Result<Vec<PathBuf>, String> {
+/// Run one script with the vibi at `binary`. Return the PNG paths.
+fn run_script(binary: &Path, script: &Path, out: &Path) -> Result<Vec<PathBuf>, String> {
     let text = fs::read_to_string(script).map_err(|e| format!("{}: {e}", script.display()))?;
     let mut lines = text.lines();
     let header = parse_header(lines.next().unwrap_or(""))?;
     let size = header.size;
-    let binary = root().join("target/release/vibi");
     let args: Vec<&str> = header.file.iter().map(String::as_str).collect();
     let (r, g, b) = header.bg;
     let bg = format!("{r:02x}{g:02x}{b:02x}");
     let env = [("VIBI_BACKGROUND", bg.as_str()), ("COLORTERM", "truecolor")];
-    let mut pty = Pty::spawn(&binary, &args, size, &env).map_err(|e| e.to_string())?;
+    let mut pty = Pty::spawn(binary, &args, size, &env).map_err(|e| e.to_string())?;
     let mut screen = Screen::new(size.0, size.1);
-    screen.feed(
-        &pty.read_until_quiet(Duration::from_millis(500))
-            .map_err(|e| e.to_string())?,
-    );
+    show_output(&mut pty, &mut screen, Duration::from_millis(500))?;
     fs::create_dir_all(out).map_err(|e| e.to_string())?;
     let mut pictures = Vec::new();
     for line in lines
@@ -140,13 +132,20 @@ fn run_script(script: &Path, out: &Path) -> Result<Vec<PathBuf>, String> {
             std::thread::sleep(Duration::from_millis(
                 ms.trim().parse().map_err(|_| "bad @sleep")?,
             ));
-            screen.feed(&pty.read_until_quiet(QUIET).map_err(|e| e.to_string())?);
+            show_output(&mut pty, &mut screen, QUIET)?;
         } else {
             pty.write_keys(line).map_err(|e| format!("{line}: {e}"))?;
-            screen.feed(&pty.read_until_quiet(QUIET).map_err(|e| e.to_string())?);
+            show_output(&mut pty, &mut screen, QUIET)?;
         }
     }
     Ok(pictures)
+}
+
+/// Draw what vibi writes on `screen`, until vibi is quiet for `quiet`.
+fn show_output(pty: &mut Pty, screen: &mut Screen, quiet: Duration) -> Result<(), String> {
+    let bytes = pty.read_until_quiet(quiet).map_err(|e| e.to_string())?;
+    screen.feed(&bytes);
+    Ok(())
 }
 
 /// Write `name.svg` and `name.png`. Return the PNG path.

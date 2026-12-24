@@ -15,6 +15,7 @@
 use ropey::Rope;
 
 use super::json::Json;
+use crate::core::position::line_len_no_eol;
 use crate::obj;
 
 /// The unit of the `character` field.
@@ -56,11 +57,10 @@ pub fn from_lsp(text: &Rope, line: usize, character: usize, enc: Encoding) -> us
         return text.len_chars();
     }
     let start = text.line_to_char(line);
-    let content = text.line(line);
-    let len = content.len_chars() - usize::from(content.chars().last() == Some('\n'));
+    let len = line_len_no_eol(text, line);
     let offset = match enc {
         Encoding::Utf32 => character.min(len),
-        Encoding::Utf16 => utf16_to_chars(content.chars().take(len), character),
+        Encoding::Utf16 => utf16_to_chars(text.line(line).chars().take(len), character),
     };
     start + offset
 }

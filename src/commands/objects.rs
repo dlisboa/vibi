@@ -4,7 +4,8 @@
 
 use crate::command;
 use crate::core::cursor::Cursor;
-use crate::core::textobject::{ObjectRange, SyntaxObject, TextObject, select};
+use crate::core::op_range::OpRange;
+use crate::core::textobject::{SyntaxObject, TextObject, select};
 use crate::editor::Editor;
 use crate::editor::document::Document;
 use crate::syntax::objects;
@@ -49,16 +50,12 @@ pub fn select_object(
     obj: TextObject,
     inner: bool,
     count: usize,
-) -> Option<ObjectRange> {
+) -> Option<OpRange> {
     let TextObject::Syntax(kind) = obj else {
         return select(&doc.text, pos, obj, inner, count);
     };
     let (start, end) = objects::select(doc.syntax.as_ref()?, &doc.text, pos, kind, inner)?;
-    Some(ObjectRange {
-        start,
-        end,
-        linewise: false,
-    })
+    Some(OpRange::chars(start, end))
 }
 
 /// Move `count` times to the next or previous start of `object`.

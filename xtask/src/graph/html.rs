@@ -10,12 +10,8 @@
 //! Each page is one file and needs no network. The layout and the metrics are
 //! embedded as JSON.
 
-use std::fmt::Write;
-
 use super::json::quote;
-use super::layout::Placed;
-use super::model::{Graph, Metrics};
-use super::svg::Style;
+use super::svg::{Drawn, escape};
 
 /// The guide, with `__DATA__` and `__COMMIT__` to fill.
 const GUIDE: &str = include_str!("explainer.html");
@@ -33,22 +29,6 @@ fn about(key: &str) -> &'static str {
     }
 }
 
-/// One graph, laid out and measured.
-pub struct Drawn {
-    /// `modules`, `types` or `functions`.
-    pub key: &'static str,
-    /// The graph.
-    pub graph: Graph,
-    /// The metrics of the graph.
-    pub metrics: Metrics,
-    /// The positions and bubbles.
-    pub placed: Placed,
-    /// The radius of each node.
-    pub visual: Vec<f64>,
-    /// How the graph is drawn.
-    pub style: Style,
-}
-
 /// Build all pages as `(file name, content)`. `tops` are the names of the
 /// colors. `commit` says which version of the code the pages show.
 pub fn pages(drawn: &[Drawn], tops: &[String], commit: &str) -> Vec<(String, String)> {
@@ -58,7 +38,7 @@ pub fn pages(drawn: &[Drawn], tops: &[String], commit: &str) -> Vec<(String, Str
         // `__DATA__` goes last. The data holds text from the code, which could
         // hold any other marker.
         let page = VIEWER
-            .replace("__TITLE__", &escape_html(&d.graph.title))
+            .replace("__TITLE__", &escape(&d.graph.title))
             .replace("__ABOUT__", about(d.key))
             .replace("/*__JS__*/", &safe_for_script(VIEWER_JS))
             .replace("__DATA__", &data);
@@ -78,16 +58,13 @@ fn guide(drawn: &[Drawn], commit: &str) -> String {
     let parts: Vec<String> = drawn
         .iter()
         .map(|d| {
-            let mut order: Vec<usize> = (0..d.graph.nodes.len()).collect();
-            order.sort_by(|a, b| d.metrics.blast[*b].cmp(&d.metrics.blast[*a]).then(a.cmp(b)));
-            let top: Vec<String> = order
-                .iter()
-                .take(3)
+            let widest = d.metrics.widest(3).into_iter();
+            let top: Vec<String> = widest
                 .map(|i| {
                     format!(
                         "{{\"l\":{},\"b\":{}}}",
-                        quote(&d.graph.nodes[*i].label),
-                        d.metrics.blast[*i]
+                        quote(&d.graph.nodes[i].label),
+                        d.metrics.blast[i]
                     )
                 })
                 .collect();
@@ -102,17 +79,44 @@ fn guide(drawn: &[Drawn], commit: &str) -> String {
         .collect();
     let data = safe_for_script(&format!("{{{}}}", parts.join(",")));
     GUIDE
-        .replace("__COMMIT__", &escape_html(commit))
+        .replace("__COMMIT__", &escape(commit))
         .replace("__DATA__", &data)
 }
 
 fn graph_json(d: &Drawn, tops: &[String], commit: &str) -> String {
     let (group_of, first) = d.graph.group_indices();
+    let edges: Vec<String> = d
+        .graph
+        .edges
+        .iter()
+        .map(|e| format!("[{},{},{},{}]", e.from, e.to, e.weight, e.kinds_json()))
+        .collect();
+    let tops: Vec<String> = tops.iter().map(|t| quote(t)).collect();
+    format!(
+        "{{\"key\":{},\"commit\":{},\"title\":{},\"subtitle\":{},\"size\":[{:.1},{:.1}],\"font\":{},\"showSub\":{},\"tops\":[{}],\"groups\":[{}],\"nodes\":[{}],\"edges\":[{}]}}",
+        quote(d.key),
+        quote(commit),
+        quote(&d.graph.title),
+        quote(&d.graph.subtitle),
+        d.placed.size.0,
+        d.placed.size.1,
+        d.style.font,
+        d.style.show_sub,
+        tops.join(","),
+        groups_json(d, &group_of, &first).join(","),
+        nodes_json(d, &group_of).join(","),
+        edges.join(","),
+    )
+}
+
+/// One object for each group: its name, color, bubble and number of nodes.
+/// `first` is the first node of each group.
+fn groups_json(d: &Drawn, group_of: &[usize], first: &[usize]) -> Vec<String> {
     let mut members = vec![0usize; first.len()];
-    for g in &group_of {
+    for g in group_of {
         members[*g] += 1;
     }
-    let groups: Vec<String> = first
+    first
         .iter()
         .enumerate()
         .map(|(g, node)| {
@@ -126,70 +130,39 @@ fn graph_json(d: &Drawn, tops: &[String], commit: &str) -> String {
                 members[g]
             )
         })
-        .collect();
-    let mut nodes = String::new();
-    for (i, node) in d.graph.nodes.iter().enumerate() {
-        if i > 0 {
-            nodes.push(',');
-        }
-        let (x, y) = d.placed.pos[i];
-        let _ = write!(
-            nodes,
-            "{{\"l\":{},\"s\":{},\"g\":{},\"d\":{},\"c\":{},\"x\":{x:.1},\"y\":{y:.1},\"r\":{:.1},\"fi\":{},\"fo\":{},\"b\":{},\"cl\":{:.4},\"lab\":{}}}",
-            quote(&node.label),
-            quote(&node.sub),
-            group_of[i],
-            quote(&node.detail),
-            node.color,
-            d.visual[i],
-            d.metrics.fan_in[i],
-            d.metrics.fan_out[i],
-            d.metrics.blast[i],
-            d.metrics.closeness[i],
-            u8::from(d.metrics.fan_in[i] >= d.style.label_min_fan_in),
-        );
-    }
-    let edges: Vec<String> = d
-        .graph
-        .edges
-        .iter()
-        .map(|e| {
-            let kinds: Vec<String> = e
-                .kinds
-                .iter()
-                .map(|(k, n)| format!("{}:{n}", quote(k)))
-                .collect();
-            format!("[{},{},{},{{{}}}]", e.from, e.to, e.weight, kinds.join(","))
-        })
-        .collect();
-    let tops: Vec<String> = tops.iter().map(|t| quote(t)).collect();
-    format!(
-        "{{\"key\":{},\"commit\":{},\"title\":{},\"subtitle\":{},\"size\":[{:.1},{:.1}],\"font\":{},\"showSub\":{},\"tops\":[{}],\"groups\":[{}],\"nodes\":[{nodes}],\"edges\":[{}]}}",
-        quote(d.key),
-        quote(commit),
-        quote(&d.graph.title),
-        quote(&d.graph.subtitle),
-        d.placed.size.0,
-        d.placed.size.1,
-        d.style.font,
-        d.style.show_sub,
-        tops.join(","),
-        groups.join(","),
-        edges.join(","),
-    )
+        .collect()
 }
 
-fn escape_html(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
+/// One object for each node: its texts, group, place, radius and metrics.
+fn nodes_json(d: &Drawn, group_of: &[usize]) -> Vec<String> {
+    let nodes = d.graph.nodes.iter().enumerate();
+    nodes
+        .map(|(i, node)| {
+            let (x, y) = d.placed.pos[i];
+            format!(
+                "{{\"l\":{},\"s\":{},\"g\":{},\"d\":{},\"c\":{},\"x\":{x:.1},\"y\":{y:.1},\"r\":{:.1},\"fi\":{},\"fo\":{},\"b\":{},\"cl\":{:.4},\"lab\":{}}}",
+                quote(&node.label),
+                quote(&node.sub),
+                group_of[i],
+                quote(&node.detail),
+                node.color,
+                d.visual[i],
+                d.metrics.fan_in[i],
+                d.metrics.fan_out[i],
+                d.metrics.blast[i],
+                d.metrics.closeness[i],
+                u8::from(d.style.shows_label(d.metrics.fan_in[i])),
+            )
+        })
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::graph::json::{self, Value};
-    use crate::graph::model::{EdgeSet, Node};
+    use crate::graph::model::{EdgeSet, Graph, Node};
+    use crate::graph::svg::Style;
 
     fn drawn() -> Drawn {
         let node = |label: &str, group: &str| Node {

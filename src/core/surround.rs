@@ -19,6 +19,7 @@ use std::ops::Range;
 
 use ropey::Rope;
 
+use crate::core::chars::is_blank;
 use crate::core::textobject::{TextObject, select};
 
 /// The delimiters around a text: the char ranges of the open and the close
@@ -94,11 +95,10 @@ pub fn find_delimiters(text: &Rope, pos: usize, c: char) -> Option<Delimiters> {
 
 /// Grow the delimiters over the blanks (not line breaks) inside them.
 fn take_inner_spaces(text: &Rope, found: &mut Delimiters) {
-    let blank = |i: usize| matches!(text.char(i), ' ' | '\t');
-    while found.open.end < found.close.start && blank(found.open.end) {
+    while found.open.end < found.close.start && is_blank(text.char(found.open.end)) {
         found.open.end += 1;
     }
-    while found.close.start > found.open.end && blank(found.close.start - 1) {
+    while found.close.start > found.open.end && is_blank(text.char(found.close.start - 1)) {
         found.close.start -= 1;
     }
 }

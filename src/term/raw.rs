@@ -63,6 +63,27 @@ fn restore_sequence() -> String {
     .concat()
 }
 
+/// Enter the alternate screen, and turn on bracketed paste and the reports
+/// that vibi reads: keys, focus and color scheme. `restore_terminal` undoes
+/// this.
+///
+/// # Errors
+///
+/// Returns the error of the write.
+pub fn enter_screen() -> io::Result<()> {
+    let sequence = [
+        escape::ENTER_ALT_SCREEN,
+        escape::ENABLE_BRACKETED_PASTE,
+        escape::ENABLE_KEY_REPORTING,
+        escape::ENABLE_FOCUS_EVENTS,
+        escape::ENABLE_SCHEME_EVENTS,
+    ]
+    .concat();
+    let mut out = io::stdout();
+    out.write_all(sequence.as_bytes())?;
+    out.flush()
+}
+
 /// Restore the screen and the terminal settings. Safe to call more than
 /// once. Errors are ignored: this runs on the way out.
 pub fn restore_terminal() {
@@ -92,19 +113,8 @@ pub fn install_panic_hook(rescue: impl Fn() -> String + Send + Sync + 'static) {
     }));
 }
 
-/// Give the terminal back to the shell: restore the screen and the saved
-/// settings. `resume` undoes this.
-///
-/// # Errors
-///
-/// Never in this version; the signature leaves room for a failed write.
-pub fn suspend() -> io::Result<()> {
-    restore_terminal();
-    Ok(())
-}
-
-/// Take the terminal again after `suspend`: raw mode, the alternate screen
-/// and bracketed paste.
+/// Take the terminal again after `restore_terminal` gave it to the shell:
+/// raw mode, the alternate screen and bracketed paste.
 ///
 /// # Errors
 ///
@@ -113,15 +123,5 @@ pub fn resume() -> io::Result<()> {
     if let Some(original) = ORIGINAL.get() {
         sys::set_termios(STDIN, &sys::make_raw(original))?;
     }
-    let mut out = io::stdout();
-    write!(
-        out,
-        "{}{}{}{}{}",
-        escape::ENTER_ALT_SCREEN,
-        escape::ENABLE_BRACKETED_PASTE,
-        escape::ENABLE_KEY_REPORTING,
-        escape::ENABLE_FOCUS_EVENTS,
-        escape::ENABLE_SCHEME_EVENTS
-    )?;
-    out.flush()
+    enter_screen()
 }

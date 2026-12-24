@@ -2,10 +2,9 @@
 
 use ropey::Rope;
 
-use super::{CharSearch, MotionKind, MotionResult};
+use super::{CharSearch, MotionResult, exclusive, inclusive};
+use crate::core::bracket::{closer, find_close, find_open, opener};
 use crate::core::position::{last_line, line_end_char};
-
-const PAIRS: [(char, char); 3] = [('(', ')'), ('[', ']'), ('{', '}')];
 
 /// `f t F T`: the `n`-th match of `search.ch` on the current line.
 ///
@@ -24,25 +23,16 @@ pub fn find_char(
     let line = text.char_to_line(pos);
     let skip = usize::from(search.till && skip_adjacent);
     let till = usize::from(search.till);
-    let (target, kind) = if search.forward {
-        let candidates = (pos + 1 + skip)..line_end_char(text, line);
-        let hit = candidates
-            .filter(|&i| text.char(i) == search.ch)
-            .nth(n - 1)?;
-        (hit - till, MotionKind::Inclusive)
+    let is_match = |&i: &usize| text.char(i) == search.ch;
+    if search.forward {
+        let ahead = (pos + 1 + skip)..line_end_char(text, line);
+        let hit = ahead.filter(is_match).nth(n - 1)?;
+        Some(inclusive(hit - till))
     } else {
-        let start = text.line_to_char(line);
-        let candidates = (start..pos.saturating_sub(skip)).rev();
-        let hit = candidates
-            .filter(|&i| text.char(i) == search.ch)
-            .nth(n - 1)?;
-        (hit + till, MotionKind::Exclusive)
-    };
-    Some(MotionResult {
-        pos: target,
-        kind,
-        want_col: None,
-    })
+        let behind = text.line_to_char(line)..pos.saturating_sub(skip);
+        let hit = behind.rev().filter(is_match).nth(n - 1)?;
+        Some(exclusive(hit + till))
+    }
 }
 
 /// `;` (or `,` if `reverse`): repeat the last character search.
@@ -68,68 +58,20 @@ pub fn match_pair(text: &Rope, pos: usize, count: Option<usize>) -> Option<Motio
         return percent_line(text, percent);
     }
     let line_end = line_end_char(text, text.char_to_line(pos));
-    let (at, bracket) = (pos..line_end)
-        .map(|i| (i, text.char(i)))
-        .find(|&(_, c)| pair_of(c).is_some())?;
-    let target = matching_bracket(text, at, bracket)?;
-    Some(MotionResult {
-        pos: target,
-        kind: MotionKind::Inclusive,
-        want_col: None,
-    })
+    let is_bracket = |c: char| closer(c).or(opener(c)).is_some();
+    let at = (pos..line_end).find(|&i| is_bracket(text.char(i)))?;
+    bracket_match(text, at).map(inclusive)
 }
 
 /// The position of the bracket matching the bracket directly at `pos`, or
-/// `None` if `pos` is not on a bracket or has no match.
+/// `None` if `pos` is not on a bracket or has no match. Nested pairs of the
+/// same kind are skipped.
 pub fn bracket_match(text: &Rope, pos: usize) -> Option<usize> {
-    if pos >= text.len_chars() {
-        return None;
-    }
-    matching_bracket(text, pos, text.char(pos))
-}
-
-/// The pair that contains `c`, as `(open, close)`.
-fn pair_of(c: char) -> Option<(char, char)> {
-    PAIRS
-        .into_iter()
-        .find(|&(open, close)| c == open || c == close)
-}
-
-/// The position of the bracket that matches the bracket at `at`. Nested
-/// pairs of the same kind are skipped.
-fn matching_bracket(text: &Rope, at: usize, bracket: char) -> Option<usize> {
-    let (open, close) = pair_of(bracket)?;
-    let mut depth = 0usize;
-    if bracket == open {
-        for (i, c) in text.chars_at(at).enumerate() {
-            depth = step_depth(depth, c, open, close)?;
-            if depth == 0 {
-                return Some(at + i);
-            }
-        }
+    let bracket = text.get_char(pos)?;
+    if let Some(close) = closer(bracket) {
+        find_close(text, pos, bracket, close)
     } else {
-        let mut chars = text.chars_at(at + 1);
-        let mut i = at + 1;
-        while let Some(c) = chars.prev() {
-            i -= 1;
-            depth = step_depth(depth, c, close, open)?;
-            if depth == 0 {
-                return Some(i);
-            }
-        }
-    }
-    None
-}
-
-/// Update the nesting depth for one char. `inner` opens a level in the
-/// scan direction and `outer` closes one.
-fn step_depth(depth: usize, c: char, inner: char, outer: char) -> Option<usize> {
-    if c == inner {
-        Some(depth + 1)
-    } else if c == outer {
-        depth.checked_sub(1)
-    } else {
-        Some(depth)
+        find_open(text, pos, opener(bracket)?, bracket)
     }
 }
 

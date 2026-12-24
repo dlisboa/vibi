@@ -30,7 +30,9 @@ use crate::config::Config;
 use crate::core::motion::CharSearch;
 use crate::core::rect::Rect;
 use crate::core::search::Pattern;
+use crate::core::surround::Delimiters;
 use document::{DocId, Document};
+use inlay::VisualLine;
 pub use jumplist::Jump;
 use layout::{Dir, Layout};
 use message::{CmdLine, Level, Message};
@@ -93,15 +95,6 @@ pub struct ConfirmState {
     pub index: usize,
     /// The answer for each match: true to replace it.
     pub accepted: Vec<bool>,
-}
-
-/// A surround that waits for the tag name from the prompt.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SurroundRequest {
-    /// Add the tags around each range.
-    Add(Vec<(usize, usize)>),
-    /// Replace each pair of delimiters with the tags.
-    Replace(Vec<crate::core::surround::Delimiters>),
 }
 
 /// What the language servers are busy with, for the spinner in the status
@@ -311,8 +304,9 @@ pub struct Editor {
     /// The char argument of the command that runs now, for example the
     /// delimiter of `siw)`.
     pub op_char: Option<char>,
-    /// A surround that waits for the tag prompt (`siwt`, `cs"t`).
-    pub surround_request: Option<SurroundRequest>,
+    /// The delimiters that the tag from the prompt replaces (`siwt`,
+    /// `cs"t`). To add a tag, they are empty.
+    pub surround_request: Option<Vec<Delimiters>>,
     /// The macro being recorded: the register, and the keys in notation.
     pub recording: Option<(char, String)>,
     /// Set when a motion or an operator fails. A macro stops then.
@@ -380,8 +374,7 @@ impl Editor {
             last_id: 0,
             last_doc: 0,
         };
-        let doc = editor.next_doc_id();
-        editor.docs.insert(doc, Document::scratch(doc));
+        let doc = editor.new_scratch_doc();
         editor.focus = ViewId(editor.next_id());
         editor
             .views
@@ -485,10 +478,9 @@ impl Editor {
         });
     }
 
-    /// `Document::open` with `Document::root` and `Document::recovery` set.
-    /// The walk for the root starts at the file, and the working directory
-    /// is the fallback. The open does not change the working directory.
-    /// If the file has recovered text, the message offers it.
+    /// `Document::open` with the options of the editor, and with
+    /// `Document::recovery` set. If the file has recovered text, the message
+    /// offers it.
     fn read_doc(&self, id: DocId, path: &std::path::Path) -> Result<(Document, String), String> {
         let (mut doc, message) = Document::open_with_editorconfig(
             id,
@@ -496,9 +488,19 @@ impl Editor {
             &self.config.filetypes,
             self.config.options.editorconfig,
         )?;
-        doc.root = Some(root::project_root(Some(path), &root::working_dir()));
         let message = recovery::offer(&mut doc, self.recovery_dir.as_deref(), message);
         Ok((doc, message))
+    }
+
+    /// Read the file at `path` into a new document and find its project
+    /// root. The open does not change the working directory. Return the id
+    /// and the message.
+    fn add_doc(&mut self, path: &std::path::Path) -> Result<(DocId, String), String> {
+        let id = self.next_doc_id();
+        let (mut doc, message) = self.read_doc(id, path)?;
+        doc.root = Some(self.root_of(&doc));
+        self.docs.insert(id, doc);
+        Ok((id, message))
     }
 
     /// The document for `path`: the open one, or a new one read from the
@@ -508,19 +510,14 @@ impl Editor {
     ///
     /// Returns the message of `Document::open`.
     pub fn load_doc(&mut self, path: &std::path::Path) -> Result<DocId, String> {
-        let same = |p: &std::path::Path| {
-            p == path || std::path::absolute(p).ok() == std::path::absolute(path).ok()
-        };
-        if let Some(doc) = self
-            .docs
-            .values()
-            .find(|d| d.path.as_deref().is_some_and(same))
-        {
+        let open = self.docs.values().find(|d| {
+            let own = d.path.as_deref();
+            own.is_some_and(|own| arglist::same_file(own, path))
+        });
+        if let Some(doc) = open {
             return Ok(doc.id);
         }
-        let id = self.next_doc_id();
-        let (doc, _) = self.read_doc(id, path)?;
-        self.docs.insert(id, doc);
+        let (id, _) = self.add_doc(path)?;
         Ok(id)
     }
 
@@ -561,11 +558,9 @@ impl Editor {
         {
             self.show_doc(id);
             self.record_recent(path);
-            return Ok(format!("\"{}\"", doc_name(self, id)));
+            return Ok(format!("\"{}\"", self.current().1.display_name()));
         }
-        let id = self.next_doc_id();
-        let (doc, message) = self.read_doc(id, path)?;
-        self.docs.insert(id, doc);
+        let (id, message) = self.add_doc(path)?;
         self.show_doc(id);
         self.show_start_screen = false;
         self.record_recent(path);
@@ -615,13 +610,7 @@ impl Editor {
             .get(&id)
             .and_then(|d| d.path.clone())
             .ok_or("E32: No file name")?;
-        let (mut doc, message) = Document::open_with_editorconfig(
-            id,
-            &path,
-            &self.config.filetypes,
-            self.config.options.editorconfig,
-        )?;
-        let message = recovery::offer(&mut doc, self.recovery_dir.as_deref(), message);
+        let (mut doc, message) = self.read_doc(id, &path)?;
         let old = self.docs.get_mut(&id);
         let changed = old.as_ref().map(|d| d.language()) != Some(doc.language());
         doc.root = old.as_ref().and_then(|d| d.root.clone());
@@ -835,25 +824,10 @@ impl Editor {
             self.center_focused();
         }
         self.update_sign_columns();
-        let opts = self.config.options.clone();
-        let show_inlay = self.inlay_hints_active();
+        let show_hints = self.inlay_hints_active();
         for view in self.views.values_mut() {
             if let Some(doc) = self.docs.get(&view.doc) {
-                let gutter = View::gutter_width_for(doc, &opts);
-                let tab = doc.effective_tab_width(&opts);
-                let hints = if show_inlay {
-                    doc.inlay_hints.as_slice()
-                } else {
-                    &[]
-                };
-                view.scroll_to_cursor_inlay(
-                    &doc.text,
-                    hints,
-                    opts.scrolloff,
-                    tab,
-                    gutter,
-                    opts.soft_wrap,
-                );
+                view.scroll_to_cursor(doc, &self.config.options, show_hints);
             }
         }
     }
@@ -882,24 +856,25 @@ impl Editor {
     /// that depend on the view (`H`, `M`, `L`) run this first, because the
     /// view otherwise scrolls only before the next frame.
     pub fn scroll_focused(&mut self) {
-        let opts = self.config.options.clone();
-        let show_inlay = self.inlay_hints_active();
-        let (view, doc) = self.current_mut();
-        let gutter = View::gutter_width_for(doc, &opts);
-        let tab = doc.effective_tab_width(&opts);
-        let hints = if show_inlay {
-            doc.inlay_hints.as_slice()
-        } else {
-            &[]
-        };
-        view.scroll_to_cursor_inlay(
-            &doc.text,
-            hints,
-            opts.scrolloff,
-            tab,
-            gutter,
-            opts.soft_wrap,
-        );
+        let show_hints = self.inlay_hints_active();
+        if let Some(view) = self.views.get_mut(&self.focus)
+            && let Some(doc) = self.docs.get(&view.doc)
+        {
+            view.scroll_to_cursor(doc, &self.config.options, show_hints);
+        }
+    }
+
+    /// The pattern whose matches the screen shows: the search that is still
+    /// being typed, or the last search while `hlsearch` is on.
+    pub fn shown_search(&self) -> Option<&Pattern> {
+        let last = self.search.as_ref().filter(|_| self.hlsearch);
+        self.search_preview.as_ref().or(last.map(|s| &s.pattern))
+    }
+
+    /// Line `line` of `doc` as the screen shows it, with the inlay hints if
+    /// they are visible now.
+    pub fn visual_line<'a>(&self, doc: &'a Document, line: usize) -> VisualLine<'a> {
+        doc.visual_line(line, &self.config.options, self.inlay_hints_active())
     }
 
     /// Effective tab width for `doc`: `.editorconfig`, buffer-local override,
@@ -908,23 +883,9 @@ impl Editor {
         doc.effective_tab_width(&self.config.options)
     }
 
-    /// Effective indent width for `doc`: `.editorconfig` `indent_size`, else
-    /// [`Editor::doc_tab_width`].
-    pub fn doc_indent_width(&self, doc: &Document) -> usize {
-        doc.effective_indent_width(&self.config.options)
-    }
-
     /// Effective `expand_tab` for `doc`: `.editorconfig`, buffer-local
     /// override, per-language default, then `Options::expand_tab`.
     pub fn doc_expand_tab(&self, doc: &Document) -> bool {
         doc.effective_expand_tab(&self.config.options)
     }
-}
-
-/// The display name of document `id`.
-fn doc_name(editor: &Editor, id: DocId) -> String {
-    editor
-        .docs
-        .get(&id)
-        .map_or_else(String::new, Document::display_name)
 }

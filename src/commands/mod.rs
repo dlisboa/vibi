@@ -26,7 +26,6 @@ pub mod lsp;
 pub mod marks;
 pub mod modifiable;
 pub mod motions;
-pub mod multi_ops;
 pub mod multicursor;
 pub mod normal;
 pub mod objects;
@@ -42,9 +41,12 @@ pub mod windows;
 
 use ropey::Rope;
 
+use crate::core::cursor::Cursor;
 use crate::core::motion::MotionCtx;
-use crate::core::position::last_line;
+use crate::core::position::{first_non_blank, last_line, visible_line};
 use crate::editor::Editor;
+use crate::editor::register::YankKind;
+use crate::editor::view::{View, limit_scrolloff};
 use crate::input::pending::{Resolution, Resolved};
 
 /// The state that a command gets.
@@ -144,6 +146,36 @@ pub enum Operator {
     /// `s`: add delimiters around the range. The char comes after the
     /// motion (`Editor::op_char`).
     Surround,
+}
+
+impl Operator {
+    /// A one-line description, for which-key and the reference docs.
+    pub fn doc(self) -> &'static str {
+        match self {
+            Operator::Delete => "Delete (operator)",
+            Operator::Change => "Change (operator)",
+            Operator::Yank => "Yank (operator)",
+            Operator::Lower => "Lowercase (operator)",
+            Operator::Upper => "Uppercase (operator)",
+            Operator::ToggleCase => "Toggle case (operator)",
+            Operator::Indent => "Indent (operator)",
+            Operator::Dedent => "Dedent (operator)",
+            Operator::Reindent => "Reindent (operator)",
+            Operator::Filter => "Filter lines through a shell command (operator)",
+            Operator::Format => "Format with the language server (operator)",
+            Operator::Surround => "Surround (operator)",
+        }
+    }
+
+    /// How the operator stores its text in the registers. `None` if it does
+    /// not store it.
+    pub fn yank_kind(self) -> Option<YankKind> {
+        match self {
+            Operator::Yank => Some(YankKind::Yank),
+            Operator::Delete | Operator::Change => Some(YankKind::Delete),
+            _ => None,
+        }
+    }
 }
 
 /// All commands, for the generated reference docs.
@@ -350,20 +382,23 @@ fn run_resolved(editor: &mut Editor, resolved: Resolved) {
     }
 }
 
+/// The line of the primary cursor.
+pub fn cursor_line(editor: &Editor) -> usize {
+    let (view, doc) = editor.current();
+    visible_line(&doc.text, view.cursors.primary().pos)
+}
+
 /// The first non-blank char of the line that holds `pos`. A position past
 /// the last visible line uses the last visible line.
 pub fn first_non_blank_at(text: &Rope, pos: usize) -> usize {
-    let line = text
-        .char_to_line(pos.min(text.len_chars()))
-        .min(last_line(text));
-    crate::core::motion::apply_motion(
-        text,
-        &crate::core::cursor::Cursor::at(text.line_to_char(line)),
-        crate::core::motion::Motion::FirstNonBlank,
-        None,
-        &crate::core::motion::MotionCtx::default(),
-    )
-    .map_or(text.line_to_char(line), |r| r.pos)
+    first_non_blank(text, visible_line(text, pos))
+}
+
+/// Put the primary cursor on the first non-blank char of `line`. A line past
+/// the last visible line means the last visible line.
+pub fn cursor_to_line(view: &mut View, text: &Rope, line: usize) {
+    let pos = first_non_blank(text, line.min(last_line(text)));
+    *view.cursors.primary_mut() = Cursor::at(pos);
 }
 
 /// Copies of the editor state that motions need. A `MotionCtx` borrows
@@ -386,13 +421,8 @@ impl MotionInputs {
         let (view, doc) = editor.current();
         let text_area = view.text_area();
         let height = usize::from(text_area.h);
-        let gutter = crate::editor::view::View::gutter_width_for(doc, &editor.config.options);
+        let gutter = View::gutter_width_for(doc, &editor.config.options);
         let body_width = usize::from(text_area.w.saturating_sub(gutter));
-        let scrolloff = editor
-            .config
-            .options
-            .scrolloff
-            .min(height.saturating_sub(1) / 2);
         Self {
             tab_width: doc.effective_tab_width(&editor.config.options),
             last_find: editor.last_find,
@@ -404,7 +434,7 @@ impl MotionInputs {
             view: crate::core::motion::ViewInfo {
                 top: view.top_line,
                 height,
-                scrolloff,
+                scrolloff: limit_scrolloff(editor.config.options.scrolloff, height),
                 body_width,
                 soft_wrap: editor.config.options.soft_wrap,
             },

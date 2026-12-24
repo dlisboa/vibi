@@ -16,7 +16,6 @@ use super::App;
 use crate::commands::scroll::scroll_lines;
 use crate::core::position::{clamp_normal, last_line};
 use crate::editor::Editor;
-use crate::editor::inlay::{char_col_at_visual, hints_on_line, visual_line_width};
 use crate::editor::mode::{Mode, VisualKind};
 use crate::editor::view::{View, ViewId};
 use crate::input::mouse::{MouseEvent, MouseKind};
@@ -116,10 +115,7 @@ fn view_at(editor: &Editor, x: u16, y: u16) -> Option<ViewId> {
     editor
         .views
         .values()
-        .find(|v| {
-            let a = v.area;
-            x >= a.x && x < a.x + a.w && y >= a.y && y < a.y + a.h
-        })
+        .find(|v| v.area.contains(x, y))
         .map(|v| v.id)
 }
 
@@ -134,52 +130,41 @@ pub fn text_pos(editor: &Editor, id: ViewId, x: u16, y: u16) -> Option<usize> {
     let (_, body) = view
         .text_area()
         .split_left(View::gutter_width_for(doc, opts));
-    if y < body.y || y >= body.y + body.h || x < body.x || x >= body.x + body.w {
+    if !body.contains(x, y) {
         return None;
     }
     let row = usize::from(y - body.y);
     let col = usize::from(x - body.x);
-    let text = &doc.text;
-    let (line, display) = if opts.soft_wrap {
-        wrapped_cell(editor, view, row, col)
+    let (line, visual_col) = if opts.soft_wrap {
+        let body_w = usize::from(body.w);
+        let (line, sub) = wrapped_row(editor, view, row, body_w);
+        (line, sub * body_w + col)
     } else {
         (view.top_line + row, view.left_col + col)
     };
-    let line = line.min(last_line(text));
-    let hints = if editor.inlay_hints_active() {
-        hints_on_line(text, line, &doc.inlay_hints)
-    } else {
-        &[]
-    };
-    let chars = char_col_at_visual(text, line, display, hints, doc.effective_tab_width(opts));
-    Some(text.line_to_char(line) + chars)
+    let line = line.min(last_line(&doc.text));
+    let chars = editor.visual_line(doc, line).char_at(visual_col);
+    Some(doc.text.line_to_char(line) + chars)
 }
 
-/// The line and display column of screen row `row`, column `col` of a
-/// wrapped view. A line takes `ceil(width / body width)` rows, at least 1,
-/// as in `ui::editor_view`.
-fn wrapped_cell(editor: &Editor, view: &View, row: usize, col: usize) -> (usize, usize) {
+/// The line on screen row `row` of a wrapped view, and the number of that
+/// row in the line (0 for the first). A line takes `ceil(width / body_w)`
+/// rows, at least 1, as in `ui::editor_view`.
+fn wrapped_row(editor: &Editor, view: &View, row: usize, body_w: usize) -> (usize, usize) {
     let doc = &editor.docs[&view.doc];
-    let tab = doc.effective_tab_width(&editor.config.options);
-    let (_, body) = view
-        .text_area()
-        .split_left(View::gutter_width_for(doc, &editor.config.options));
-    let width = usize::from(body.w).max(1);
-    let (mut line, mut left) = (view.top_line, row);
     let last = last_line(&doc.text);
+    let (mut line, mut left) = (view.top_line, row);
     while line < last {
-        let hints = if editor.inlay_hints_active() {
-            hints_on_line(&doc.text, line, &doc.inlay_hints)
-        } else {
-            &[]
-        };
-        let w = visual_line_width(&doc.text, line, hints, tab);
-        let rows = w.max(1).div_ceil(width);
+        let rows = editor
+            .visual_line(doc, line)
+            .width()
+            .max(1)
+            .div_ceil(body_w);
         if left < rows {
             break;
         }
         left -= rows;
         line += 1;
     }
-    (line, left * width + col)
+    (line, left)
 }

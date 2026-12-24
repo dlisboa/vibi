@@ -35,13 +35,13 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 use ropey::Rope;
-use tree_sitter::{Node, Parser, QueryCursor, StreamingIterator, Tree};
+use tree_sitter::{Node, Parser};
 
-use super::languages::MARKDOWN_INLINE;
 use super::layers::Layer;
-use super::{Syntax, input_edits, parse_rope};
+use super::{Syntax, each_match, input_edits, parse_rope};
 use crate::core::changeset::ChangeSet;
 use crate::core::indent::Hint;
+use crate::core::position::indent_end;
 
 /// The captures that one node has.
 #[derive(Debug, Clone, Copy, Default)]
@@ -79,8 +79,7 @@ pub struct Indents {
 
 /// The captures of the indent query in one layer.
 struct LayerIndents {
-    tree: Tree,
-    depth: usize,
+    layer: Layer,
     /// `None` for a language without an indent query.
     marks: Option<HashMap<usize, Marks>>,
 }
@@ -91,8 +90,8 @@ impl Syntax {
         let byte = |line: usize| text.line_to_byte(line.min(text.len_lines()));
         let bytes = byte(lines.start)..byte(lines.end);
         let layers = (self.layers.iter())
-            .filter(|l| l.config.ids[0] != MARKDOWN_INLINE && l.overlaps(&bytes))
-            .map(|l| LayerIndents::new(l, l.tree.clone(), text, bytes.clone()));
+            .filter(|l| !l.is_markdown_inline() && l.overlaps(&bytes))
+            .map(|l| LayerIndents::new(l.clone(), text, bytes.clone()));
         Indents {
             layers: layers.collect(),
         }
@@ -112,19 +111,20 @@ impl Syntax {
     ) -> Option<Indents> {
         let layer = self.layer_at(old, pos);
         layer.config.indents()?;
-        let mut tree = layer.tree.clone();
+        let mut layer = layer.clone();
         for edit in input_edits(cs, old) {
-            tree.edit(&edit);
+            layer.tree.edit(&edit);
         }
         let mut parser = Parser::new();
         parser.set_language(&layer.config.language).ok()?;
         if layer.depth > 0 {
-            parser.set_included_ranges(&tree.included_ranges()).ok()?;
+            let region = layer.tree.included_ranges();
+            parser.set_included_ranges(&region).ok()?;
         }
-        let tree = parse_rope(&mut parser, new, Some(&tree))?;
+        layer.tree = parse_rope(&mut parser, new, Some(&layer.tree))?;
         let bytes = new.line_to_byte(line)..new.line_to_byte((line + 1).min(new.len_lines()));
         Some(Indents {
-            layers: vec![LayerIndents::new(layer, tree, new, bytes)],
+            layers: vec![LayerIndents::new(layer, new, bytes)],
         })
     }
 
@@ -144,7 +144,7 @@ impl Indents {
     /// syntax error: then the caller uses the bracket rules.
     pub fn hint(&self, text: &Rope, line: usize) -> Option<Hint> {
         let byte = first_token(text, line)?;
-        let mut holders = self.layers.iter().filter(|l| l.contains(byte));
+        let mut holders = self.layers.iter().filter(|l| l.layer.contains(byte));
         let own = holders.next_back()?;
         // Hosts that answer, the nearest one first.
         let mut hosts = holders.rev().filter_map(|l| l.walk(byte, line));
@@ -174,53 +174,30 @@ impl Indents {
 
 /// The byte of the first char of `line` that is not a blank.
 fn first_token(text: &Rope, line: usize) -> Option<usize> {
-    let blanks = text
-        .line(line)
-        .chars()
-        .take_while(|&c| c == ' ' || c == '\t')
-        .count();
-    let start = text.line_to_char(line) + blanks;
+    let start = indent_end(text, line);
     let found = text.get_char(start).is_some_and(|c| !c.is_whitespace());
     found.then(|| text.char_to_byte(start))
 }
 
 impl LayerIndents {
-    /// Run the indent query of `layer` on `bytes` of its tree `tree`.
-    fn new(layer: &Layer, tree: Tree, text: &Rope, bytes: Range<usize>) -> Self {
+    /// Run the indent query of `layer` on `bytes` of its tree.
+    fn new(layer: Layer, text: &Rope, bytes: Range<usize>) -> Self {
         let marks = layer.config.indents().map(|query| {
-            let mut cursor = QueryCursor::new();
-            cursor.set_byte_range(bytes);
-            let provider = |node: Node| {
-                text.byte_slice(node.byte_range())
-                    .chunks()
-                    .map(str::as_bytes)
-            };
             let mut marks: HashMap<usize, Marks> = HashMap::new();
-            let mut matches = cursor.matches(query, tree.root_node(), provider);
-            while let Some(m) = matches.next() {
+            each_match(query, &layer.tree, text, Some(bytes), |m| {
                 for c in m.captures() {
                     let name = query.capture_names()[c.index as usize];
                     marks.entry(c.node.id()).or_default().add(name);
                 }
-            }
+            });
             marks
         });
-        LayerIndents {
-            tree,
-            depth: layer.depth,
-            marks,
-        }
-    }
-
-    fn contains(&self, byte: usize) -> bool {
-        self.depth == 0
-            || (self.tree.included_ranges().iter())
-                .any(|r| r.start_byte <= byte && byte < r.end_byte)
+        LayerIndents { layer, marks }
     }
 
     /// The first line whose first token is in the region.
     fn first_line(&self, text: &Rope) -> Option<usize> {
-        let start = self.tree.included_ranges().first()?.start_byte;
+        let start = self.layer.tree.included_ranges().first()?.start_byte;
         (text.byte_to_line(start)..text.len_lines())
             .find(|&line| first_token(text, line).is_some_and(|b| b >= start))
     }
@@ -229,7 +206,7 @@ impl LayerIndents {
     /// line before it, and the top level counts from the first line.
     fn region_hint(&self, text: &Rope, byte: usize, line: usize) -> Option<Hint> {
         let hint = self.walk(byte, line)?;
-        if self.depth == 0 || hint == Hint::Keep {
+        if self.layer.depth == 0 || hint == Hint::Keep {
             return Some(hint);
         }
         let first = self.first_line(text);
@@ -252,7 +229,7 @@ impl LayerIndents {
     /// Walk up from the token at `byte`, the first of `line`.
     fn walk(&self, byte: usize, line: usize) -> Option<Hint> {
         let marks_of = self.marks.as_ref()?;
-        let root = self.tree.root_node();
+        let root = self.layer.tree.root_node();
         let mut node = root.descendant_for_byte_range(byte, byte + 1);
         let mut outdent = false;
         let mut found = None;

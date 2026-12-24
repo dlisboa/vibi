@@ -2,7 +2,7 @@
 //!
 //! A line with inlay hints mixes real buffer text and virtual hint text.
 //! All visual column math (rendering, cursor alignment, horizontal
-//! scrolling, soft-wrap and mouse clicks) uses these helpers so that
+//! scrolling, soft-wrap and mouse clicks) uses `VisualLine` so that
 //! screen cells and buffer positions stay in sync.
 
 use ropey::Rope;
@@ -10,8 +10,9 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use super::lsp_state::{InlayHint, InlayHintKind};
 use crate::core::grapheme::grapheme_width;
-use crate::core::position::line_len_no_eol;
-use crate::core::width::{char_col_at_display, display_col};
+use crate::core::position::{line_bounds, line_len_no_eol, line_text};
+use crate::core::reflow::str_display_width;
+use crate::core::width::{char_col_at_display, chars_before_col, display_col};
 
 /// One contiguous run on a line: real buffer text or a virtual inlay hint.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,43 +54,187 @@ impl LinePiece {
     }
 }
 
+/// One line of a document as the screen shows it: the buffer text with the
+/// inlay hints between the chars.
+///
+/// The methods convert between a char column (an offset in the line) and a
+/// visual column (screen cells from the start of the line, hints included).
+/// `Editor::visual_line` makes one with the hints that are shown now.
+#[derive(Debug, Clone, Copy)]
+pub struct VisualLine<'a> {
+    text: &'a Rope,
+    line: usize,
+    /// The hints on this line only.
+    hints: &'a [InlayHint],
+    tab_width: usize,
+}
+
+impl<'a> VisualLine<'a> {
+    /// Line `line` of `text`. `hints` are the hints of the whole document,
+    /// sorted by `pos`.
+    pub fn new(text: &'a Rope, line: usize, hints: &'a [InlayHint], tab_width: usize) -> Self {
+        Self {
+            text,
+            line,
+            hints: hints_on_line(text, line, hints),
+            tab_width,
+        }
+    }
+
+    /// True if at least one hint is on the line.
+    pub fn has_hints(&self) -> bool {
+        !self.hints.is_empty()
+    }
+
+    /// The runs of real text and the hints of the line, from left to right.
+    pub fn pieces(&self) -> Vec<LinePiece> {
+        let line_start = self.text.line_to_char(self.line);
+        let mut b = LayoutBuilder::new(self.hints, line_start, self.tab_width);
+        for g in line_text(self.text, self.line).graphemes(true) {
+            if b.has_hint_at(b.char_idx) {
+                b.flush_text();
+                b.push_hints_up_to(b.char_idx);
+                (b.run_char, b.run_col) = (b.char_idx, b.col);
+            }
+            b.col += grapheme_width(g, self.tab_width, b.col);
+            b.char_idx += g.chars().count();
+        }
+        b.flush_text();
+        b.push_hints_up_to(line_len_no_eol(self.text, self.line));
+        b.out
+    }
+
+    /// The width of the line in cells.
+    pub fn width(&self) -> usize {
+        if !self.has_hints() {
+            return self.display_col(line_len_no_eol(self.text, self.line));
+        }
+        self.pieces().last().map_or(0, LinePiece::col_end)
+    }
+
+    /// The visual column of the char at `char_col`.
+    ///
+    /// A cursor on a real char sits after any hints attached to `char_col`.
+    /// A cursor at end of line sits after the last real char and before any
+    /// trailing hints at end of line.
+    pub fn col_of(&self, char_col: usize) -> usize {
+        if !self.has_hints() {
+            return self.display_col(char_col);
+        }
+        let mut last_text_end = 0;
+        for piece in self.pieces() {
+            if let LinePiece::Text {
+                char_start,
+                char_end,
+                col_start,
+                col_end,
+            } = piece
+            {
+                if char_col >= char_start && char_col < char_end {
+                    return self.col_in_run(char_start, col_start, char_col);
+                }
+                last_text_end = col_end;
+            }
+        }
+        last_text_end
+    }
+
+    /// The visual columns that the real chars `char_start..char_end` cover.
+    /// A hint between them splits the span, so that a highlight stays on
+    /// real text.
+    pub fn spans(&self, char_start: usize, char_end: usize) -> Vec<(usize, usize)> {
+        if char_start >= char_end {
+            return Vec::new();
+        }
+        if !self.has_hints() {
+            let (from, to) = (self.display_col(char_start), self.display_col(char_end));
+            return (to > from).then_some((from, to)).into_iter().collect();
+        }
+        let mut out = Vec::new();
+        for piece in self.pieces() {
+            let LinePiece::Text {
+                char_start: ts,
+                char_end: te,
+                col_start,
+                ..
+            } = piece
+            else {
+                continue;
+            };
+            let (s, e) = (char_start.max(ts), char_end.min(te));
+            if s < e {
+                let from = self.col_in_run(ts, col_start, s);
+                let to = self.col_in_run(ts, col_start, e);
+                if to > from {
+                    out.push((from, to));
+                }
+            }
+        }
+        out
+    }
+
+    /// The char column under the visual column `target_col`.
+    ///
+    /// A column in a hint gives the char column where the hint attaches.
+    /// A column past the end of the line gives the line length.
+    pub fn char_at(&self, target_col: usize) -> usize {
+        if !self.has_hints() {
+            return char_col_at_display(self.text, self.line, target_col, self.tab_width);
+        }
+        for piece in self.pieces() {
+            match piece {
+                LinePiece::Hint {
+                    char_col, col_end, ..
+                } if target_col < col_end => return char_col,
+                LinePiece::Text {
+                    char_start,
+                    char_end,
+                    col_start,
+                    col_end,
+                } if target_col < col_end => {
+                    let run = self.chars(char_start, char_end);
+                    return char_start
+                        + chars_before_col(&run, col_start, target_col, self.tab_width);
+                }
+                _ => {}
+            }
+        }
+        line_len_no_eol(self.text, self.line)
+    }
+
+    /// The column of `char_col` without hints.
+    fn display_col(&self, char_col: usize) -> usize {
+        display_col(self.text, self.line, char_col, self.tab_width)
+    }
+
+    /// The chars `start..end` of the line.
+    fn chars(&self, start: usize, end: usize) -> String {
+        let line_start = self.text.line_to_char(self.line);
+        self.text
+            .slice(line_start + start..line_start + end)
+            .to_string()
+    }
+
+    /// The visual column of `char_col`, in the run of text that starts at
+    /// `run_start` and at the visual column `run_col`.
+    fn col_in_run(&self, run_start: usize, run_col: usize, char_col: usize) -> usize {
+        let before = self.chars(run_start, char_col);
+        run_col + str_display_width(&before, self.tab_width, run_col)
+    }
+}
+
 /// The slice of `hints` (sorted by `pos`) that belong to `line`.
-pub fn hints_on_line<'a>(text: &Rope, line: usize, hints: &'a [InlayHint]) -> &'a [InlayHint] {
+fn hints_on_line<'a>(text: &Rope, line: usize, hints: &'a [InlayHint]) -> &'a [InlayHint] {
     if hints.is_empty() || line >= text.len_lines() {
         return &[];
     }
-    let start = text.line_to_char(line);
-    let end = start + line_len_no_eol(text, line);
-    let from = hints.partition_point(|h| h.pos < start);
-    let to = hints.partition_point(|h| h.pos <= end);
+    let bounds = line_bounds(text, line);
+    let from = hints.partition_point(|h| h.pos < bounds.start);
+    let to = hints.partition_point(|h| h.pos <= bounds.end);
     &hints[from..to]
 }
 
-/// Build the interleaved real-text and inlay-hint pieces of `line`.
-pub fn line_layout(
-    text: &Rope,
-    line: usize,
-    line_hints: &[InlayHint],
-    tab_width: usize,
-) -> Vec<LinePiece> {
-    let line_start = text.line_to_char(line);
-    let len = line_len_no_eol(text, line);
-    let content = text.slice(line_start..line_start + len).to_string();
-    let mut b = LayoutBuilder::new(line_hints, line_start, tab_width);
-    for g in content.graphemes(true) {
-        if b.has_hint_at(b.char_idx) {
-            b.flush_text();
-            b.push_hints_up_to(b.char_idx);
-            (b.run_char, b.run_col) = (b.char_idx, b.col);
-        }
-        b.col += grapheme_width(g, tab_width, b.col);
-        b.char_idx += g.chars().count();
-    }
-    b.flush_text();
-    b.push_hints_up_to(len);
-    b.out
-}
-
+/// Collects the pieces of one line, from left to right.
 struct LayoutBuilder<'a> {
     hints: &'a [InlayHint],
     line_start: usize,
@@ -141,7 +286,7 @@ impl<'a> LayoutBuilder<'a> {
                 break;
             }
             let display = h.display_text();
-            let w = slice_width(&display, self.tab_width, self.col);
+            let w = str_display_width(&display, self.tab_width, self.col);
             self.out.push(LinePiece::Hint {
                 char_col: h_col,
                 text: display,
@@ -153,184 +298,6 @@ impl<'a> LayoutBuilder<'a> {
             self.hint_idx += 1;
         }
     }
-}
-
-/// Total visual display width of `line`, including `line_hints`.
-pub fn visual_line_width(
-    text: &Rope,
-    line: usize,
-    line_hints: &[InlayHint],
-    tab_width: usize,
-) -> usize {
-    if line_hints.is_empty() {
-        return display_col(text, line, line_len_no_eol(text, line), tab_width);
-    }
-    line_layout(text, line, line_hints, tab_width)
-        .last()
-        .map_or(0, LinePiece::col_end)
-}
-
-/// Visual display column of buffer char `char_col` on `line`.
-///
-/// A cursor on a real char sits after any hints attached to `char_col`.
-/// A cursor at end of line sits after the last real char and before any
-/// trailing hints at end of line.
-pub fn visual_col_at(
-    text: &Rope,
-    line: usize,
-    char_col: usize,
-    line_hints: &[InlayHint],
-    tab_width: usize,
-) -> usize {
-    if line_hints.is_empty() {
-        return display_col(text, line, char_col, tab_width);
-    }
-    let line_start = text.line_to_char(line);
-    let mut last_text_end = 0;
-    for piece in line_layout(text, line, line_hints, tab_width) {
-        if let LinePiece::Text {
-            char_start,
-            char_end,
-            col_start,
-            col_end,
-        } = piece
-        {
-            if char_col >= char_start && char_col < char_end {
-                return col_in_run(text, line_start, char_start, char_col, col_start, tab_width);
-            }
-            last_text_end = col_end;
-        }
-    }
-    last_text_end
-}
-
-/// Visual display column spans covering real buffer chars `char_start..char_end`
-/// on `line`, skipping virtual hint cells so highlights stay on real text.
-pub fn visual_spans(
-    text: &Rope,
-    line: usize,
-    char_start: usize,
-    char_end: usize,
-    line_hints: &[InlayHint],
-    tab_width: usize,
-) -> Vec<(usize, usize)> {
-    if char_start >= char_end {
-        return Vec::new();
-    }
-    if line_hints.is_empty() {
-        let from = display_col(text, line, char_start, tab_width);
-        let to = display_col(text, line, char_end, tab_width);
-        return (to > from).then_some((from, to)).into_iter().collect();
-    }
-    let line_start = text.line_to_char(line);
-    let mut out = Vec::new();
-    for piece in line_layout(text, line, line_hints, tab_width) {
-        let LinePiece::Text {
-            char_start: ts,
-            char_end: te,
-            col_start,
-            ..
-        } = piece
-        else {
-            continue;
-        };
-        let (s, e) = (char_start.max(ts), char_end.min(te));
-        if s < e {
-            let from = col_in_run(text, line_start, ts, s, col_start, tab_width);
-            let to = col_in_run(text, line_start, ts, e, col_start, tab_width);
-            if to > from {
-                out.push((from, to));
-            }
-        }
-    }
-    out
-}
-
-/// Buffer char column under visual column `target_col` on `line`.
-///
-/// Clicking inside a virtual hint maps to the char offset where the hint
-/// attaches.
-pub fn char_col_at_visual(
-    text: &Rope,
-    line: usize,
-    target_col: usize,
-    line_hints: &[InlayHint],
-    tab_width: usize,
-) -> usize {
-    if line_hints.is_empty() {
-        return char_col_at_display(text, line, target_col, tab_width);
-    }
-    let line_start = text.line_to_char(line);
-    for piece in line_layout(text, line, line_hints, tab_width) {
-        match piece {
-            LinePiece::Hint {
-                char_col, col_end, ..
-            } if target_col < col_end => {
-                return char_col;
-            }
-            LinePiece::Text {
-                char_start,
-                char_end,
-                col_start,
-                col_end,
-            } if target_col < col_end => {
-                return char_in_run(
-                    text, line_start, char_start, char_end, col_start, target_col, tab_width,
-                );
-            }
-            _ => {}
-        }
-    }
-    line_len_no_eol(text, line)
-}
-
-fn slice_width(s: &str, tab_width: usize, start_col: usize) -> usize {
-    let mut col = start_col;
-    for g in s.graphemes(true) {
-        col += grapheme_width(g, tab_width, col);
-    }
-    col - start_col
-}
-
-fn col_in_run(
-    text: &Rope,
-    line_start: usize,
-    run_start: usize,
-    target_char: usize,
-    col_start: usize,
-    tab_width: usize,
-) -> usize {
-    if target_char <= run_start {
-        return col_start;
-    }
-    let slice = text
-        .slice(line_start + run_start..line_start + target_char)
-        .to_string();
-    col_start + slice_width(&slice, tab_width, col_start)
-}
-
-fn char_in_run(
-    text: &Rope,
-    line_start: usize,
-    run_start: usize,
-    run_end: usize,
-    col_start: usize,
-    target_col: usize,
-    tab_width: usize,
-) -> usize {
-    let slice = text
-        .slice(line_start + run_start..line_start + run_end)
-        .to_string();
-    let mut col = col_start;
-    let mut chars = run_start;
-    for g in slice.graphemes(true) {
-        col += grapheme_width(g, tab_width, col);
-        if col > target_col {
-            return chars;
-        }
-        chars += g.chars().count();
-    }
-    chars
 }
 
 #[cfg(test)]
@@ -351,16 +318,16 @@ mod tests {
     fn cursor_and_spans_around_mid_line_hint() {
         let text = Rope::from_str("let x = 1;\n");
         let hints = [hint(5, ": i32")];
-        let lh = hints_on_line(&text, 0, &hints);
-        assert_eq!(visual_line_width(&text, 0, lh, 4), 15);
-        assert_eq!(visual_col_at(&text, 0, 4, lh, 4), 4, "on 'x'");
-        assert_eq!(visual_col_at(&text, 0, 5, lh, 4), 10, "on ' ' after hint");
-        assert_eq!(visual_col_at(&text, 0, 6, lh, 4), 11, "on '='");
-        assert_eq!(visual_col_at(&text, 0, 10, lh, 4), 15, "at EOL");
+        let line = VisualLine::new(&text, 0, &hints, 4);
+        assert_eq!(line.width(), 15);
+        assert_eq!(line.col_of(4), 4, "on 'x'");
+        assert_eq!(line.col_of(5), 10, "on ' ' after hint");
+        assert_eq!(line.col_of(6), 11, "on '='");
+        assert_eq!(line.col_of(10), 15, "at EOL");
         // Syntax span for `x` (4..5) must not bleed into `: i32`.
-        assert_eq!(visual_spans(&text, 0, 4, 5, lh, 4), vec![(4, 5)]);
+        assert_eq!(line.spans(4, 5), vec![(4, 5)]);
         // Selection across `x =` (4..7) splits cleanly around the hint.
-        assert_eq!(visual_spans(&text, 0, 4, 7, lh, 4), vec![(4, 5), (10, 12)]);
+        assert_eq!(line.spans(4, 7), vec![(4, 5), (10, 12)]);
     }
 
     #[test]
@@ -389,40 +356,36 @@ mod tests {
                 padding_right: false,
             },
         ];
-        let lh = hints_on_line(&text, 0, &hints);
+        let line = VisualLine::new(&text, 0, &hints, 4);
         // Rendered: "add(a: 1, b: 2) -> i32" (len 22)
-        assert_eq!(visual_line_width(&text, 0, lh, 4), 22);
-        assert_eq!(visual_col_at(&text, 0, 3, lh, 4), 3, "on '('");
-        assert_eq!(visual_col_at(&text, 0, 4, lh, 4), 7, "on '1' after 'a: '");
-        assert_eq!(visual_col_at(&text, 0, 7, lh, 4), 13, "on '2' after 'b: '");
-        assert_eq!(visual_col_at(&text, 0, 8, lh, 4), 14, "on ')'");
-        assert_eq!(
-            visual_col_at(&text, 0, 9, lh, 4),
-            15,
-            "EOL cursor sits before trailing hint"
-        );
+        assert_eq!(line.width(), 22);
+        assert_eq!(line.col_of(3), 3, "on '('");
+        assert_eq!(line.col_of(4), 7, "on '1' after 'a: '");
+        assert_eq!(line.col_of(7), 13, "on '2' after 'b: '");
+        assert_eq!(line.col_of(8), 14, "on ')'");
+        assert_eq!(line.col_of(9), 15, "EOL cursor sits before trailing hint");
     }
 
     #[test]
     fn mouse_click_maps_back_through_hints() {
         let text = Rope::from_str("let x = 1;\n");
         let hints = [hint(5, ": i32")];
-        let lh = hints_on_line(&text, 0, &hints);
-        assert_eq!(char_col_at_visual(&text, 0, 4, lh, 4), 4);
-        assert_eq!(char_col_at_visual(&text, 0, 6, lh, 4), 5, "inside hint");
-        assert_eq!(char_col_at_visual(&text, 0, 10, lh, 4), 5, "on space");
-        assert_eq!(char_col_at_visual(&text, 0, 11, lh, 4), 6, "on '='");
-        assert_eq!(char_col_at_visual(&text, 0, 99, lh, 4), 10, "past EOL");
+        let line = VisualLine::new(&text, 0, &hints, 4);
+        assert_eq!(line.char_at(4), 4);
+        assert_eq!(line.char_at(6), 5, "inside hint");
+        assert_eq!(line.char_at(10), 5, "on space");
+        assert_eq!(line.char_at(11), 6, "on '='");
+        assert_eq!(line.char_at(99), 10, "past EOL");
     }
 
     #[test]
     fn hints_with_tabs_and_wide_chars() {
         let text = Rope::from_str("a\t日\n");
         let hints = [hint(1, ":")];
-        let lh = hints_on_line(&text, 0, &hints);
+        let line = VisualLine::new(&text, 0, &hints, 4);
         // 'a' (0..1), ':' (1..2), '\t' expands to col 4 (2..4), '日' (4..6)
-        assert_eq!(visual_line_width(&text, 0, lh, 4), 6);
-        assert_eq!(visual_col_at(&text, 0, 1, lh, 4), 2, "on tab after hint");
-        assert_eq!(visual_col_at(&text, 0, 2, lh, 4), 4, "on wide char");
+        assert_eq!(line.width(), 6);
+        assert_eq!(line.col_of(1), 2, "on tab after hint");
+        assert_eq!(line.col_of(2), 4, "on wide char");
     }
 }
