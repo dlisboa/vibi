@@ -117,18 +117,13 @@ fn a_long_output_follows_the_end_and_scrolls() {
 
 #[test]
 fn percent_is_the_current_file_and_the_command_runs_in_its_root() {
-    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/test-tmp/sh_popup");
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(dir.join(".git")).expect("create dir");
-    std::fs::write(dir.join("my file.txt"), "x\n").expect("write");
-    let mut h = Harness::with_size("", 80, 20);
-    h.keys(&format!(":e {}<CR>", dir.join("my file.txt").display()));
-    h.keys(":sh cat %; pwd<CR>");
+    let (mut h, _dir) = open_file("sh_popup");
+    h.keys(":sh cat %; basename \"$PWD\"<CR>");
     let screen = h.screen();
-    assert!(screen.contains('x'), "{screen}");
+    assert!(screen.contains("│ x "), "the text of the file:\n{screen}");
     assert!(
-        screen.contains("sh_popup"),
-        "pwd is the project root:\n{screen}"
+        screen.contains("│ sh_popup "),
+        "the directory is the project root:\n{screen}"
     );
 }
 
@@ -170,7 +165,9 @@ fn output_over_the_line_limit_is_cut_and_the_command_stops() {
 }
 
 /// A project directory `target/test-tmp/{name}` with `my file.txt`, which
-/// the harness has open.
+/// the harness has open. The popup cuts a line that is wider than the
+/// screen, and the checkout can have a path of any length. So do not look
+/// for the full path of the directory on the screen.
 fn open_file(name: &str) -> (Harness, std::path::PathBuf) {
     let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("target/test-tmp")
@@ -178,7 +175,7 @@ fn open_file(name: &str) -> (Harness, std::path::PathBuf) {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join(".git")).expect("create dir");
     std::fs::write(dir.join("my file.txt"), "x\n").expect("write");
-    let mut h = Harness::with_size("", 300, 20);
+    let mut h = Harness::with_size("", 60, 20);
     h.keys(&format!(":e {}<CR>", dir.join("my file.txt").display()));
     (h, dir)
 }
@@ -186,16 +183,12 @@ fn open_file(name: &str) -> (Harness, std::path::PathBuf) {
 #[test]
 fn name_variables_expand_to_the_parts_of_the_path() {
     let (mut h, dir) = open_file("sh_vars_parts");
-    h.keys(":sh echo name={filename}. dir={filedir}. path={filepath}.<CR>");
-    let screen = h.screen();
-    assert!(screen.contains("name=my file.txt."), "{screen}");
-    assert!(
-        screen.contains(&format!("dir={}.", dir.display())),
-        "{screen}"
-    );
-    assert!(
-        screen.contains(&format!("path={}.", dir.join("my file.txt").display())),
-        "{screen}"
+    h.keys(":sh echo {filename} : {filedir} : {filepath} > parts.txt<CR>");
+    let parts = std::fs::read_to_string(dir.join("parts.txt")).expect("the command wrote it");
+    let file = dir.join("my file.txt");
+    assert_eq!(
+        parts,
+        format!("my file.txt : {} : {}\n", dir.display(), file.display())
     );
 }
 
