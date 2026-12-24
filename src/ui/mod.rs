@@ -8,6 +8,7 @@ pub mod cursor;
 pub mod editor_view;
 pub mod error_box;
 pub mod gutter;
+mod highlight;
 pub mod hover;
 mod list;
 pub mod markdown;

@@ -5,9 +5,12 @@
 //! spaces up to the next tab stop (or `→` with `show_whitespace`), and a control
 //! char becomes `^X`, matching `core::width`.
 
+use std::ops::Range;
+
 use ropey::Rope;
 use unicode_segmentation::UnicodeSegmentation;
 
+use super::highlight::{StyledRange, styled_ranges};
 use super::style::{Modifiers, Style};
 use super::surface::Surface;
 use super::{gutter, statusline};
@@ -74,7 +77,7 @@ struct ViewCtx<'a> {
     doc: &'a Document,
     view: &'a View,
     /// The syntax spans on the screen, in paint order, with their styles.
-    highlights: Vec<(usize, usize, Style)>,
+    highlights: Vec<StyledRange>,
     text: &'a Rope,
     text_area: Rect,
     gutter: Rect,
@@ -491,22 +494,9 @@ fn style_span(
 
 /// The syntax highlights of `lines`, with the theme style of each scope.
 /// A help document gets the `|tag|` links on top.
-fn syntax_styles(
-    editor: &Editor,
-    doc: &Document,
-    lines: std::ops::Range<usize>,
-) -> Vec<(usize, usize, Style)> {
+fn syntax_styles(editor: &Editor, doc: &Document, lines: Range<usize>) -> Vec<StyledRange> {
     let theme = &editor.config.theme;
-    let mut out = Vec::new();
-    if let Some(syntax) = &doc.syntax {
-        let style = |h: crate::syntax::Highlight| (h.start, h.end, theme.get(h.scope));
-        out.extend(
-            syntax
-                .highlights(&doc.text, lines.clone())
-                .into_iter()
-                .map(style),
-        );
-    }
+    let mut out = styled_ranges(doc.syntax.as_ref(), &doc.text, lines.clone(), theme);
     if doc.help.is_some() {
         out.extend(help_links(
             &doc.text,
@@ -518,11 +508,7 @@ fn syntax_styles(
 }
 
 /// The `|tag|` links on `lines` of a help document, with `style`.
-fn help_links(
-    text: &Rope,
-    lines: std::ops::Range<usize>,
-    style: Style,
-) -> Vec<(usize, usize, Style)> {
+fn help_links(text: &Rope, lines: Range<usize>, style: Style) -> Vec<StyledRange> {
     let end = lines.end.min(text.len_lines());
     (lines.start..end)
         .flat_map(|line| {

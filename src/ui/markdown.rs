@@ -7,9 +7,11 @@
 
 use ropey::Rope;
 
+use super::highlight::{StyledRange, style_at, styled_ranges};
 use super::menu::{Line, Span};
 use super::style::Style;
 use super::theme::Theme;
+use crate::core::position::line_text;
 use crate::syntax::Syntax;
 
 /// One row of rendered Markdown.
@@ -103,42 +105,19 @@ fn render_code_block(code: &str, lang: Option<&str>, theme: &Theme) -> Vec<Line>
     let text = Rope::from_str(code);
     let syntax = lang.and_then(|l| Syntax::parse(&text, l));
     let total = text.len_lines().max(1);
-    let spans: Vec<(usize, usize, Style)> = syntax.as_ref().map_or_else(Vec::new, |s| {
-        s.highlights(&text, 0..total)
-            .into_iter()
-            .map(|h| (h.start, h.end, theme.get(h.scope)))
-            .collect()
-    });
-    let mut out = Vec::new();
-    for line_idx in 0..total {
-        let start = text.line_to_char(line_idx);
-        let content: String = text
-            .line(line_idx)
-            .chars()
-            .take_while(|&c| c != '\n')
-            .collect();
-        out.push(highlighted_line(&content, start, &spans));
-    }
-    out
+    let ranges = styled_ranges(syntax.as_ref(), &text, 0..total, theme);
+    (0..total)
+        .map(|line| highlighted_line(&text, line, &ranges))
+        .collect()
 }
 
-/// Group consecutive characters of `content` that share the same highlight style.
-fn highlighted_line(content: &str, line_start: usize, spans: &[(usize, usize, Style)]) -> Line {
+/// `line` of `text`, with one span for each run of chars that share a style.
+fn highlighted_line(text: &Rope, line: usize, ranges: &[StyledRange]) -> Line {
     let mut out: Vec<Span> = Vec::new();
-    for (offset, ch) in content.chars().enumerate() {
-        let abs = line_start + offset;
-        let style = spans
-            .iter()
-            .rev()
-            .find(|&&(s, e, _)| abs >= s && abs < e)
-            .map_or(Style::new(), |&(_, _, st)| st);
-        if let Some(last) = out.last_mut()
-            && last.style == style
-        {
-            last.text.push(ch);
-        } else {
-            out.push(Span::new(ch.to_string(), style));
-        }
+    let start = text.line_to_char(line);
+    for (offset, ch) in line_text(text, line).chars().enumerate() {
+        let style = style_at(ranges, start + offset);
+        push_span(&mut out, ch.encode_utf8(&mut [0; 4]), style);
     }
     Line::new(out)
 }
@@ -174,6 +153,7 @@ fn parse_inline(text: &str, theme: &Theme) -> Vec<Span> {
     out
 }
 
+/// Add `text` to the last span if it has the same style, else as a new span.
 fn push_span(out: &mut Vec<Span>, text: &str, style: Style) {
     if let Some(last) = out.last_mut()
         && last.style == style

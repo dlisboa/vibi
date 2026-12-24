@@ -23,6 +23,7 @@ use std::time::Instant;
 use ropey::Rope;
 
 use super::compositor::{Component, EventResult};
+use super::highlight::{StyledRange, style_at, styled_ranges};
 use super::list::VisibleRows;
 pub use super::picker_matches::MAX_ROWS;
 use super::picker_matches::Matches;
@@ -376,12 +377,7 @@ impl<T: PickerItem> Picker<T> {
         let top = target_line
             .saturating_sub(vis / 3)
             .min(total.saturating_sub(vis));
-        let highlights = cached.syntax.as_ref().map_or_else(Vec::new, |s| {
-            s.highlights(&cached.text, top..top + vis)
-                .into_iter()
-                .map(|h| (h.start, h.end, theme.get(h.scope)))
-                .collect()
-        });
+        let highlights = styled_ranges(cached.syntax.as_ref(), &cached.text, top..top + vis, theme);
         // Line numbers on the left, if the pane is wide enough.
         let digits = total.to_string().len();
         let gutter_w = u16::try_from(digits + 1).unwrap_or(0);
@@ -606,7 +602,7 @@ fn draw_preview_line(
     surface: &mut Surface,
     text: &Rope,
     line: usize,
-    highlights: &[(usize, usize, Style)],
+    highlights: &[StyledRange],
     area: Rect,
     y: u16,
     base: Style,
@@ -622,12 +618,7 @@ fn draw_preview_line(
         if x >= area.right() {
             break;
         }
-        let abs = start + offset;
-        let syn = highlights
-            .iter()
-            .rev()
-            .find(|&&(s, e, _)| abs >= s && abs < e)
-            .map_or(Style::new(), |&(_, _, st)| st);
+        let syn = style_at(highlights, start + offset);
         let shown = if ch == '\t' {
             "    ".to_string()
         } else {

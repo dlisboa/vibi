@@ -1,7 +1,8 @@
 # Syntax highlighting
 
-Code: `src/syntax/mod.rs` (`Syntax`), `src/syntax/languages.rs` (the grammars), `src/ui/editor_view.rs`
-(`syntax_styles`, `draw_syntax`). Decision: ADR [0009](adr/0009-tree-sitter.md).
+Code: `src/syntax/mod.rs` (`Syntax`), `src/syntax/languages.rs` (the grammars), `src/ui/highlight.rs`
+(the style of each scope), `src/ui/editor_view.rs` (`syntax_styles`, `draw_syntax`). Decision: ADR
+[0009](adr/0009-tree-sitter.md).
 
 ```text
 Document::open ──▶ detect(rules, path, first line) ──▶ Document::set_language(id)
@@ -218,9 +219,10 @@ that an inner node (an escape in a string) is painted
 over its parent; for equal spans, the earlier pattern last, because the first pattern in a query
 file wins.
 
-`editor_view` maps each span's scope to a style with `Theme::get` (with parent fallback,
-`function.method` → `function`) and paints the foreground before the cursor line, selection and
-search layers. A span that crosses lines is clipped to each line.
+`ui::highlight::styled_ranges` maps each span's scope to a style with `Theme::get` (with parent
+fallback, `function.method` → `function`). `editor_view` paints the foreground before the cursor
+line, selection and search layers. A span that crosses lines is clipped to each line. The picker
+preview and the code blocks of Markdown popups read the style of one char with `style_at`.
 
 ## Pictures
 
