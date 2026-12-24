@@ -242,6 +242,12 @@ impl Document {
         }
     }
 
+    /// The version of the text that the language server has. `None` if no
+    /// server has the document.
+    pub fn lsp_version(&self) -> Option<i64> {
+        self.lsp.as_ref().map(|l| l.version)
+    }
+
     /// The language id of the document (an LSP language id), or `None`.
     /// The statusline, the sign column, the LSP, the syntax tree, the indent
     /// rules and the comment commands all use this id. It does not read the

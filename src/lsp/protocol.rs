@@ -226,9 +226,10 @@ pub fn hover_text(result: &Json) -> String {
     text.trim().to_string()
 }
 
-/// True if `capabilities` from `initialize` advertise `inlayHintProvider`.
-pub fn supports_inlay_hints(caps: &Json) -> bool {
-    caps.get("inlayHintProvider")
+/// True if the `capabilities` from `initialize` advertise `provider`, for
+/// example `inlayHintProvider`.
+pub fn supports(caps: &Json, provider: &str) -> bool {
+    caps.get(provider)
         .is_some_and(|v| !matches!(v, Json::Null | Json::Bool(false)))
 }
 
@@ -347,16 +348,13 @@ mod tests {
 
     #[test]
     fn inlay_hint_capability_detection() {
-        assert!(!supports_inlay_hints(&Json::Null));
-        assert!(!supports_inlay_hints(&obj! {}));
-        assert!(!supports_inlay_hints(
-            &obj! { "inlayHintProvider" => false }
-        ));
-        assert!(!supports_inlay_hints(
-            &obj! { "inlayHintProvider" => Json::Null }
-        ));
-        assert!(supports_inlay_hints(&obj! { "inlayHintProvider" => true }));
-        assert!(supports_inlay_hints(
+        let supports_hints = |caps: &Json| supports(caps, "inlayHintProvider");
+        assert!(!supports_hints(&Json::Null));
+        assert!(!supports_hints(&obj! {}));
+        assert!(!supports_hints(&obj! { "inlayHintProvider" => false }));
+        assert!(!supports_hints(&obj! { "inlayHintProvider" => Json::Null }));
+        assert!(supports_hints(&obj! { "inlayHintProvider" => true }));
+        assert!(supports_hints(
             &obj! { "inlayHintProvider" => obj! { "resolveProvider" => false } }
         ));
     }

@@ -6,13 +6,13 @@ use std::time::{Duration, Instant};
 
 use super::App;
 
-use super::lsp_features::{PendingRequest, RequestKind};
+use super::lsp_features::RequestKind;
 use crate::core::position::last_line;
 use crate::editor::document::DocId;
 use crate::lsp::client::ServerId;
 use crate::lsp::json::Json;
 use crate::lsp::position::Encoding;
-use crate::lsp::protocol::{inlay_hint_params, inlay_hints_from, supports_inlay_hints};
+use crate::lsp::protocol::{inlay_hint_params, inlay_hints_from, supports};
 use crate::term::backend::Backend;
 
 /// Debounce delay after an edit or scroll while inlay hints are active.
@@ -173,11 +173,12 @@ impl<B: Backend> App<B> {
         self.sync_inlay_hints();
     }
 
-    /// Handle a `textDocument/inlayHint` reply, dropping stale or inactive ones.
+    /// Handle the reply to `textDocument/inlayHint` request `request_id`,
+    /// which was for `version` of `doc_id`. Drop a stale or inactive one.
     pub(super) fn on_inlay_hints(
         &mut self,
         request_id: u64,
-        pending: PendingRequest,
+        (doc_id, version): (DocId, i64),
         result: &Json,
         enc: Encoding,
     ) {
@@ -187,18 +188,15 @@ impl<B: Backend> App<B> {
         let is_latest = self
             .lsp
             .as_ref()
-            .and_then(|l| l.inlay.latest_req.get(&pending.doc).copied())
-            == Some(request_id);
+            .is_some_and(|l| l.inlay.latest_req.get(&doc_id) == Some(&request_id));
         if !is_latest {
             return;
         }
-        let Some(doc) = self.editor.docs.get_mut(&pending.doc) else {
-            return;
-        };
-        if doc.lsp.as_ref().map(|l| l.version) != Some(pending.version) {
-            return;
+        if let Some(doc) = self.editor.docs.get_mut(&doc_id)
+            && doc.lsp_version() == Some(version)
+        {
+            doc.inlay_hints = inlay_hints_from(result, &doc.text, enc);
         }
-        doc.inlay_hints = inlay_hints_from(result, &doc.text, enc);
     }
 
     /// Document version if `doc_id` is open on a ready server that advertises
@@ -208,8 +206,8 @@ impl<B: Backend> App<B> {
         let doc = self.editor.docs.get(&doc_id)?;
         let state = doc.lsp.as_ref().filter(|s| s.version > 0)?;
         let server = lsp.registry.server(ServerId(state.server))?;
-        (server.ready && server.alive && supports_inlay_hints(&server.capabilities))
-            .then_some(state.version)
+        let capable = supports(&server.capabilities, "inlayHintProvider");
+        (server.ready && server.alive && capable).then_some(state.version)
     }
 
     /// Send `textDocument/inlayHint` for `doc_id` and record its tracking state.
@@ -224,15 +222,12 @@ impl<B: Backend> App<B> {
             return;
         };
         let params = inlay_hint_params(&uri, &doc.text, key.start_line, key.end_line, enc);
-        let Some(lsp) = self.lsp.as_mut() else { return };
-        if let Some(req_id) = lsp
-            .registry
-            .request(server, "textDocument/inlayHint", params)
-        {
-            lsp.pending.insert(
-                (server, req_id),
-                PendingRequest::new(RequestKind::InlayHints, doc_id, key.version),
-            );
+        let kind = RequestKind::InlayHints {
+            doc: doc_id,
+            version: key.version,
+        };
+        let sent = self.send_request(server, "textDocument/inlayHint", params, kind);
+        if let (Some(req_id), Some(lsp)) = (sent, self.lsp.as_mut()) {
             lsp.inlay.requested.insert(doc_id, key);
             lsp.inlay.latest_req.insert(doc_id, req_id);
             lsp.inlay.scheduled.remove(&doc_id);

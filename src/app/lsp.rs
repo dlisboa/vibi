@@ -21,7 +21,7 @@ use std::path::Path;
 use std::sync::mpsc::Sender;
 
 use super::App;
-use super::lsp_features::{CompletionSession, PendingRequest};
+use super::lsp_features::{CompletionSession, RequestKind};
 use super::lsp_inlay::InlayHintTracker;
 use crate::config::lsp::LspConfig;
 use crate::editor::document::{DocId, Document};
@@ -56,7 +56,7 @@ pub struct LspState {
     /// The servers.
     pub registry: Registry,
     /// The requests that wait for a reply (`lsp_features`).
-    pub(super) pending: HashMap<(ServerId, u64), PendingRequest>,
+    pub(super) pending: HashMap<(ServerId, u64), RequestKind>,
     /// The documents that a server has open, and their URIs.
     pub(super) open: HashMap<DocId, (ServerId, String)>,
     /// Documents without a server, so that the search runs once.
@@ -132,8 +132,8 @@ impl<B: Backend> App<B> {
                 id: request,
                 result,
             }) => {
-                if let Some(pending) = lsp.pending.remove(&(id, request)) {
-                    self.on_reply(id, request, pending, result);
+                if let Some(kind) = lsp.pending.remove(&(id, request)) {
+                    self.on_reply(id, request, kind, result);
                 }
             }
             Some(Incoming::Notification { method, params }) => {
