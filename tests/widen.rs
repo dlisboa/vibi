@@ -28,16 +28,13 @@ fn alt_o_word_then_quotes_then_parens() {
 
 #[test]
 fn alt_o_multiline_block_then_paragraph() {
+    // `aw` does not take the indent, so it is the same text as `iw` here, and
+    // the ladder skips it.
     let before = "fn x() {\n    a|b\n}\n\nnext\n";
-    assert_eq!(
-        text_after(before, "<C-9><C-9><C-9>d"),
-        "fn x() {\n}\n\nnext\n"
-    );
-    assert_eq!(
-        text_after(before, "<C-9><C-9><C-9><C-9>d"),
-        "fn x() \n\nnext\n"
-    );
-    assert_eq!(text_after(before, "<C-9><C-9><C-9><C-9><C-9>d"), "\nnext\n");
+    assert_eq!(text_after(before, "<C-9>d"), "fn x() {\n    \n}\n\nnext\n");
+    assert_eq!(text_after(before, "<C-9><C-9>d"), "fn x() {\n}\n\nnext\n");
+    assert_eq!(text_after(before, "<C-9><C-9><C-9>d"), "fn x() \n\nnext\n");
+    assert_eq!(text_after(before, "<C-9><C-9><C-9><C-9>d"), "\nnext\n");
 }
 
 #[test]

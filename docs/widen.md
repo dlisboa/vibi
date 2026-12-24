@@ -15,7 +15,8 @@ Code: `src/core/widen.rs` (the ladder), `src/commands/widen.rs` (the commands),
 `TextObjectLadder::expand(text, range)` collects these objects at the start of the range, inner and
 around: word, the three quotes, the four bracket pairs and tags at each nesting depth, paragraph,
 and the whole file. It picks the smallest one that **strictly contains** the range. An object
-that is equal to the range is skipped, so `i(` is skipped when `a"` already covers the same text.
+that is equal to the range is skipped, so `i(` is skipped when `a"` already covers the same text, and
+`aw` is skipped on the only word of a line (it does not take the indent).
 
 ```
 f("a|bc d")      start: the empty range at the cursor

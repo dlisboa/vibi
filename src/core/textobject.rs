@@ -194,12 +194,20 @@ fn words(text: &Rope, pos: usize, big: bool, inner: bool, count: usize) -> Optio
         end = word_and_blanks_end(text, end, big);
     }
     if !is_space_at(text, pos) && !is_space_at(text, end - 1) {
-        let line_start = text.line_to_char(text.char_to_line(pos));
-        while start > line_start && is_space_at(text, start - 1) {
-            start -= 1;
-        }
+        start = blanks_before(text, start, big);
     }
     Some((start, end))
+}
+
+/// The start of the blanks before the word at `start`, or `start` if there are
+/// none. The indent of the line does not count: it stays, as in Vim.
+fn blanks_before(text: &Rope, start: usize, big: bool) -> usize {
+    let line_start = text.line_to_char(text.char_to_line(start));
+    if start == line_start || !is_space_at(text, start - 1) {
+        return start;
+    }
+    let blanks = run(text, start - 1, big).0;
+    if blanks > line_start { blanks } else { start }
 }
 
 /// The end of one step of `aw` from `pos`: blanks with the word after them,

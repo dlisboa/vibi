@@ -489,7 +489,7 @@ resolves it to `Resolution::OperatorObject` after an operator (`diw`) or to
 
 | Keys | Object | Inner | Around |
 |---|---|---|---|
-| `iw` `aw` | word | the run of same-class chars | plus trailing blanks; at the end of a line, plus leading blanks |
+| `iw` `aw` | word | the run of same-class chars | plus trailing blanks; at the end of a line, plus leading blanks, but not the indent |
 | `iW` `aW` | WORD | as `w`, with punctuation in the word | |
 | `is` `as` | sentence | to and with `.` `!` `?` | plus trailing blanks |
 | `ip` `ap` | paragraph (**linewise**) | the block of non-blank (or blank) lines | plus the blank lines after it |
