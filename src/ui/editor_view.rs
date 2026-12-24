@@ -348,10 +348,17 @@ fn draw_selection(
     let takes_break = span.start <= line.end && span.end > line.end;
     let ends_here = kind == VisualKind::Char && span.end == line.end + 1;
     if takes_break && (start >= end || ends_here) {
-        let col = ctx.visual_line(row.line).col_of(line.len());
-        if let Some(x) = row.x_of(col) {
-            surface.set_style(Rect::new(x, row.cells.y, 1, 1), style);
-        }
+        style_line_break(ctx, surface, row, style);
+    }
+}
+
+/// Give the cell after the text of the row's line the style `style`, if
+/// visible. A line break has no char on the screen.
+fn style_line_break(ctx: &ViewCtx<'_>, surface: &mut Surface, row: Row, style: Style) {
+    let len = line_len_no_eol(ctx.text, row.line);
+    let col = ctx.visual_line(row.line).col_of(len);
+    if let Some(x) = row.x_of(col) {
+        surface.set_style(Rect::new(x, row.cells.y, 1, 1), style);
     }
 }
 
@@ -372,8 +379,14 @@ fn draw_secondary_cursors(ctx: &ViewCtx<'_>, surface: &mut Surface, row: Row) {
     let style = ctx.editor.config.theme.secondary_cursor;
     for (i, cursor) in ctx.view.cursors.iter().enumerate() {
         let pos = cursor.pos.min(ctx.text.len_chars());
-        if i != primary && ctx.text.char_to_line(pos) == row.line {
+        if i == primary || ctx.text.char_to_line(pos) != row.line {
+            continue;
+        }
+        let line = line_bounds(ctx.text, row.line);
+        if pos < line.end {
             style_span(ctx, surface, row, (pos, pos + 1), style);
+        } else {
+            style_line_break(ctx, surface, row, style);
         }
     }
 }

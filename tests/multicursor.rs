@@ -287,3 +287,14 @@ fn visual_line_operators_merge_selections_that_share_lines() {
     h.keys("<C-n><C-n>J");
     assert_eq!(h.text(), "foo foo x\n");
 }
+
+#[test]
+fn a_cursor_on_an_empty_line_is_drawn() {
+    let mut h = Harness::new("ab\n|\ncd\n");
+    h.keys("<A-j>");
+    assert_eq!(h.markup(), "ab\n|\n|cd\n");
+    let bg = h.app.editor.config.theme.secondary_cursor.bg;
+    let screen = &h.app.backend().screen;
+    let drawn = (0..80).any(|x| screen.get(x, 1).is_some_and(|cell| cell.style.bg == bg));
+    assert!(drawn, "the cursor that is not primary");
+}

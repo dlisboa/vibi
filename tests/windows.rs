@@ -305,3 +305,14 @@ fn an_inlay_hint_moves_the_cursor_to_another_window() {
     h.keys("<C-w>k");
     assert_ne!(focus_area(&h).x, 0, "the cursor is after 50 cells of hint");
 }
+
+#[test]
+fn with_wrap_the_screen_follows_the_cursor_down() {
+    let long = "x".repeat(100);
+    let mut h = Harness::with_size(&format!("|{long}\n{long}\n{long}\nlast\n"), 30, 8);
+    h.keys(":set wrap<CR>G");
+    assert!(h.screen().contains("last"), "{}", h.screen());
+    h.keys("gg");
+    let top = h.screen().lines().next().unwrap_or("").to_string();
+    assert!(top.contains('x'), "{}", h.screen());
+}

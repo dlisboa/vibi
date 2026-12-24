@@ -24,5 +24,6 @@ task that removes it.
 | Crash recovery works for a panic only. `kill -9`, a power loss, a stack overflow or a fault in the C code of a grammar loses the unsaved text. | open ([ADR 0019](adr/0019-crash-recovery.md)) |
 | `dw` on an empty line deletes nothing. Vim deletes the line break. | open |
 | A text object in visual mode replaces the selection; it does not extend a selection that is already larger. | open |
+| With `:set wrap`, a line that is taller than the window always shows its first row: a cursor past the last row is off the screen. | open |
 | Alt keys need "Use Option as Meta key" in the terminal settings. | — (terminal setting) |
 | The VT parser in the tests understands only CSI sequences and UTF-8 text, because vibi writes nothing else. | — (by design) |
