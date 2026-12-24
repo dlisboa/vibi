@@ -53,14 +53,8 @@ impl<B: Backend> App<B> {
             return false;
         }
         if let Some((register, keys)) = self.editor.recording.take() {
-            self.editor.registers.set_named(
-                register,
-                Yank {
-                    parts: Vec::new(),
-                    text: keys,
-                    linewise: false,
-                },
-            );
+            let macro_keys = Yank::new(keys, false);
+            self.editor.registers.set_named(register, macro_keys);
         }
         true
     }

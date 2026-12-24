@@ -32,6 +32,17 @@ pub struct Yank {
     pub parts: Vec<String>,
 }
 
+impl Yank {
+    /// The yank of one cursor.
+    pub fn new(text: String, linewise: bool) -> Self {
+        Self {
+            text,
+            linewise,
+            parts: Vec::new(),
+        }
+    }
+}
+
 /// What put the text in a register. It decides which numbered register
 /// gets it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,13 +95,7 @@ impl Registers {
 
     /// The text in register `name` (`None` or `"`: the unnamed register).
     pub fn get(&self, name: Option<char>) -> Option<Yank> {
-        let charwise = |text: &str| {
-            (!text.is_empty()).then(|| Yank {
-                parts: Vec::new(),
-                text: text.to_string(),
-                linewise: false,
-            })
-        };
+        let charwise = |text: &str| (!text.is_empty()).then(|| Yank::new(text.to_string(), false));
         match name {
             None | Some('"') => self.unnamed.clone(),
             Some('0') => self.yank.clone(),
@@ -130,11 +135,7 @@ impl Registers {
                     text.push('\n');
                 }
                 text.push_str(&yank.text);
-                Yank {
-                    parts: Vec::new(),
-                    text,
-                    linewise: old.linewise || yank.linewise,
-                }
+                Yank::new(text, old.linewise || yank.linewise)
             }
         };
         *slot = Some(joined);
@@ -158,9 +159,6 @@ fn copy_to_clipboard(text: &str) {
 fn paste_from_clipboard() -> Option<Yank> {
     let out = Command::new("pbpaste").output().ok()?;
     let text = String::from_utf8(out.stdout).ok()?;
-    (!text.is_empty()).then(|| Yank {
-        parts: Vec::new(),
-        linewise: text.ends_with('\n'),
-        text,
-    })
+    let linewise = text.ends_with('\n');
+    (!text.is_empty()).then(|| Yank::new(text, linewise))
 }

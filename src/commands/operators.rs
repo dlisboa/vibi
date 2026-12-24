@@ -175,11 +175,7 @@ pub fn yank_text(text: &Rope, range: OpRange) -> Yank {
     if range.linewise && !s.ends_with('\n') {
         s.push('\n');
     }
-    Yank {
-        parts: Vec::new(),
-        text: s,
-        linewise: range.linewise,
-    }
+    Yank::new(s, range.linewise)
 }
 
 /// Put the cursor of each range at its position in `positions`. With one

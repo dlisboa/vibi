@@ -308,11 +308,7 @@ fn store_block(editor: &mut Editor, kind: YankKind, spans: &[Span]) {
         .iter()
         .map(|s| text.slice(s.start..s.end).to_string())
         .collect();
-    let yank = Yank {
-        parts: Vec::new(),
-        text: lines.join("\n"),
-        linewise: false,
-    };
+    let yank = Yank::new(lines.join("\n"), false);
     editor.registers.set(editor.register, yank, kind);
 }
 
