@@ -45,6 +45,8 @@ cursors        ranges                      one changeset           cursors after
 
 - One cursor is a list of one range. The code is the same for one and for several ranges. The module
   doc of `operators.rs` lists the few differences.
+- `gu`, `gU`, `g~`, `>`, `<` and `=` make no undo step if they change nothing at any cursor. If they
+  change text at one cursor or more, that is one undo step for all cursors.
 - `OpRanges::without_overlaps` sorts the ranges and drops a range that overlaps the range before it.
 - `d` joins whole lines that touch into one edit (`delete_edits`). A delete of the last line also
   deletes the line break before it, and that line break can be in the range of the cursor above.

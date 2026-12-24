@@ -90,6 +90,46 @@ fn multi_undo_is_one_step() {
 }
 
 #[test]
+fn an_operator_that_changes_nothing_is_not_an_undo_step() {
+    let cases = [
+        ("ab\ncd\n", "<A-j>guw"),
+        ("ab\ncd\n", "<A-j>viwu"),
+        ("AB\nCD\n", "<A-j>gUw"),
+        ("12\n34\n", "<A-j>g~w"),
+        ("ab\ncd\n", "<A-j><lt><lt>"),
+        ("ab\ncd\n", "<A-j>=="),
+        ("ab\n\n\n", "j<A-j>>>"),
+    ];
+    // `u` must undo the `x`, and not a step of the operator.
+    let adds_a_step = |&(text, keys): &(&str, &str)| {
+        text_after(&format!("|{text}"), &format!("x{keys}u")) != text
+    };
+    let wrong: Vec<_> = cases.into_iter().filter(adds_a_step).collect();
+    assert_eq!(wrong, []);
+}
+
+#[test]
+fn an_operator_that_changes_text_at_one_cursor_is_one_undo_step() {
+    assert_eq!(text_after("|ab\n|CD\n", "guw"), "ab\ncd\n");
+    assert_eq!(text_after("|ab\n|CD\n", "guwu"), "ab\nCD\n");
+    assert_eq!(text_after("|ab\n|\tcd\n", "<lt><lt>"), "ab\ncd\n");
+    assert_eq!(text_after("|ab\n|\tcd\n", "<lt><lt>u"), "ab\n\tcd\n");
+}
+
+#[test]
+fn an_operator_that_changes_nothing_moves_the_cursors() {
+    assert_eq!(markup_after("|ab c|d", "guiw"), "|ab |cd");
+    assert_eq!(markup_after("a|b\nc|d\n", "guiw"), "|ab\n|cd\n");
+    assert_eq!(markup_after("a|b\nc|d\n", "=="), "|ab\n|cd\n");
+    assert_eq!(markup_after("a|b\nc|d\n", "<lt><lt>"), "|ab\n|cd\n");
+    // A cursor with no range goes away, as when the text changes.
+    assert_eq!(
+        markup_after("(a|b)\n(c|d)\ne|f\n", "gui("),
+        "(|ab)\n(|cd)\nef\n"
+    );
+}
+
+#[test]
 fn overlapping_selections_merge() {
     let mut h = Harness::new("|a|bc");
     h.keys("vl");

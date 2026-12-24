@@ -14,8 +14,10 @@
 //!   that `p` with the same number of cursors pastes each its own part.
 //! - With several ranges, the cursors that have no range go away.
 //! - `=` asks the language server only for one range.
-//! - One range that `gu`, `>` and similar operators do not change makes no
-//!   undo step. Several ranges do.
+//!
+//! `gu`, `gU`, `g~`, `>`, `<` and `=` make no undo step if they change
+//! nothing in any range. Vim makes one. Without it, the next `u` undoes a
+//! change that you can see.
 //!
 //! `!` and `gq` act on the range of the primary cursor only.
 
@@ -279,11 +281,10 @@ fn change_edit(text: &Rope, range: OpRange) -> Edit {
 /// start of their ranges.
 fn set_case(editor: &mut Editor, case: Case, ranges: &OpRanges) {
     let (view, doc) = editor.current_mut();
-    let several = ranges.list.len() > 1;
     let edit_of = |range: &OpRange| {
         let old = doc.text.slice(range.start..range.end).to_string();
         let new = change_case(&old, case);
-        (several || new != old).then(|| Edit::replace(range.start..range.end, new))
+        (new != old).then(|| Edit::replace(range.start..range.end, new))
     };
     let edits: Vec<Edit> = ranges.list.iter().filter_map(edit_of).collect();
     if !edits.is_empty() {
@@ -331,7 +332,7 @@ fn indent(editor: &mut Editor, op: Operator, ranges: &OpRanges) {
     let first_line = |range: &OpRange| text.char_to_line(range.start);
     let first_lines: Vec<usize> = ranges.list.iter().map(first_line).collect();
     let (view, doc) = editor.current_mut();
-    if ranges.list.len() > 1 || !edits.is_empty() {
+    if !edits.is_empty() {
         doc.apply_edits(edits, &mut view.cursors);
     }
     let text = &doc.text;
