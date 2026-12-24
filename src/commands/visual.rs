@@ -6,9 +6,10 @@
 //!
 //! Char and line selections reuse `operators::run_operator`, so `d`, `y`,
 //! `c` follow the same rules as with a motion. A block selection has one
-//! span per line; its edits are one changeset (`edit_spans`). Block `I`
-//! and `A` put one cursor on each line and start insert mode: the typed
-//! text appears on all lines at once.
+//! span per line; its edits are one changeset (`edit_spans`). Block `c`,
+//! `I` and `A` put one cursor on each line and start insert mode: the
+//! typed text appears on all lines at once. For `c` and `I`, these are the
+//! lines of `core::selection::block_rows`.
 
 use super::Operator;
 use super::edit::join;
@@ -20,7 +21,7 @@ use crate::core::changeset::Edit;
 use crate::core::cursor::{Cursor, Cursors};
 use crate::core::op_range::{OpRange, OpRanges};
 use crate::core::position::{clamp_normal, line_end_char};
-use crate::core::selection::{Span, VisualKind, block_columns, selection_spans};
+use crate::core::selection::{Span, VisualKind, block_columns, block_rows, selection_spans};
 use crate::core::textobject::TextObject;
 use crate::core::width::char_col_at_display;
 use crate::editor::Editor;
@@ -155,7 +156,9 @@ command!(
     block_insert,
     "Insert before the block on each line (I)",
     |cx| {
-        block_cursors(cx.editor, false);
+        let starts: Vec<usize> = selected_rows(cx.editor).iter().map(|r| r.start).collect();
+        exit(cx.editor);
+        insert_at_columns(cx.editor, &starts);
     }
 );
 
@@ -163,7 +166,9 @@ command!(
     block_append,
     "Append after the block on each line (A)",
     |cx| {
-        block_cursors(cx.editor, true);
+        let ends = block_ends(cx.editor);
+        exit(cx.editor);
+        insert_at_columns(cx.editor, &ends);
     }
 );
 
@@ -216,6 +221,13 @@ fn take_selection(editor: &mut Editor) -> (VisualKind, Vec<Span>) {
     (kind, spans)
 }
 
+/// The part of each line that is in the block of the primary cursor
+/// (`block_rows`).
+fn selected_rows(editor: &Editor) -> Vec<Span> {
+    let (view, doc) = editor.current();
+    block_rows(&doc.text, view.cursors.primary(), editor.doc_tab_width(doc))
+}
+
 /// The lines from the first to the last span of the primary selection, as
 /// one range. Then leave visual mode.
 fn take_lines(editor: &mut Editor) -> Option<OpRange> {
@@ -241,8 +253,9 @@ fn span_range(span: Span, kind: VisualKind) -> OpRange {
 /// range for each cursor.
 fn operator(editor: &mut Editor, op: Operator) {
     if editor.mode == Mode::Visual(VisualKind::Block) {
-        let (_, spans) = take_selection(editor);
-        return block_operator(editor, op, &spans);
+        let rows = selected_rows(editor);
+        exit(editor);
+        return block_operator(editor, op, &rows);
     }
     let ranges = selection_ranges(editor);
     exit(editor);
@@ -267,36 +280,42 @@ fn lines_operator(editor: &mut Editor, op: Operator) {
     }
 }
 
-/// An operator on a block: one span per line, one changeset.
-fn block_operator(editor: &mut Editor, op: Operator, spans: &[Span]) {
+/// An operator on the `rows` of a block, as one changeset. Only `c` uses the
+/// rows that have no text.
+fn block_operator(editor: &mut Editor, op: Operator, rows: &[Span]) {
+    let spans: Vec<Span> = rows.iter().copied().filter(|r| !r.is_empty()).collect();
+    if let Some(kind) = op.yank_kind()
+        && !spans.is_empty()
+    {
+        store_block(editor, kind, &spans);
+    }
+    if op == Operator::Change {
+        return change_block(editor, rows);
+    }
     let Some(top) = spans.first().map(|s| s.start) else {
         return;
     };
-    if let Some(kind) = op.yank_kind() {
-        store_block(editor, kind, spans);
-    }
     let mut case = |case| {
-        edit_spans(editor, spans, |old| Some(change_case(old, case)));
+        edit_spans(editor, &spans, |old| Some(change_case(old, case)));
     };
     match op {
         Operator::Lower => case(Case::Lower),
         Operator::Upper => case(Case::Upper),
         Operator::ToggleCase => case(Case::Toggle),
         Operator::Delete => {
-            edit_spans(editor, spans, |_| None);
+            edit_spans(editor, &spans, |_| None);
         }
-        Operator::Change => return change_block(editor, spans),
         _ => {}
     }
     set_cursor(editor, top);
 }
 
-/// Block `c`: delete the block and start insert mode on each line, in one
-/// undo step.
-fn change_block(editor: &mut Editor, spans: &[Span]) {
+/// Block `c`: delete the block and start insert mode on each of its rows, in
+/// one undo step.
+fn change_block(editor: &mut Editor, rows: &[Span]) {
     let (view, doc) = editor.current_mut();
     doc.history.begin_step(&view.cursors);
-    let starts = edit_spans(editor, spans, |_| None);
+    let starts = edit_spans(editor, rows, |_| None);
     insert_at_columns(editor, &starts);
     let (view, doc) = editor.current_mut();
     doc.history.end_step(&view.cursors);
@@ -334,40 +353,26 @@ fn edit_spans(
     doc.apply_edits_and_map(edits, &mut view.cursors, &starts)
 }
 
-/// Put one cursor before (`I`) or after (`A`) the block on each line, and
-/// start insert mode. `I` skips lines that end before the block. `A` uses
-/// the end of a line that ends inside the block.
-fn block_cursors(editor: &mut Editor, append: bool) {
+/// Where block `A` inserts on each line: after the block, or at the end of a
+/// line that ends before that.
+fn block_ends(editor: &Editor) -> Vec<usize> {
     let (view, doc) = editor.current();
     let tab = editor.doc_tab_width(doc);
-    let cursor = *view.cursors.primary();
+    let cursor = view.cursors.primary();
     let text = &doc.text;
     let anchor = cursor.anchor.unwrap_or(cursor.pos);
     let to_eol = cursor.want_col == Some(usize::MAX);
-    let (left, right) = block_columns(text, anchor, cursor.pos, to_eol, tab);
+    let (_, right) = block_columns(text, anchor, cursor.pos, to_eol, tab);
     let (first, last) = (
         text.char_to_line(anchor.min(cursor.pos)),
         text.char_to_line(anchor.max(cursor.pos)),
     );
-    let positions: Vec<usize> = (first..=last)
-        .filter_map(|line| {
-            let end = line_end_char(text, line);
-            let start = text.line_to_char(line);
-            if append {
-                let col = if to_eol {
-                    usize::MAX
-                } else {
-                    right.saturating_add(1)
-                };
-                Some((start + char_col_at_display(text, line, col, tab)).min(end))
-            } else {
-                let at = start + char_col_at_display(text, line, left, tab);
-                (at < end || left == 0).then_some(at)
-            }
+    (first..=last)
+        .map(|line| {
+            let after = char_col_at_display(text, line, right.saturating_add(1), tab);
+            (text.line_to_char(line) + after).min(line_end_char(text, line))
         })
-        .collect();
-    exit(editor);
-    insert_at_columns(editor, &positions);
+        .collect()
 }
 
 /// Start insert mode with one cursor at each position. The first one is

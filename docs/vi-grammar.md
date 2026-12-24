@@ -389,8 +389,8 @@ the selection.
 
 A block uses display columns, so it is a rectangle on the screen also with tabs and wide chars.
 Its right edge is the far edge of the char under the head or the anchor. After `$`
-(`want_col == usize::MAX`), the block goes to the end of each line. A line that ends before the
-block's left edge has no span.
+(`want_col == usize::MAX`), the block goes to the end of each line. A line with no text in the block
+has no span.
 
 The UI uses the same function to draw the selection with the `selection` style, so the screen
 always shows the text that an operator changes.
@@ -434,12 +434,23 @@ The marks `<` and `>` are not a part of this. They are positions in the text, as
 
 Block `I` and `A` do not wait for `<Esc>` to copy the text, as Vim does. They put one cursor on each
 line and start insert mode. Insert mode types at each cursor (see §4), so the text appears on all
-lines while you type. `<Esc>` keeps only the top cursor. The whole insert is one undo step. For `A`,
-a line that ends inside the block gets the text at its end.
+lines while you type. `<Esc>` keeps only the top cursor. The whole insert is one undo step.
 
 Block `c` deletes the block first, then does the same with one cursor where the block was on each
 line. `edit_spans` returns these positions, mapped through the delete: each line starts earlier by the
 chars that the delete took from the lines above. The delete and the insert are one undo step.
+
+A short line can have no text in the block. The commands differ there:
+
+| Line | `I` and `c` | `A` |
+|---|---|---|
+| ends before the left edge | no cursor | a cursor at its end |
+| ends at the left edge | a cursor at its end | a cursor at its end |
+| ends inside the block | a cursor at the left edge | a cursor at its end |
+
+`core::selection::block_rows` gives the lines for `I` and `c`. The spans of the selection are the rows
+that have text. Example: `<C-v>c` on an empty line has a row but no span, so there is nothing to
+delete, the register keeps its text, and insert mode starts.
 
 ## 6. Text objects
 

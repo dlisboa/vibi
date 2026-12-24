@@ -181,6 +181,34 @@ fn block_change_on_each_line() {
 }
 
 #[test]
+fn block_insert_and_change_on_a_line_that_ends_at_the_block() {
+    case("|a\n\nb\n", "j<C-v>cdd<Esc>", "a\nd|d\nb\n");
+    case("|a\n\n\nb\n", "j<C-v>jcxdd<Esc>", "a\nxd|d\nxdd\nb\n");
+    case("a|bc\na\nabc\n", "<C-v>jjcX<Esc>", "a|Xc\naX\naXc\n");
+    case("a|bc\na\nabc\n", "<C-v>jjIX<Esc>", "a|Xbc\naX\naXbc\n");
+    case("a|bc\na\nabc\n", "<C-v>jj$cX<Esc>", "a|X\naX\naX\n");
+    case("|abc\n\nabc\n", "<C-v>jjcX<Esc>", "|Xbc\nX\nXbc\n");
+    case("|", "<C-v>cX<Esc>", "|X");
+}
+
+#[test]
+fn block_insert_and_change_skip_a_line_that_ends_before_the_block() {
+    case("a|bc\n\nabc\n", "<C-v>jjcX<Esc>", "a|Xc\n\naXc\n");
+    case("ab|cd\na\nabcd\n", "<C-v>jjIX<Esc>", "ab|Xcd\na\nabXcd\n");
+    // The left edge is in the second cell of the wide char.
+    case("日|x\na\n日x\n", "<C-v>jjcX<Esc>", "日|X\na\n日X\n");
+}
+
+#[test]
+fn block_change_without_text_keeps_the_register() {
+    let mut h = Harness::new("|a\n\nb\n");
+    h.keys("yiwj<C-v>cd<Esc>p");
+    assert_eq!(h.text(), "a\nda\nb\n");
+    h.keys("uu");
+    assert_eq!(h.text(), "a\n\nb\n");
+}
+
+#[test]
 fn block_change_that_types_nothing() {
     case("|abcd\nabcd\nabcd", "<C-v>jjlc<Esc>", "|cd\ncd\ncd");
     case("a|bcd\nabcd\nabcd", "<C-v>jjlc<Esc>", "|ad\nad\nad");
