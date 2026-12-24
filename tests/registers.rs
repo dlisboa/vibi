@@ -86,9 +86,24 @@ fn paste_from_named() {
 }
 
 #[test]
+fn clipboard_is_private_without_a_terminal() {
+    let mut first = Harness::new("|one");
+    first.keys("\"+yy\"*p");
+    assert_eq!(
+        first.text(),
+        "one\none",
+        "+ and * are one linewise clipboard"
+    );
+    let mut second = Harness::new("|two");
+    second.keys("\"+p");
+    assert_eq!(second.text(), "two", "no text from another editor");
+}
+
+#[test]
 #[ignore = "touches the real macOS clipboard"]
 fn clipboard_roundtrip() {
     let mut h = Harness::new("|vibi-clipboard-test");
+    h.app.editor.registers.system_clipboard = true;
     h.keys("\"+yiw\"+P");
     assert_eq!(h.text(), "vibi-clipboard-testvibi-clipboard-test");
 }

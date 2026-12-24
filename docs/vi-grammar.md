@@ -569,7 +569,7 @@ there, so `"ayiw`, `"_dd` and visual `"by` work without a register parameter in 
 | `"-` | deletes and changes inside one line | |
 | `"a`–`"z` | `"ay…` | `"Ay…` appends; a linewise part makes the result linewise |
 | `"_` | — | the black hole: the text goes nowhere, `""` does not change |
-| `"+` `"*` | `pbcopy` | read with `pbpaste`; text that ends with `\n` is linewise |
+| `"+` `"*` | `pbcopy` | read with `pbpaste`; text that ends with `\n` is linewise. In a test and `--headless`, a private slot |
 | `".` `":` `"/` | the last insert, ex command, search | read-only |
 
 ### Dot repeat
