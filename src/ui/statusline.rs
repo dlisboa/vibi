@@ -184,15 +184,9 @@ fn diagnostics_parts(editor: &Editor, doc: &Document, base: Style) -> Vec<Part> 
     out
 }
 
-/// `[current/total]` for the active search when `hlsearch` is on.
+/// `[current/total]` for the search whose matches the screen shows.
 fn search_count(editor: &Editor, view: &View, doc: &Document) -> Option<String> {
-    let pattern = editor.search_preview.as_ref().or_else(|| {
-        editor
-            .search
-            .as_ref()
-            .filter(|_| editor.hlsearch)
-            .map(|s| &s.pattern)
-    })?;
+    let pattern = editor.shown_search()?;
     let pos = view.cursors.primary().pos.min(doc.text.len_chars());
     let mut total = 0usize;
     let mut current = 0usize;

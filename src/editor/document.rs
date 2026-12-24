@@ -249,6 +249,15 @@ impl Document {
         self.inlay_hints.clear();
     }
 
+    /// The most severe diagnostic that starts on `line`.
+    pub fn worst_diagnostic(&self, line: usize) -> Option<&Diagnostic> {
+        let len = self.text.len_chars();
+        self.diagnostics
+            .iter()
+            .filter(|d| self.text.char_to_line(d.range.0.min(len)) == line)
+            .min_by_key(|d| d.severity)
+    }
+
     /// The version of the text that the language server has. `None` if no
     /// server has the document.
     pub fn lsp_version(&self) -> Option<i64> {

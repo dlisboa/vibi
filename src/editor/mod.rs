@@ -864,6 +864,13 @@ impl Editor {
         }
     }
 
+    /// The pattern whose matches the screen shows: the search that is still
+    /// being typed, or the last search while `hlsearch` is on.
+    pub fn shown_search(&self) -> Option<&Pattern> {
+        let last = self.search.as_ref().filter(|_| self.hlsearch);
+        self.search_preview.as_ref().or(last.map(|s| &s.pattern))
+    }
+
     /// Line `line` of `doc` as the screen shows it, with the inlay hints if
     /// they are visible now.
     pub fn visual_line<'a>(&self, doc: &'a Document, line: usize) -> VisualLine<'a> {

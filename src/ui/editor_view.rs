@@ -267,13 +267,7 @@ fn draw_inline_diagnostic(
     if !show {
         return;
     }
-    let worst = ctx
-        .doc
-        .diagnostics
-        .iter()
-        .filter(|d| ctx.text.char_to_line(d.range.0.min(ctx.text.len_chars())) == line)
-        .min_by_key(|d| d.severity);
-    let Some(diag) = worst else {
+    let Some(diag) = ctx.doc.worst_diagnostic(line) else {
         return;
     };
     let end_col = ctx.visual_line(line).width() + 2;
@@ -392,7 +386,7 @@ fn draw_selections(
     }
 }
 
-/// The matches of the search preview, or of the last search while `hlsearch` is on.
+/// Highlight the matches of the search that the screen shows.
 fn draw_search_matches(
     ctx: &ViewCtx<'_>,
     surface: &mut Surface,
@@ -401,12 +395,7 @@ fn draw_search_matches(
     start_col: usize,
 ) {
     let editor = ctx.editor;
-    let last = editor
-        .search
-        .as_ref()
-        .filter(|_| editor.hlsearch)
-        .map(|s| &s.pattern);
-    if let Some(pattern) = editor.search_preview.as_ref().or(last) {
+    if let Some(pattern) = editor.shown_search() {
         for (start, end) in matches_in_line(ctx.text, line, pattern) {
             style_span(
                 ctx,

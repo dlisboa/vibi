@@ -48,14 +48,8 @@ pub fn render(
 
 /// Draw `●` in the severity color of the worst diagnostic starting on `line`.
 fn draw_diagnostic(surface: &mut Surface, doc: &Document, theme: &Theme, col: Rect, line: usize) {
-    let worst = doc
-        .diagnostics
-        .iter()
-        .filter(|d| doc.text.char_to_line(d.range.0.min(doc.text.len_chars())) == line)
-        .map(|d| d.severity)
-        .min();
-    if let Some(severity) = worst {
-        let style = severity_style(theme, severity);
+    if let Some(diag) = doc.worst_diagnostic(line) {
+        let style = severity_style(theme, diag.severity);
         surface.set_str(col.x, col.y, "●", style, col.right());
     }
 }
