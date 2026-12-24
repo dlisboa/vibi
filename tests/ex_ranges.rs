@@ -45,6 +45,16 @@ fn goto_range_and_errors() {
 }
 
 #[test]
+fn a_mark_name_can_be_any_char() {
+    for keys in [":'é<CR>", ":'éd<CR>", ":'日,$d<CR>", ":1,'👍d<CR>"] {
+        let mut h = Harness::new("|a\nb\n");
+        h.keys(keys);
+        assert_eq!(h.message().as_deref(), Some("E20: Mark not set"), "{keys}");
+        assert_eq!(h.markup(), "|a\nb\n", "{keys}");
+    }
+}
+
+#[test]
 fn yank_and_put_lines() {
     let mut h = Harness::new("|a\nb\nc\n");
     h.keys(":2y<CR>Gp");

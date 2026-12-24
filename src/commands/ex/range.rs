@@ -61,12 +61,12 @@ pub fn split(line: &str) -> (&str, &str) {
     while i < bytes.len() {
         match bytes[i] {
             b'0'..=b'9' | b'.' | b'$' | b'%' | b',' | b';' | b'+' | b'-' | b' ' => i += 1,
-            b'\'' => i += 2,
+            // The name of a mark can be a char of several bytes.
+            b'\'' => i += 1 + line[i + 1..].chars().next().map_or(0, char::len_utf8),
             delim @ (b'/' | b'?') => i = skip_pattern(bytes, i + 1, delim),
             _ => break,
         }
     }
-    let i = i.min(line.len());
     (line[..i].trim_end(), &line[i..])
 }
 
@@ -241,5 +241,8 @@ mod tests {
         assert_eq!(split("'a,'bd"), ("'a,'b", "d"));
         assert_eq!(split("s/a/b/"), ("", "s/a/b/"));
         assert_eq!(split("%>"), ("%", ">"));
+        assert_eq!(split("'é,'日d"), ("'é,'日", "d"));
+        assert_eq!(split("'"), ("'", ""), "a mark without a name");
+        assert_eq!(split("/\\é"), ("/\\é", ""), "a pattern without an end");
     }
 }
