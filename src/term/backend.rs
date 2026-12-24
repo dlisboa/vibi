@@ -108,11 +108,6 @@ impl<W: Write> TerminalBackend<W> {
         self
     }
 
-    /// Read the screen size from the terminal again, after `SIGWINCH`.
-    pub fn refresh_size(&mut self) {
-        self.size = sys::terminal_size();
-    }
-
     /// Give back the writer. For tests.
     pub fn into_inner(self) -> W {
         self.out
@@ -153,7 +148,7 @@ impl<W: Write> Backend for TerminalBackend<W> {
     }
 
     fn refresh_size(&mut self) {
-        TerminalBackend::refresh_size(self);
+        self.size = sys::terminal_size();
     }
 
     fn set_mouse(&mut self, on: bool) {

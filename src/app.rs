@@ -23,7 +23,7 @@ mod repeat;
 pub mod shell_job;
 mod which_key;
 
-use std::io::{self, Write};
+use std::io;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
@@ -41,15 +41,12 @@ use crate::input::keymap::{Action, Lookup};
 use crate::input::notation::parse_keys;
 use crate::input::pending::{Pending, Resolution, Resolved, Step};
 use crate::term::backend::{Backend, TerminalBackend, TestBackend};
-use crate::term::escape::{
-    ENABLE_BRACKETED_PASTE, ENABLE_FOCUS_EVENTS, ENABLE_KEY_REPORTING, ENABLE_SCHEME_EVENTS,
-    ENTER_ALT_SCREEN,
-};
 use crate::term::raw::{self, RawMode};
 use crate::term::sys;
 use crate::ui::compositor::Compositor;
 use crate::ui::render::render;
 use crate::ui::surface::Surface;
+use crate::ui::theme::Rgb;
 
 /// The editor, a backend and the state between keys.
 #[derive(Debug)]
@@ -178,7 +175,7 @@ impl<B: Backend> App<B> {
         &self.backend
     }
 
-    /// The backend, mutable. The terminal backend refreshes its size.
+    /// The backend, mutable. Tests change the size of the screen with it.
     pub fn backend_mut(&mut self) -> &mut B {
         &mut self.backend
     }
@@ -223,12 +220,7 @@ impl<B: Backend> App<B> {
                 }
             }
             Event::Lsp(id, event) => self.on_lsp_event(id, event),
-            Event::Focus(true) => {
-                for doc in self.editor.docs.values_mut() {
-                    doc.refresh_git_branch();
-                }
-                self.backend.request_background();
-            }
+            Event::Focus(true) => self.refresh_after_shell(),
             Event::Mouse(m) => self.on_mouse(m),
             Event::SchemeChanged => self.backend.request_background(),
             Event::Background(rgb) => self.on_background(rgb),
@@ -240,13 +232,17 @@ impl<B: Backend> App<B> {
     /// The terminal sent its background color. Build the theme again, so
     /// that the shades (cursor line, status line) follow a change of the
     /// terminal's color scheme. The frame diff then redraws the cells.
-    fn on_background(&mut self, rgb: crate::ui::theme::Rgb) {
-        let choice = self.editor.config.options.theme;
-        self.editor.config.theme = crate::config::themes::resolve(
-            &choice,
-            Some(rgb),
-            crate::term::probe::appearance_is_dark,
-        );
+    fn on_background(&mut self, rgb: Rgb) {
+        resolve_theme(&mut self.editor, Some(rgb));
+    }
+
+    /// The user was in another program: read again what it can have
+    /// changed, the git branches and the background of the terminal.
+    fn refresh_after_shell(&mut self) {
+        for doc in self.editor.docs.values_mut() {
+            doc.refresh_git_branch();
+        }
+        self.backend.request_background();
     }
 
     fn handle_key(&mut self, key: KeyEvent) {
@@ -507,11 +503,7 @@ impl<B: Backend> App<B> {
     /// Panics after the first frame if `VIBI_DEBUG_PANIC` is `1`, or when
     /// the key that it names arrives. The panic tests use this to check the
     /// terminal restore and the crash recovery.
-    pub fn run(
-        &mut self,
-        events: &Receiver<Event>,
-        mut on_resize: impl FnMut(&mut B),
-    ) -> io::Result<()> {
+    pub fn run(&mut self, events: &Receiver<Event>) -> io::Result<()> {
         self.render()?;
         if crate::startup::is_on() {
             let highlighted = self.editor.current().1.syntax.is_some();
@@ -538,7 +530,7 @@ impl<B: Backend> App<B> {
                 Wait::Event(first) => {
                     for event in std::iter::once(first).chain(events.try_iter()) {
                         if event == Event::Resize {
-                            on_resize(&mut self.backend);
+                            self.backend.refresh_size();
                         }
                         self.handle_event_for_run(event, &debug_panic);
                     }
@@ -591,6 +583,14 @@ impl<B: Backend> App<B> {
     }
 }
 
+/// Build the theme of `editor` from its options and the background color of
+/// the terminal, if the terminal gave one.
+fn resolve_theme(editor: &mut Editor, background: Option<Rgb>) {
+    let choice = editor.config.options.theme;
+    editor.config.theme =
+        crate::config::themes::resolve(&choice, background, crate::term::probe::appearance_is_dark);
+}
+
 /// How long `run_headless` waits for the jobs of the pickers after a key.
 const HEADLESS_SETTLE: Duration = Duration::from_secs(10);
 
@@ -613,19 +613,12 @@ pub fn run_in_terminal(mut editor: Editor) -> io::Result<()> {
     raw::install_panic_hook(recovery::rescue);
     let raw_mode = RawMode::enable()?;
     crate::startup::mark("terminal: raw mode on");
-    let mut out = io::stdout();
-    write!(
-        out,
-        "{ENTER_ALT_SCREEN}{ENABLE_BRACKETED_PASTE}{ENABLE_KEY_REPORTING}{ENABLE_FOCUS_EVENTS}{ENABLE_SCHEME_EVENTS}"
-    )?;
-    out.flush()?;
+    raw::enter_screen()?;
     let size = sys::terminal_size();
     crate::startup::mark("terminal: alternate screen entered");
     let background = crate::term::probe::query_background();
     crate::startup::mark("terminal: background color probed");
-    let choice = editor.config.options.theme;
-    editor.config.theme =
-        crate::config::themes::resolve(&choice, background, crate::term::probe::appearance_is_dark);
+    resolve_theme(&mut editor, background);
     crate::startup::mark("theme: resolved");
     let esc_timeout = Duration::from_millis(editor.config.options.esc_timeout_ms);
     let (tx, rx) = mpsc::channel();
@@ -639,7 +632,7 @@ pub fn run_in_terminal(mut editor: Editor) -> io::Result<()> {
     app.set_event_sender(tx.clone());
     crate::startup::mark("app: created");
     app.defer_lsp(lsp_config, crate::lsp::client::process_spawner(), tx);
-    let result = app.run(&rx, TerminalBackend::refresh_size);
+    let result = app.run(&rx);
     crate::startup::mark("exit");
     crate::startup::write();
     raw::restore_terminal();
