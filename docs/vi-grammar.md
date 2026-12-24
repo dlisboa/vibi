@@ -454,7 +454,8 @@ The end of a visual mode stores the selection of the primary cursor in `Document
 buffer thus has its own. As in Vim, an end of the selection is a line and a column. The line follows
 the edits above it, and an undo restores it. The column does not change. If the line is now shorter,
 the end is at the end of the line. If all the lines of the selection are deleted and no line follows
-them, `gv` does nothing. `:e!` keeps the line numbers.
+them, `gv` does nothing. `:e!` keeps the line numbers. The selection also has the `want_col` of the
+head: a block made with `$` still goes to the end of each line, and `j` goes on in the same column.
 
 The marks `<` and `>` are not a part of this. They are positions in the text, as the other marks
 (see §8).

@@ -105,6 +105,27 @@ fn gv_keeps_its_columns() {
 }
 
 #[test]
+fn gv_keeps_the_column_that_j_aims_for() {
+    // After `$`, a block goes to the end of each line, also after a motion.
+    let text = "|ab\nabcd\nabcdef\n";
+    case(text, "<C-v>j$<Esc>gvjd", "|\n\n\n");
+    case(text, "<C-v>j$dugvjd", "|\n\n\n");
+    case(text, "<C-v>j$<Esc>ggOx<Esc>gvjd", "x\n|\n\n\n");
+    case(text, "<C-v>j$<Esc>GAxyz<Esc>gvjd", "|\n\n\n");
+    case(text, "<C-v>j$<Esc>gvAX<Esc>", "ab|X\nabcdX\nabcdef\n");
+    // The block goes to the new end of a line that became longer.
+    case(text, "<C-v>j$<Esc>Axyz<Esc>gvd", "|\n\nabcdef\n");
+    // A second `<Esc>` stores it again.
+    case(text, "<C-v>$<Esc>gv<Esc>gvjjd", "|\n\n\n");
+    // Other columns are kept too: `j` goes back to column 4.
+    case(
+        "abcd|ef\nab\nabcdef\n",
+        "<C-v>j<Esc>gvjd",
+        "abcd|f\nab\nabcdf\n",
+    );
+}
+
+#[test]
 fn gv_of_deleted_lines_at_the_end() {
     case("a\nbcd\n|xyz\n", "V<Esc>ddgv", "a\n|bcd\n");
     case("a\nbcd\n|xyz", "V<Esc>ddgv", "a\n|bcd");

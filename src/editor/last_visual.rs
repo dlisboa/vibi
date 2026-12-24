@@ -10,6 +10,9 @@
 //!   foo␊bar␊          after :%s/x//g: line 1, column 8 → the `␊`
 //! ```
 //!
+//! The column that `j` and `k` aim for is kept too. After `$` it is "the end
+//! of each line": a block is then as wide as its longest line.
+//!
 //! The lines are kept as the char index of their start, and each edit maps
 //! that index (`Document::apply`). A map through a delete and then through
 //! its undo loses the place: the two ends come back at the same point.
@@ -34,6 +37,8 @@ pub struct LastVisual {
     /// The visual mode.
     pub kind: VisualKind,
     cols: [usize; 2],
+    /// `Cursor::want_col` of the head.
+    want_col: Option<usize>,
     /// The char index of the start of each line. After a join, it is not at
     /// the start of a line.
     lines: [usize; 2],
@@ -48,6 +53,7 @@ impl LastVisual {
         Self {
             kind,
             cols: ends.map(|end| end.col),
+            want_col: cursor.want_col,
             lines: ends.map(|end| text.line_to_char(end.line)),
             noted: BTreeMap::new(),
         }
@@ -81,6 +87,7 @@ impl LastVisual {
         Self {
             kind: self.kind,
             cols: self.cols,
+            want_col: self.want_col,
             lines: self.lines.map(same_line),
             noted: BTreeMap::new(),
         }
@@ -103,8 +110,9 @@ impl LastVisual {
             (start + self.cols[i]).min(line_end_char(text, line))
         };
         Some(Cursor {
+            pos: end(1),
             anchor: Some(end(0)),
-            ..Cursor::at(end(1))
+            want_col: self.want_col,
         })
     }
 }
