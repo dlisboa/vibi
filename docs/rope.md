@@ -175,6 +175,10 @@ notification. The cursors that did not make an edit still move to the correct pl
 - **At an insert**, `Assoc` selects the side. `Assoc::Before` stays before the new text, and
   `Assoc::After` goes after it. A cursor that types uses `After`. A mark uses `Before`.
 
+`Assoc::LineStart` is for the start of a line. The last selection (`gv`) uses it. An insert at the
+start of the line moves it only if the new text has a line break (`O`, `P`), and then to the char
+after the last one. In a replaced text (`VjU`), it keeps its distance from the start of that text.
+
 ### Canonical form
 
 `ChangeSet::push` keeps the ops in one canonical form:

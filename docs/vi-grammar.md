@@ -417,12 +417,29 @@ Char and line selections run the operator with `operators::run_operator`, so `d`
 the same rules as with a motion (for example, a linewise delete of the last line also deletes the
 line break before it). A block operator edits all spans in one changeset.
 
+### The last selection (`gv`)
+
+Code: `src/editor/last_visual.rs`.
+
+The end of a visual mode stores the selection of the primary cursor in `Document::last_visual`. Each
+buffer thus has its own. As in Vim, an end of the selection is a line and a column. The line follows
+the edits above it, and an undo restores it. The column does not change. If the line is now shorter,
+the end is at the end of the line. If all the lines of the selection are deleted and no line follows
+them, `gv` does nothing. `:e!` keeps the line numbers.
+
+The marks `<` and `>` are not a part of this. They are positions in the text, as the other marks
+(see §8).
+
 ### Block insert with several cursors
 
 Block `I` and `A` do not wait for `<Esc>` to copy the text, as Vim does. They put one cursor on each
 line and start insert mode. Insert mode types at each cursor (see §4), so the text appears on all
 lines while you type. `<Esc>` keeps only the top cursor. The whole insert is one undo step. For `A`,
 a line that ends inside the block gets the text at its end.
+
+Block `c` deletes the block first, then does the same with one cursor where the block was on each
+line. `edit_spans` returns these positions, mapped through the delete: each line starts earlier by the
+chars that the delete took from the lines above. The delete and the insert are one undo step.
 
 ## 6. Text objects
 
@@ -449,6 +466,9 @@ Rules:
 
 - **Counts.** `d3iw` deletes three runs (a word, the blanks, a word). `d2i(` uses the second pair
   out. `d2it` uses the second tag pair out.
+- **Counts of `aw`.** Each step takes a word with the blanks after it, or blanks with the word after
+  them. The char at the start of the step decides. From the first blank of `␠␠foo␠␠bar␠␠baz`,
+  `d2aw` thus deletes `␠␠foo␠␠bar`. The count stops at the end of the line.
 - **Search ahead.** If the cursor is not inside a pair or a pair of quotes, the object is the first
   one after the cursor on the line, as in Vim 9: `ci(` on `|foo(bar)` changes `bar`.
 - **Multi-line pairs.** If `(` is the last char on its line and `)` has only blanks before it, `i(`

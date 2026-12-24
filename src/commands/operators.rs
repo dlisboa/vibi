@@ -14,8 +14,10 @@
 //!   that `p` with the same number of cursors pastes each its own part.
 //! - With several ranges, the cursors that have no range go away.
 //! - `=` asks the language server only for one range.
-//! - One range that `gu`, `>` and similar operators do not change makes no
-//!   undo step. Several ranges do.
+//!
+//! `gu`, `gU`, `g~`, `>`, `<` and `=` make no undo step if they change
+//! nothing in any range. Vim makes one. Without it, the next `u` undoes a
+//! change that you can see.
 //!
 //! `!` and `gq` act on the range of the primary cursor only.
 
@@ -157,10 +159,7 @@ fn yank_ranges(text: &Rope, ranges: &[OpRange]) -> Yank {
     if let [range] = ranges {
         return yank_text(text, *range);
     }
-    let parts: Vec<String> = ranges
-        .iter()
-        .map(|r| text.slice(r.start..r.end).to_string())
-        .collect();
+    let parts: Vec<String> = ranges.iter().map(|r| yank_text(text, *r).text).collect();
     let linewise = ranges.iter().all(|r| r.linewise);
     Yank {
         text: parts.join(if linewise { "" } else { "\n" }),
@@ -213,11 +212,7 @@ fn clamped_starts(text: &Rope, ranges: &OpRanges) -> Vec<usize> {
 /// `d`: delete the ranges.
 fn delete(editor: &mut Editor, ranges: &OpRanges) {
     let (view, doc) = editor.current_mut();
-    let edits: Vec<Edit> = ranges
-        .list
-        .iter()
-        .map(|r| delete_edit(&doc.text, *r))
-        .collect();
+    let edits = delete_edits(&doc.text, &ranges.list);
     let starts = doc.apply_edits_and_map(edits, &mut view.cursors, &ranges.starts());
     let cursor_of = |(range, &start): (&OpRange, &usize)| {
         if range.linewise {
@@ -228,6 +223,18 @@ fn delete(editor: &mut Editor, ranges: &OpRanges) {
     };
     let positions: Vec<usize> = ranges.list.iter().zip(&starts).map(cursor_of).collect();
     place_cursors(view, &positions, ranges.primary);
+}
+
+/// The edits of `d`. Whole lines that touch are one edit: the line break
+/// that `delete_edit` adds before the last line can be in the range before.
+fn delete_edits(text: &Rope, ranges: &[OpRange]) -> Vec<Edit> {
+    ranges
+        .chunk_by(|a, b| a.linewise && b.linewise && a.end == b.start)
+        .map(|run| {
+            let end = run[run.len() - 1].end;
+            delete_edit(text, OpRange { end, ..run[0] })
+        })
+        .collect()
 }
 
 /// The edit of `d`. A linewise delete of the last line also deletes the
@@ -274,11 +281,10 @@ fn change_edit(text: &Rope, range: OpRange) -> Edit {
 /// start of their ranges.
 fn set_case(editor: &mut Editor, case: Case, ranges: &OpRanges) {
     let (view, doc) = editor.current_mut();
-    let several = ranges.list.len() > 1;
     let edit_of = |range: &OpRange| {
         let old = doc.text.slice(range.start..range.end).to_string();
         let new = change_case(&old, case);
-        (several || new != old).then(|| Edit::replace(range.start..range.end, new))
+        (new != old).then(|| Edit::replace(range.start..range.end, new))
     };
     let edits: Vec<Edit> = ranges.list.iter().filter_map(edit_of).collect();
     if !edits.is_empty() {
@@ -326,7 +332,7 @@ fn indent(editor: &mut Editor, op: Operator, ranges: &OpRanges) {
     let first_line = |range: &OpRange| text.char_to_line(range.start);
     let first_lines: Vec<usize> = ranges.list.iter().map(first_line).collect();
     let (view, doc) = editor.current_mut();
-    if ranges.list.len() > 1 || !edits.is_empty() {
+    if !edits.is_empty() {
         doc.apply_edits(edits, &mut view.cursors);
     }
     let text = &doc.text;

@@ -10,6 +10,13 @@ fn text_after(before: &str, keys: &str) -> String {
     h.text()
 }
 
+#[track_caller]
+fn markup_after(before: &str, keys: &str) -> String {
+    let mut h = Harness::new(before);
+    h.keys(keys);
+    h.markup()
+}
+
 fn cursor_count(h: &Harness) -> usize {
     h.app.editor.current().0.cursors.len()
 }
@@ -65,8 +72,61 @@ fn multi_dd_adjacent_lines() {
 }
 
 #[test]
+fn multi_dd_of_the_last_lines_without_a_final_line_break() {
+    assert_eq!(markup_after("a\n|b\n|c", "dd"), "|a");
+    assert_eq!(markup_after("a\n|b\n|c", "Vd"), "|a");
+    assert_eq!(markup_after("|a\n|b\n|c", "dd"), "|");
+    assert_eq!(markup_after("|a\nb\n|c\n|d", "dd"), "|b");
+    assert_eq!(markup_after("a\n|b\nc\n|d", "dd"), "a\n|c");
+    assert_eq!(markup_after("a\n|b\nc\n|d\ne", "dj"), "|a");
+    assert_eq!(markup_after("|日\n|e\u{301}", "dd"), "|");
+    assert_eq!(text_after("a\n|b\n|c", "ddu"), "a\nb\nc");
+    assert_eq!(text_after("a\n|b\n|c", "ddp"), "a\nb\nc");
+}
+
+#[test]
 fn multi_undo_is_one_step() {
     assert_eq!(text_after("|a b\n|c d", "dwu"), "a b\nc d");
+}
+
+#[test]
+fn an_operator_that_changes_nothing_is_not_an_undo_step() {
+    let cases = [
+        ("ab\ncd\n", "<A-j>guw"),
+        ("ab\ncd\n", "<A-j>viwu"),
+        ("AB\nCD\n", "<A-j>gUw"),
+        ("12\n34\n", "<A-j>g~w"),
+        ("ab\ncd\n", "<A-j><lt><lt>"),
+        ("ab\ncd\n", "<A-j>=="),
+        ("ab\n\n\n", "j<A-j>>>"),
+    ];
+    // `u` must undo the `x`, and not a step of the operator.
+    let adds_a_step = |&(text, keys): &(&str, &str)| {
+        text_after(&format!("|{text}"), &format!("x{keys}u")) != text
+    };
+    let wrong: Vec<_> = cases.into_iter().filter(adds_a_step).collect();
+    assert_eq!(wrong, []);
+}
+
+#[test]
+fn an_operator_that_changes_text_at_one_cursor_is_one_undo_step() {
+    assert_eq!(text_after("|ab\n|CD\n", "guw"), "ab\ncd\n");
+    assert_eq!(text_after("|ab\n|CD\n", "guwu"), "ab\nCD\n");
+    assert_eq!(text_after("|ab\n|\tcd\n", "<lt><lt>"), "ab\ncd\n");
+    assert_eq!(text_after("|ab\n|\tcd\n", "<lt><lt>u"), "ab\n\tcd\n");
+}
+
+#[test]
+fn an_operator_that_changes_nothing_moves_the_cursors() {
+    assert_eq!(markup_after("|ab c|d", "guiw"), "|ab |cd");
+    assert_eq!(markup_after("a|b\nc|d\n", "guiw"), "|ab\n|cd\n");
+    assert_eq!(markup_after("a|b\nc|d\n", "=="), "|ab\n|cd\n");
+    assert_eq!(markup_after("a|b\nc|d\n", "<lt><lt>"), "|ab\n|cd\n");
+    // A cursor with no range goes away, as when the text changes.
+    assert_eq!(
+        markup_after("(a|b)\n(c|d)\ne|f\n", "gui("),
+        "(|ab)\n(|cd)\nef\n"
+    );
 }
 
 #[test]
@@ -84,9 +144,43 @@ fn yank_paste_per_cursor() {
 }
 
 #[test]
+fn paste_lines_at_each_cursor_without_a_final_line_break() {
+    assert_eq!(markup_after("|a\n|b", "yyp"), "a\n|a\nb\n|b");
+    assert_eq!(markup_after("|a\n|b", "yyP"), "|a\na\n|b\nb");
+    assert_eq!(text_after("|a\n|b", "yy2p"), "a\na\na\nb\nb\nb");
+    assert_eq!(text_after("|a\n|b\n", "yyp"), "a\na\nb\nb\n");
+    assert_eq!(text_after("|a\n|b", "Vyp"), "a\na\nb\nb");
+}
+
+#[test]
+fn paste_the_line_of_one_cursor_at_several() {
+    assert_eq!(text_after("|a\nb", "yy<A-j>p"), "a\na\nb\na");
+    assert_eq!(text_after("|x |y", "yyp"), "x y\nx y\nx y");
+}
+
+#[test]
+fn a_yank_of_lines_at_several_cursors_ends_with_a_line_break() {
+    let mut h = Harness::new("|a\n|b");
+    h.keys("yy");
+    let yank = h.app.editor.registers.get(None).expect("a yank");
+    assert_eq!((yank.text.as_str(), yank.linewise), ("a\nb\n", true));
+    assert_eq!(yank.parts, ["a\n", "b\n"]);
+    h.keys("<Esc>ggP");
+    assert_eq!(h.text(), "a\nb\na\nb");
+}
+
+#[test]
 fn replace_and_toggle_case_at_each_cursor() {
     assert_eq!(text_after("|ab\n|cd", "rx"), "xb\nxd");
     assert_eq!(text_after("|ab\n|cd", "~"), "Ab\nCd");
+}
+
+#[test]
+fn replace_and_toggle_case_drop_a_count_that_overlaps() {
+    assert_eq!(text_after("|a|b|cd", "2rx"), "xxxx");
+    assert_eq!(markup_after("|a|bcd", "3rx"), "xx|xd");
+    assert_eq!(markup_after("|a|bcd", "2~"), "AB|cd");
+    assert_eq!(markup_after("|a|b\n|cd", "2rx"), "x|x\nx|x");
 }
 
 #[test]

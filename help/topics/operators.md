@@ -16,4 +16,5 @@ In normal mode, `s` is the surround operator: `siw)`. After `d` or `c`,
 the key `s` starts a surround command: `ds"`, `cs"'` (|surround|).
 
 With several cursors, the operator acts at each cursor, as one undo step
-(|multicursor|).
+(|multicursor|). A case or indent operator that changes nothing at any
+cursor makes no undo step.

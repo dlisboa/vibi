@@ -170,9 +170,9 @@ fn is_space_at(text: &Rope, pos: usize) -> bool {
     pos < text.len_chars() && matches!(char_class(text.char(pos), false), CharClass::Space)
 }
 
-/// `iw`, `aw` and the WORD forms.
+/// `iw`, `aw` and the WORD forms. `count` stops at the end of the line.
 fn words(text: &Rope, pos: usize, big: bool, inner: bool, count: usize) -> Option<(usize, usize)> {
-    let (start, mut end) = run(text, pos, big);
+    let (mut start, mut end) = run(text, pos, big);
     if start == end {
         return None;
     }
@@ -186,28 +186,31 @@ fn words(text: &Rope, pos: usize, big: bool, inner: bool, count: usize) -> Optio
         }
         return Some((start, end));
     }
-    let on_space = is_space_at(text, pos);
-    let mut start = start;
-    for i in 0..count {
+    end = start;
+    for _ in 0..count {
         if end >= line_end {
             break;
         }
-        end = run(text, end, big).1;
-        if i == 0 && !on_space && !is_space_at(text, end - 1) {
-            end = run(text, start, big).1;
-            break;
-        }
-        if !on_space && i + 1 < count && end < line_end {
-            end = run(text, end, big).1;
-        }
+        end = word_and_blanks_end(text, end, big);
     }
-    if !on_space && !is_space_at(text, end - 1) {
+    if !is_space_at(text, pos) && !is_space_at(text, end - 1) {
         let line_start = text.line_to_char(text.char_to_line(pos));
         while start > line_start && is_space_at(text, start - 1) {
             start -= 1;
         }
     }
     Some((start, end))
+}
+
+/// The end of one step of `aw` from `pos`: blanks with the word after them,
+/// or a word with the blanks after it.
+fn word_and_blanks_end(text: &Rope, pos: usize, big: bool) -> usize {
+    let end = run(text, pos, big).1;
+    if is_space_at(text, pos) || is_space_at(text, end) {
+        run(text, end, big).1
+    } else {
+        end
+    }
 }
 
 /// `is`, `as`: from after the previous sentence end to the next `.`, `!`

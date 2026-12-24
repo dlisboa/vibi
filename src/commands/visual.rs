@@ -23,9 +23,10 @@ use crate::core::position::{clamp_normal, line_end_char};
 use crate::core::selection::{Span, VisualKind, block_columns, selection_spans};
 use crate::core::textobject::TextObject;
 use crate::core::width::char_col_at_display;
+use crate::editor::Editor;
+use crate::editor::last_visual::LastVisual;
 use crate::editor::mode::Mode;
 use crate::editor::register::{Yank, YankKind};
-use crate::editor::{Editor, LastVisual};
 
 command!(visual_char, "Start or end charwise visual mode (v)", |cx| {
     toggle(cx.editor, VisualKind::Char);
@@ -64,11 +65,12 @@ command!(
     reselect,
     "Select the last visual selection again (gv)",
     |cx| {
-        if let Some(last) = cx.editor.last_visual {
-            let (view, doc) = cx.editor.current_mut();
-            let len = doc.text.len_chars();
-            view.cursors = Cursors::single(last.head.min(len));
-            view.cursors.primary_mut().anchor = Some(last.anchor.min(len));
+        let (view, doc) = cx.editor.current_mut();
+        if let Some(last) = &doc.last_visual
+            && let Some(cursor) = last.cursor(&doc.text)
+        {
+            view.cursors = Cursors::single(0);
+            *view.cursors.primary_mut() = cursor;
             cx.editor.mode = Mode::Visual(last.kind);
         }
     }
@@ -183,16 +185,12 @@ fn toggle(editor: &mut Editor, kind: VisualKind) {
 /// `>` to its start and end, and clear the anchors.
 pub fn exit(editor: &mut Editor) {
     if let Mode::Visual(kind) = editor.mode {
-        let cursor = *editor.current().0.cursors.primary();
+        let (view, doc) = editor.current_mut();
+        let cursor = view.cursors.primary();
+        doc.last_visual = Some(LastVisual::new(kind, cursor, &doc.text));
         let anchor = cursor.anchor.unwrap_or(cursor.pos);
-        editor.last_visual = Some(LastVisual {
-            kind,
-            anchor,
-            head: cursor.pos,
-        });
-        let marks = &mut editor.current_mut().1.marks;
-        marks.insert('<', anchor.min(cursor.pos));
-        marks.insert('>', anchor.max(cursor.pos));
+        doc.marks.insert('<', anchor.min(cursor.pos));
+        doc.marks.insert('>', anchor.max(cursor.pos));
     }
     for cursor in editor.current_mut().0.cursors.iter_mut() {
         cursor.anchor = None;
@@ -277,12 +275,16 @@ fn block_operator(editor: &mut Editor, op: Operator, spans: &[Span]) {
     if let Some(kind) = op.yank_kind() {
         store_block(editor, kind, spans);
     }
-    let mut case = |case| edit_spans(editor, spans, |old| Some(change_case(old, case)));
+    let mut case = |case| {
+        edit_spans(editor, spans, |old| Some(change_case(old, case)));
+    };
     match op {
         Operator::Lower => case(Case::Lower),
         Operator::Upper => case(Case::Upper),
         Operator::ToggleCase => case(Case::Toggle),
-        Operator::Delete => edit_spans(editor, spans, |_| None),
+        Operator::Delete => {
+            edit_spans(editor, spans, |_| None);
+        }
         Operator::Change => return change_block(editor, spans),
         _ => {}
     }
@@ -294,8 +296,7 @@ fn block_operator(editor: &mut Editor, op: Operator, spans: &[Span]) {
 fn change_block(editor: &mut Editor, spans: &[Span]) {
     let (view, doc) = editor.current_mut();
     doc.history.begin_step(&view.cursors);
-    edit_spans(editor, spans, |_| None);
-    let starts: Vec<usize> = spans.iter().map(|s| s.start).collect();
+    let starts = edit_spans(editor, spans, |_| None);
     insert_at_columns(editor, &starts);
     let (view, doc) = editor.current_mut();
     doc.history.end_step(&view.cursors);
@@ -313,8 +314,13 @@ fn store_block(editor: &mut Editor, kind: YankKind, spans: &[Span]) {
 }
 
 /// Replace the text of each span with `f(old)` (`None` deletes), as one
-/// changeset.
-fn edit_spans(editor: &mut Editor, spans: &[Span], f: impl Fn(&str) -> Option<String>) {
+/// changeset. Return where each span starts after the change: an edit moves
+/// the lines below it.
+fn edit_spans(
+    editor: &mut Editor,
+    spans: &[Span],
+    f: impl Fn(&str) -> Option<String>,
+) -> Vec<usize> {
     let (view, doc) = editor.current_mut();
     let edits: Vec<Edit> = spans
         .iter()
@@ -324,7 +330,8 @@ fn edit_spans(editor: &mut Editor, spans: &[Span], f: impl Fn(&str) -> Option<St
             text: f(&doc.text.slice(s.start..s.end).to_string()),
         })
         .collect();
-    doc.apply_edits(edits, &mut view.cursors);
+    let starts: Vec<usize> = spans.iter().map(|s| s.start).collect();
+    doc.apply_edits_and_map(edits, &mut view.cursors, &starts)
 }
 
 /// Put one cursor before (`I`) or after (`A`) the block on each line, and

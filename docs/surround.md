@@ -47,7 +47,13 @@ y  s           Cancel
 ```
 
 In visual mode, `s` and `S` are `AwaitChar(Command(visual_surround))`. The command reads the
-selection ranges, ends visual mode, and adds the delimiters. It does not start insert mode.
+selection ranges, ends visual mode, and calls `run_operator` with the surround operator. It does not
+start insert mode.
+
+- `run_operator` drops ranges that overlap. With two cursors on one line, `V` selects the same line
+  twice, and `VS(` adds one pair.
+- A block that is right of the text of its lines, or on an empty line, selects nothing. `s` and `S`
+  then change nothing, as `d` does.
 
 ## The which-key popup after `s`
 
@@ -66,6 +72,10 @@ Because the char is in the `Resolved` command, `.` repeats the surround with the
 All the commands replace delimiters (`surround::replace`). `ds` and `cs` look up the delimiters at
 each cursor, sort them and drop duplicates. If one cursor has no delimiters, nothing changes. `s`
 and `S` replace empty delimiters at the two ends of each range.
+
+With cursors in nested pairs, the two edits of the inner pair are between the two edits of the outer
+pair: `ds(` on `(|a (|b) c)` gives `a b c`. `replace` sorts the edits by position, because a
+changeset needs them in that order.
 
 The edits of all cursors are one changeset, so each command is one undo step. The cursors go to the
 start of each open delimiter.

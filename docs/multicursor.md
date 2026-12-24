@@ -45,21 +45,33 @@ cursors        ranges                      one changeset           cursors after
 
 - One cursor is a list of one range. The code is the same for one and for several ranges. The module
   doc of `operators.rs` lists the few differences.
+- `gu`, `gU`, `g~`, `>`, `<` and `=` make no undo step if they change nothing at any cursor. If they
+  change text at one cursor or more, that is one undo step for all cursors.
 - `OpRanges::without_overlaps` sorts the ranges and drops a range that overlaps the range before it.
+- `d` joins whole lines that touch into one edit (`delete_edits`). A delete of the last line also
+  deletes the line break before it, and that line break can be in the range of the cursor above.
 - `!` (filter) and `gq` act on the primary range only. A shell command per cursor is not useful.
 - Visual `d c y ~ u U` use the selection of each cursor (`visual::selection_ranges`). Block
   selections keep their own path (`block_operator`).
+- `r` and `~` follow the same rule with a count: `edit_each` drops an edit that overlaps the edit
+  before it.
 - `J` joins at each cursor, top down, in one step. Cursors on lines that an earlier join already
   took are dropped.
 
 ## Registers
 
-`Yank::parts` holds one string per cursor. `Yank::text` holds the parts joined with `\n`.
+`Yank::parts` holds one string per cursor. `Yank::text` holds the parts joined with `\n`. In a
+linewise yank each part already ends with `\n`, also for a last line without a line break, so
+`Yank::text` is the parts with nothing between them.
 
 | Cursors at paste | `parts.len()` | Result |
 |---|---|---|
 | N | N | Each cursor pastes its own part, in document order. |
 | N | other | Each cursor pastes `text`. |
+
+Whole lines go below or above the line of each cursor. If the last line has no line break,
+`paste_lines_edit` puts one before the pasted lines and takes the one after them away. One cursor
+uses the same function.
 
 ## Dot repeat
 
