@@ -26,7 +26,7 @@ use super::compositor::{Component, EventResult};
 use super::highlight::{StyledRange, style_at, styled_ranges};
 use super::list::VisibleRows;
 pub use super::picker_matches::MAX_ROWS;
-use super::picker_matches::Matches;
+use super::picker_matches::{Matches, Row};
 pub use super::picker_source::DEBOUNCE;
 use super::picker_source::{Polled, Source};
 use super::popup::{Anchor, draw_box, pad_x, place};
@@ -204,6 +204,11 @@ impl<T: PickerItem> Picker<T> {
         self.reset_view();
     }
 
+    /// The selected row. `None` if no item matches.
+    fn selected_row(&self) -> Option<&Row> {
+        self.matches.rows().get(self.selected)
+    }
+
     fn reset_view(&mut self) {
         self.selected = 0;
         self.hscroll = 0;
@@ -212,15 +217,15 @@ impl<T: PickerItem> Picker<T> {
     /// Add a batch of items from the job. The selected item stays
     /// selected if it is still in the rows.
     fn add_items(&mut self, batch: Vec<T>) {
-        let selected = self.matches.rows().get(self.selected).map(|r| r.0);
+        let selected = self.selected_row().map(|row| row.item);
         let start = self.items.len();
         self.items.extend(batch);
         let query = if self.is_live() { "" } else { &self.query };
         self.matches
-            .extend(&self.items, query, start..self.items.len());
+            .add(&self.items, query, start..self.items.len());
         let rows = self.matches.rows();
         self.selected = selected
-            .and_then(|s| rows.iter().position(|r| r.0 == s))
+            .and_then(|item| rows.iter().position(|row| row.item == item))
             .unwrap_or_else(|| self.selected.min(rows.len().saturating_sub(1)));
     }
 
@@ -231,7 +236,7 @@ impl<T: PickerItem> Picker<T> {
             .matches
             .rows()
             .iter()
-            .map(|&(i, _, _)| self.items[i].text().chars().count())
+            .map(|row| self.items[row.item].text().chars().count())
             .max()
             .unwrap_or(0);
         let width = usize::from(self.list_width.get().saturating_sub(2));
@@ -248,10 +253,8 @@ impl<T: PickerItem> Picker<T> {
     }
 
     fn accept(&self, editor: &mut Editor, how: Open) -> EventResult {
-        if let Some(&(idx, _, _)) = self.matches.rows().get(self.selected)
-            && let Some(item) = self.items.get(idx)
-        {
-            item.on_accept(editor, how);
+        if let Some(row) = self.selected_row() {
+            self.items[row.item].on_accept(editor, how);
         }
         EventResult::Close { pass_on: false }
     }
@@ -293,8 +296,8 @@ impl<T: PickerItem> Picker<T> {
         }
         .bold();
         for (row, cells) in rows.iter() {
-            let (idx, _, ref matched) = best[row];
-            let item = &self.items[idx];
+            let Row { item, hits, .. } = &best[row];
+            let item = &self.items[*item];
             let selected = row == self.selected;
             let mut base = theme.popup_row(selected);
             // A diagnostic row has the color of its severity: red, yellow or cyan.
@@ -324,7 +327,7 @@ impl<T: PickerItem> Picker<T> {
                 text.y,
                 &item.text(),
                 self.hscroll,
-                matched,
+                hits,
                 base,
                 base.patch(match_style),
                 &muted,
@@ -335,10 +338,8 @@ impl<T: PickerItem> Picker<T> {
     }
 
     fn draw_preview(&self, surface: &mut Surface, area: Rect, theme: &Theme, rules: &Filetypes) {
-        let Some(&(idx, _, _)) = self.matches.rows().get(self.selected) else {
-            return;
-        };
-        let Some(target) = self.items.get(idx).and_then(PickerItem::preview) else {
+        let selected = self.selected_row().map(|row| &self.items[row.item]);
+        let Some(target) = selected.and_then(PickerItem::preview) else {
             return;
         };
         let padded = pad_x(area, 1);
