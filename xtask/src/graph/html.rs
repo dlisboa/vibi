@@ -78,16 +78,13 @@ fn guide(drawn: &[Drawn], commit: &str) -> String {
     let parts: Vec<String> = drawn
         .iter()
         .map(|d| {
-            let mut order: Vec<usize> = (0..d.graph.nodes.len()).collect();
-            order.sort_by(|a, b| d.metrics.blast[*b].cmp(&d.metrics.blast[*a]).then(a.cmp(b)));
-            let top: Vec<String> = order
-                .iter()
-                .take(3)
+            let widest = d.metrics.widest(3).into_iter();
+            let top: Vec<String> = widest
                 .map(|i| {
                     format!(
                         "{{\"l\":{},\"b\":{}}}",
-                        quote(&d.graph.nodes[*i].label),
-                        d.metrics.blast[*i]
+                        quote(&d.graph.nodes[i].label),
+                        d.metrics.blast[i]
                     )
                 })
                 .collect();
@@ -146,21 +143,14 @@ fn graph_json(d: &Drawn, tops: &[String], commit: &str) -> String {
             d.metrics.fan_out[i],
             d.metrics.blast[i],
             d.metrics.closeness[i],
-            u8::from(d.metrics.fan_in[i] >= d.style.label_min_fan_in),
+            u8::from(d.style.shows_label(d.metrics.fan_in[i])),
         );
     }
     let edges: Vec<String> = d
         .graph
         .edges
         .iter()
-        .map(|e| {
-            let kinds: Vec<String> = e
-                .kinds
-                .iter()
-                .map(|(k, n)| format!("{}:{n}", quote(k)))
-                .collect();
-            format!("[{},{},{},{{{}}}]", e.from, e.to, e.weight, kinds.join(","))
-        })
+        .map(|e| format!("[{},{},{},{}]", e.from, e.to, e.weight, e.kinds_json()))
         .collect();
     let tops: Vec<String> = tops.iter().map(|t| quote(t)).collect();
     format!(

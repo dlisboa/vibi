@@ -260,12 +260,10 @@ fn label_threshold(graph: &Graph, metrics: &Metrics) -> usize {
 
 /// Print the five nodes where a change would spread the furthest.
 fn print_widest(graph: &Graph, metrics: &Metrics) {
-    let mut order: Vec<usize> = (0..graph.nodes.len()).collect();
-    order.sort_by(|a, b| metrics.blast[*b].cmp(&metrics.blast[*a]).then(a.cmp(b)));
-    for i in order.iter().take(5) {
+    for i in metrics.widest(5) {
         println!(
             "         blast radius {:>4}  fan-in {:>3}  {}",
-            metrics.blast[*i], metrics.fan_in[*i], graph.nodes[*i].detail
+            metrics.blast[i], metrics.fan_in[i], graph.nodes[i].detail
         );
     }
 }

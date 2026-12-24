@@ -33,6 +33,13 @@ pub struct Style {
     pub notes: Vec<String>,
 }
 
+impl Style {
+    /// True if a node that `fan_in` nodes use gets a label.
+    pub fn shows_label(&self, fan_in: usize) -> bool {
+        fan_in >= self.label_min_fan_in
+    }
+}
+
 /// The radius of each node, and the space that each node needs in the layout.
 /// The space includes the label.
 pub fn radii(graph: &Graph, metrics: &Metrics, style: &Style) -> (Vec<f64>, Vec<f64>) {
@@ -42,14 +49,10 @@ pub fn radii(graph: &Graph, metrics: &Metrics, style: &Style) -> (Vec<f64>, Vec<
         #[allow(clippy::cast_precision_loss)]
         let r = (style.base + style.scale * (metrics.fan_in[i] as f64).sqrt()).min(style.cap);
         visual.push(r);
-        let labeled = metrics.fan_in[i] >= style.label_min_fan_in;
         #[allow(clippy::cast_precision_loss)]
-        let half_label = if labeled {
-            let chars = node.label.chars().count().max(if style.show_sub {
-                node.sub.chars().count()
-            } else {
-                0
-            });
+        let half_label = if style.shows_label(metrics.fan_in[i]) {
+            let sub = if style.show_sub { &node.sub } else { "" };
+            let chars = node.label.chars().count().max(sub.chars().count());
             (chars as f64 * style.font * 0.3).min(30.0)
         } else {
             0.0
@@ -100,7 +103,6 @@ pub fn render(
     out.push_str("</g>\n<g class=\"nodes\">\n");
     for (i, node) in graph.nodes.iter().enumerate() {
         let (x, y) = at(placed.pos[i]);
-        let labeled = metrics.fan_in[i] >= style.label_min_fan_in;
         let _ = writeln!(out, "<g class=\"n c{}\" data-i=\"{i}\">", node.color);
         let _ = writeln!(
             out,
@@ -119,7 +121,7 @@ pub fn render(
             "<circle cx=\"{x:.1}\" cy=\"{y:.1}\" r=\"{:.1}\"/>",
             visual[i]
         );
-        if labeled {
+        if style.shows_label(metrics.fan_in[i]) {
             out.push_str(&label(
                 node.label.as_str(),
                 &node.sub,
@@ -238,24 +240,22 @@ fn header(graph: &Graph, metrics: &Metrics, style: &Style, width: f64) -> String
 
 /// The list of the nodes with the widest blast radius, on the right.
 fn widest(graph: &Graph, metrics: &Metrics, width: f64) -> String {
-    let mut order: Vec<usize> = (0..graph.nodes.len()).collect();
-    order.sort_by(|a, b| metrics.blast[*b].cmp(&metrics.blast[*a]).then(a.cmp(b)));
     let x = width - MARGIN;
     let mut out = format!(
         "<text class=\"top-h\" x=\"{x}\" y=\"34\" text-anchor=\"end\">Widest blast radius</text>\n"
     );
-    for (row, i) in order.iter().take(5).enumerate() {
+    for (row, i) in metrics.widest(5).into_iter().enumerate() {
         #[allow(clippy::cast_precision_loss)]
         let y = 56.0 + row as f64 * 17.0;
         let name = escape(&format!(
             "{} {}",
-            graph.nodes[*i].label,
-            small(&graph.nodes[*i].sub)
+            graph.nodes[i].label,
+            small(&graph.nodes[i].sub)
         ));
         let _ = writeln!(
             out,
             "<text class=\"top-n\" x=\"{x}\" y=\"{y}\" text-anchor=\"end\"><tspan class=\"top-i\" fill=\"var(--ink)\">{name}</tspan>  {}</text>",
-            metrics.blast[*i]
+            metrics.blast[i]
         );
     }
     out
