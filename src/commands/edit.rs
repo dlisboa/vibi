@@ -254,9 +254,7 @@ fn end_history_move(editor: &mut Editor, cursors: Option<Cursors>, forward: bool
 /// Put the cursors of an undo, a redo or a jump in the view, clamped to
 /// the text.
 pub fn set_history_cursors(view: &mut View, doc: &Document, mut cursors: Cursors) {
-    for cursor in cursors.iter_mut() {
-        cursor.pos = clamp_normal(&doc.text, cursor.pos);
-    }
+    cursors.clamp_normal(&doc.text);
     view.cursors = cursors;
 }
 

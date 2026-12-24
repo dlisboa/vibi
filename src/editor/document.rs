@@ -24,7 +24,6 @@ use crate::core::editorconfig::{self as core_ec, Charset, EditorConfig};
 use crate::core::history::History;
 use crate::core::indent::{self, DetectedIndent};
 use crate::core::line_ending::{self, LineEnding};
-use crate::core::position::clamp_normal;
 use crate::editor::editorconfig;
 use crate::editor::git::{self, DiffKind};
 use crate::editor::inlay::VisualLine;
@@ -591,9 +590,7 @@ impl Document {
         }
         if let Some(cursors) = cursors {
             self.apply_edits(edits, cursors);
-            for cursor in cursors.iter_mut() {
-                cursor.pos = clamp_normal(&self.text, cursor.pos);
-            }
+            cursors.clamp_normal(&self.text);
         } else {
             self.apply_edits(edits, &mut Cursors::single(0));
         }

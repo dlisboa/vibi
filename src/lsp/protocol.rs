@@ -164,12 +164,7 @@ pub fn text_edits(edits: &[Json], text: &Rope, enc: Encoding) -> Vec<Edit> {
         .iter()
         .filter_map(|e| {
             let (start, end) = range_from_json(text, e.get("range")?, enc)?;
-            let new_text = e.get_str("newText")?.to_string();
-            Some(Edit {
-                start,
-                end,
-                text: Some(new_text),
-            })
+            Some(Edit::replace(start..end, e.get_str("newText")?))
         })
         .collect();
     out.sort_by_key(|e| (e.start, e.end));

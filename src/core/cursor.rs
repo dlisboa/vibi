@@ -14,7 +14,10 @@
 
 use std::ops::RangeInclusive;
 
+use ropey::Rope;
+
 use crate::core::changeset::{Assoc, ChangeSet};
+use crate::core::position::clamp_normal;
 
 /// One cursor. All fields are char indices or display columns.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -173,6 +176,14 @@ impl Cursors {
             *cursor = cursor.map(cs);
         }
         self.normalize();
+    }
+
+    /// Move each cursor to a position that is valid in normal mode
+    /// (`position::clamp_normal`).
+    pub fn clamp_normal(&mut self, text: &Rope) {
+        for cursor in &mut self.list {
+            cursor.pos = clamp_normal(text, cursor.pos);
+        }
     }
 
     /// Remove all cursors except the primary cursor.

@@ -10,7 +10,7 @@ use crate::command;
 use crate::core::changeset::Edit;
 use crate::core::comment::{CommentStyle, style_for, toggle_lines_edits};
 use crate::core::cursor::Cursors;
-use crate::core::position::{clamp_normal, last_line, visible_line};
+use crate::core::position::{last_line, visible_line};
 use crate::editor::Editor;
 use crate::editor::document::Document;
 
@@ -56,9 +56,7 @@ fn toggle_lines(editor: &mut Editor, lines: &[usize], move_to_first: bool) {
     {
         super::cursor_to_line(view, &doc.text, first);
     } else {
-        for cursor in view.cursors.iter_mut() {
-            cursor.pos = clamp_normal(&doc.text, cursor.pos);
-        }
+        view.cursors.clamp_normal(&doc.text);
         view.cursors.normalize();
     }
     doc.history.end_step(&view.cursors);
