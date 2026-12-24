@@ -44,17 +44,46 @@ impl InlayHintTracker {
 
     /// Drop tracking state for one closed or detached document.
     pub(super) fn clear_doc(&mut self, doc: DocId) {
-        self.requested.remove(&doc);
-        self.scheduled.remove(&doc);
+        self.invalidate(doc);
         self.latest_req.remove(&doc);
     }
 
-    /// Force a fresh request for `docs` on the next sync.
-    pub(super) fn invalidate_docs(&mut self, docs: &[DocId]) {
-        for &doc in docs {
-            self.requested.remove(&doc);
+    /// Force a fresh request for `doc` on the next sync.
+    fn invalidate(&mut self, doc: DocId) {
+        self.requested.remove(&doc);
+        self.scheduled.remove(&doc);
+    }
+
+    /// Decide when to send the request `key` for `doc`. Return true to send
+    /// it now. Else the server has answered it already, or it is scheduled.
+    fn plan(&mut self, doc: DocId, key: InlayKey, now: Instant) -> bool {
+        if self.requested.get(&doc) == Some(&key) {
             self.scheduled.remove(&doc);
+            return false;
         }
+        if !self.was_active || !self.requested.contains_key(&doc) {
+            return true;
+        }
+        if self.scheduled.get(&doc).is_none_or(|(k, _)| *k != key) {
+            let delay = Duration::from_millis(INLAY_HINT_DEBOUNCE_MS);
+            self.scheduled.insert(doc, (key, now + delay));
+        }
+        false
+    }
+
+    /// Take out the scheduled requests whose deadline has passed at `now`.
+    fn take_due(&mut self, now: Instant) -> Vec<(DocId, InlayKey)> {
+        self.scheduled
+            .extract_if(|_, (_, at)| *at <= now)
+            .map(|(doc, (key, _))| (doc, key))
+            .collect()
+    }
+
+    /// Remember that request `id` with `key` went out for `doc`.
+    fn note_sent(&mut self, doc: DocId, key: InlayKey, id: u64) {
+        self.requested.insert(doc, key);
+        self.latest_req.insert(doc, id);
+        self.scheduled.remove(&doc);
     }
 }
 
@@ -71,67 +100,30 @@ impl<B: Backend> App<B> {
     /// `INLAY_HINT_DEBOUNCE_MS`. Unchanged `(version, visible range)` pairs
     /// are deduplicated.
     pub(super) fn sync_inlay_hints(&mut self) {
+        let Some(lsp) = self.lsp.as_mut() else { return };
         if !self.editor.inlay_hints_active() {
-            if let Some(lsp) = self.lsp.as_mut() {
-                lsp.inlay.scheduled.clear();
-                lsp.inlay.was_active = false;
-            }
+            lsp.inlay.scheduled.clear();
+            lsp.inlay.was_active = false;
             return;
         }
-        let Some(was_active) = self.lsp.as_ref().map(|l| l.inlay.was_active) else {
-            return;
-        };
-        let visible = visible_doc_ranges(&self.editor);
         let now = self.clock.now();
-        let mut send_now = Vec::new();
-        for (doc_id, (start_line, end_line)) in visible {
-            if let Some(key) =
-                self.plan_doc_inlay_hint(doc_id, start_line, end_line, was_active, now)
-            {
-                send_now.push((doc_id, key));
+        for (doc_id, (start_line, end_line)) in visible_doc_ranges(&self.editor) {
+            let Some(version) = self.inlay_capable_version(doc_id) else {
+                continue;
+            };
+            let key = InlayKey {
+                version,
+                start_line,
+                end_line,
+            };
+            let lsp = self.lsp.as_mut();
+            if lsp.is_some_and(|l| l.inlay.plan(doc_id, key, now)) {
+                self.send_inlay_hint_request(doc_id, key);
             }
         }
         if let Some(lsp) = self.lsp.as_mut() {
             lsp.inlay.was_active = true;
         }
-        for (doc_id, key) in send_now {
-            self.send_inlay_hint_request(doc_id, key);
-        }
-    }
-
-    /// Decide whether `doc_id` should send immediately, debounce, or skip.
-    fn plan_doc_inlay_hint(
-        &mut self,
-        doc_id: DocId,
-        start_line: usize,
-        end_line: usize,
-        was_active: bool,
-        now: Instant,
-    ) -> Option<InlayKey> {
-        let version = self.inlay_capable_version(doc_id)?;
-        let key = InlayKey {
-            version,
-            start_line,
-            end_line,
-        };
-        let lsp = self.lsp.as_mut()?;
-        if lsp.inlay.requested.get(&doc_id) == Some(&key) {
-            lsp.inlay.scheduled.remove(&doc_id);
-            return None;
-        }
-        if !was_active || !lsp.inlay.requested.contains_key(&doc_id) {
-            return Some(key);
-        }
-        if lsp
-            .inlay
-            .scheduled
-            .get(&doc_id)
-            .is_none_or(|(k, _)| *k != key)
-        {
-            let delay = Duration::from_millis(INLAY_HINT_DEBOUNCE_MS);
-            lsp.inlay.scheduled.insert(doc_id, (key, now + delay));
-        }
-        None
     }
 
     /// Send any debounced inlay-hint requests whose deadline has passed.
@@ -139,21 +131,8 @@ impl<B: Backend> App<B> {
         if !self.editor.inlay_hints_active() {
             return;
         }
-        let now = self.clock.now();
-        let due: Vec<(DocId, InlayKey)> = self.lsp.as_mut().map_or_default(|lsp| {
-            let ready: Vec<(DocId, InlayKey)> = lsp
-                .inlay
-                .scheduled
-                .iter()
-                .filter(|(_, (_, at))| *at <= now)
-                .map(|(&doc, &(key, _))| (doc, key))
-                .collect();
-            for (doc, _) in &ready {
-                lsp.inlay.scheduled.remove(doc);
-            }
-            ready
-        });
-        for (doc_id, key) in due {
+        let Some(lsp) = self.lsp.as_mut() else { return };
+        for (doc_id, key) in lsp.inlay.take_due(self.clock.now()) {
             if self.inlay_capable_version(doc_id) == Some(key.version) {
                 self.send_inlay_hint_request(doc_id, key);
             }
@@ -163,13 +142,11 @@ impl<B: Backend> App<B> {
     /// Handle `workspace/inlayHint/refresh` from `server`.
     pub(super) fn on_inlay_hint_refresh(&mut self, server: ServerId) {
         let Some(lsp) = self.lsp.as_mut() else { return };
-        let docs: Vec<DocId> = lsp
-            .open
-            .iter()
-            .filter(|(_, (srv, _))| *srv == server)
-            .map(|(&doc, _)| doc)
-            .collect();
-        lsp.inlay.invalidate_docs(&docs);
+        for (&doc, (open_on, _)) in &lsp.open {
+            if *open_on == server {
+                lsp.inlay.invalidate(doc);
+            }
+        }
         self.sync_inlay_hints();
     }
 
@@ -227,10 +204,8 @@ impl<B: Backend> App<B> {
             version: key.version,
         };
         let sent = self.send_request(server, "textDocument/inlayHint", params, kind);
-        if let (Some(req_id), Some(lsp)) = (sent, self.lsp.as_mut()) {
-            lsp.inlay.requested.insert(doc_id, key);
-            lsp.inlay.latest_req.insert(doc_id, req_id);
-            lsp.inlay.scheduled.remove(&doc_id);
+        if let (Some(id), Some(lsp)) = (sent, self.lsp.as_mut()) {
+            lsp.inlay.note_sent(doc_id, key, id);
         }
     }
 }
