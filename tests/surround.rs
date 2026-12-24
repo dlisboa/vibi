@@ -136,6 +136,31 @@ fn visual_s_surrounds_each_selection() {
 }
 
 #[test]
+fn visual_s_surrounds_a_line_with_several_cursors_once() {
+    assert_eq!(text_after("|foo |foo foo", "VS("), "( foo foo foo )");
+    assert_eq!(text_after("|foo |foo\n|bar", "Vs]"), "[foo foo]\n[bar]");
+    assert_eq!(text_after("|a\n|b\nc", "VjS)"), "(a\nb\nc)");
+    assert_eq!(text_after("|a |b", "VStb<CR>"), "<b>a b</b>");
+    assert_eq!(text_after("|a |b", "VS)u"), "a b");
+}
+
+#[test]
+fn visual_s_on_a_block_without_text_does_nothing() {
+    for (before, keys) in [
+        ("one\n|\ntwo\n", "<C-v>S\""),
+        ("one\n|\ntwo\n", "<C-v>s("),
+        ("one\n\n|\ntwo\n", "<C-v>koS)"),
+        ("one\n|\ntwo\n", "<C-v>St"),
+        ("|", "<C-v>S\""),
+    ] {
+        let mut h = Harness::new(before);
+        h.keys(keys);
+        assert_eq!(h.markup(), before, "{keys}");
+        assert_eq!(h.mode(), Mode::Normal, "{keys}");
+    }
+}
+
+#[test]
 fn surround_multicursor() {
     assert_eq!(text_after("|foo\n|bar", "siw\""), "\"foo\"\n\"bar\"");
     assert_eq!(text_after("(|a) (|b)", "ds("), "a b");

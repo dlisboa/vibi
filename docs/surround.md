@@ -47,7 +47,13 @@ y  s           Cancel
 ```
 
 In visual mode, `s` and `S` are `AwaitChar(Command(visual_surround))`. The command reads the
-selection ranges, ends visual mode, and adds the delimiters. It does not start insert mode.
+selection ranges, ends visual mode, and calls `run_operator` with the surround operator. It does not
+start insert mode.
+
+- `run_operator` drops ranges that overlap. With two cursors on one line, `V` selects the same line
+  twice, and `VS(` adds one pair.
+- A block that is right of the text of its lines, or on an empty line, selects nothing. `s` and `S`
+  then change nothing, as `d` does.
 
 ## The which-key popup after `s`
 

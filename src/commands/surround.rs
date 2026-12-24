@@ -14,8 +14,9 @@
 
 use ropey::Rope;
 
-use super::cmdline;
+use super::operators::run_operator;
 use super::visual::{exit, selection_ranges};
+use super::{Operator, cmdline};
 use crate::command;
 use crate::core::changeset::Edit;
 use crate::core::cursor::Cursors;
@@ -50,13 +51,18 @@ command!(
     |cx| {
         let ranges = selection_ranges(cx.editor);
         exit(cx.editor);
+        // A block that is right of the text of its lines selects nothing.
+        if ranges.list.is_empty() {
+            cx.editor.failed = true;
+            return;
+        }
         cx.editor.op_char = cx.char_arg;
-        add(cx.editor, &ranges);
+        run_operator(cx.editor, Operator::Surround, ranges);
     }
 );
 
 /// The surround operator: add the delimiters of `Editor::op_char` around
-/// each range.
+/// each range. `run_operator` calls this, so the ranges do not overlap.
 pub fn add(editor: &mut Editor, ranges: &OpRanges) {
     let Some(c) = editor.op_char else { return };
     let text = &editor.current().1.text;
