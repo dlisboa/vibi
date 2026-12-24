@@ -106,6 +106,11 @@ fn rgb(c: Rgb) -> Color {
     Color::Rgb(c.0, c.1, c.2)
 }
 
+/// A style with the text color `c`.
+fn fg(c: Rgb) -> Style {
+    Style::new().fg(rgb(c))
+}
+
 /// Build a theme from a palette.
 pub fn from_palette(p: &Palette) -> Theme {
     let shade = |t: f64| mix(p.bg, p.fg, t);
@@ -130,36 +135,35 @@ pub fn from_palette(p: &Palette) -> Theme {
         status_replace: pill(p.red),
         status_text: Style::new().fg(shade(0.85)).bg(status_bg),
         status_inactive: Style::new().fg(shade(0.5)).bg(shade(0.04)),
-        message_info: Style::new().fg(rgb(p.cyan)),
-        message_error: Style::new().fg(rgb(p.red)).bold(),
+        message_info: fg(p.cyan),
+        message_error: fg(p.red).bold(),
         search_match: Style::new().bg(mix(p.bg, p.yellow, 0.35)),
         selection: Style::new().bg(mix(p.bg, p.blue, 0.28)),
         tilde: Style::new().fg(shade(0.25)),
-        popup: Style::new().fg(rgb(p.fg)).bg(popup_bg),
-        popup_border: Style::new().fg(rgb(p.blue)).bg(popup_bg),
+        popup: fg(p.fg).bg(popup_bg),
+        popup_border: fg(p.blue).bg(popup_bg),
         popup_cursorline: Style::new().bg(shade(0.17)),
-        popup_selected: Style::new().fg(rgb(p.fg)).bg(mix(p.bg, p.blue, 0.3)).bold(),
-        which_key_key: Style::new().fg(rgb(p.orange)).bg(popup_bg).bold(),
-        diagnostic_error: Style::new().fg(rgb(p.red)),
-        diagnostic_warning: Style::new().fg(rgb(p.yellow)),
-        diagnostic_info: Style::new().fg(rgb(p.blue)),
-        secondary_cursor: Style::new().fg(rgb(p.bg)).bg(rgb(p.fg_dim)),
+        popup_selected: fg(p.fg).bg(mix(p.bg, p.blue, 0.3)).bold(),
+        which_key_key: fg(p.orange).bg(popup_bg).bold(),
+        diagnostic_error: fg(p.red),
+        diagnostic_warning: fg(p.yellow),
+        diagnostic_info: fg(p.blue),
+        secondary_cursor: fg(p.bg).bg(rgb(p.fg_dim)),
         match_bracket: Style::new().bg(mix(p.bg, p.cyan, 0.28)).bold(),
         indent_guide: Style::new().fg(shade(0.18)),
         whitespace: Style::new().fg(shade(0.25)),
         colorcolumn: Style::new().bg(shade(0.05)),
         text_inactive: Style::new().fg(shade(0.55)),
-        diff_add: Style::new().fg(rgb(p.green)),
-        diff_change: Style::new().fg(rgb(p.blue)),
-        diff_delete: Style::new().fg(rgb(p.red)),
+        diff_add: fg(p.green),
+        diff_change: fg(p.blue),
+        diff_delete: fg(p.red),
         preview: Style::new().bg(mix(p.bg, p.green, 0.28)).bold(),
-        inlay_hint: Style::new().fg(rgb(p.comment)).italic(),
+        inlay_hint: fg(p.comment).italic(),
     }
 }
 
 /// The syntax scopes: the names of the tree-sitter highlight queries.
 fn syntax_scopes(p: &Palette) -> Vec<(&'static str, Style)> {
-    let fg = |c: Rgb| Style::new().fg(rgb(c));
     vec![
         ("keyword", fg(p.purple)),
         ("keyword.control", fg(p.purple)),
@@ -170,13 +174,7 @@ fn syntax_scopes(p: &Palette) -> Vec<(&'static str, Style)> {
         ("constructor", fg(p.orange)),
         ("string", fg(p.green)),
         ("string.escape", fg(p.cyan)),
-        (
-            "comment",
-            Style {
-                mods: Modifiers::ITALIC,
-                ..fg(p.comment)
-            },
-        ),
+        ("comment", fg(p.comment).italic()),
         ("constant", fg(p.orange)),
         ("constant.builtin", fg(p.orange)),
         ("number", fg(p.orange)),
@@ -191,42 +189,12 @@ fn syntax_scopes(p: &Palette) -> Vec<(&'static str, Style)> {
         ("operator", fg(p.cyan)),
         ("punctuation", fg(p.fg_dim)),
         ("tag", fg(p.red)),
-        (
-            "markup.heading",
-            Style {
-                mods: Modifiers::BOLD,
-                ..fg(p.blue)
-            },
-        ),
+        ("markup.heading", fg(p.blue).bold()),
         ("markup.link", fg(p.cyan)),
-        (
-            "markup.link.url",
-            Style {
-                mods: Modifiers::UNDERLINE,
-                ..fg(p.comment)
-            },
-        ),
+        ("markup.link.url", fg(p.comment).add(Modifiers::UNDERLINE)),
         ("markup.raw", fg(p.green)),
-        (
-            "markup.bold",
-            Style {
-                mods: Modifiers::BOLD,
-                ..fg(p.orange)
-            },
-        ),
-        (
-            "markup.italic",
-            Style {
-                mods: Modifiers::ITALIC,
-                ..fg(p.yellow)
-            },
-        ),
-        (
-            "ui.virtual.inlay-hint",
-            Style {
-                mods: Modifiers::ITALIC,
-                ..fg(p.comment)
-            },
-        ),
+        ("markup.bold", fg(p.orange).bold()),
+        ("markup.italic", fg(p.yellow).italic()),
+        ("ui.virtual.inlay-hint", fg(p.comment).italic()),
     ]
 }
