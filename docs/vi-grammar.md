@@ -269,6 +269,8 @@ The examples use `abc def` with the cursor on `b`:
 | Exclusive end at column 0 | For other exclusive motions, an end at column 0 of a later line moves to the end of the line before it. If the start is at or before the first non-blank char, the range becomes linewise (`:h exclusive-linewise`). | |
 | Last line, linewise | `dd` on the last line also deletes the line break before it, so no empty line stays. | `a⏎\|b` + `dd` → `\|a` |
 | A failed motion | The operator is cancelled. Nothing changes. | `dfz` without a `z` |
+| `e` with no word after | `e` cannot move from the last char of the text, but `de`, `ye` and `ce` take that char. | `ab\|c` + `de` → `a\|b` |
+| A line count on the last line | `2dd`, `2yy`, `2>>` and the other doubled operators fail on the last line. | `a⏎\|b` + `2dd` changes nothing |
 
 ### Short forms
 
@@ -284,7 +286,7 @@ The examples use `abc def` with the cursor on `b`:
 
 Other edit commands: `r{c}` (replace count chars, fails if the line is too short), `p` and `P`
 (paste after or before; whole lines go below or above the line), `J` (join with one space; no
-space before `)`, after a space, or for an empty line), `u` and `<C-r>` (undo and redo, with a
+space before `)`, after a space, or if one of the two lines is empty), `u` and `<C-r>` (undo and redo, with a
 count).
 
 ### Registers

@@ -215,14 +215,16 @@ fn join_at(
 
 /// The edit that joins `line` with the next line: replace the line break
 /// and the indent of the next line with one space. No space if the next
-/// line is empty or starts with `)`, or if this line ends with a space.
+/// line is empty or starts with `)`, or if this line is empty or ends with
+/// a space.
 fn join_edit(text: &ropey::Rope, line: usize) -> (usize, usize, &'static str) {
     let eol = line_end_char(text, line);
     let rest = indent_end(text, line + 1);
     let rest_empty = rest == line_end_char(text, line + 1);
     let next_char = text.get_char(rest);
-    let ends_with_space = eol > text.line_to_char(line) && text.char(eol - 1) == ' ';
-    let sep = if rest_empty || next_char == Some(')') || ends_with_space {
+    let empty = eol == text.line_to_char(line);
+    let ends_with_space = !empty && text.char(eol - 1) == ' ';
+    let sep = if rest_empty || next_char == Some(')') || empty || ends_with_space {
         ""
     } else {
         " "
