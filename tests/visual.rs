@@ -88,6 +88,39 @@ fn block_insert_on_each_line() {
 }
 
 #[test]
+fn block_change_on_each_line() {
+    case(
+        "a|bcd\nabcd\nabcd\n",
+        "<C-v>jjcX<Esc>",
+        "a|Xcd\naXcd\naXcd\n",
+    );
+    case("|abcd\nabcd\nabcd\n", "<C-v>jjlcX<Esc>", "|Xcd\nXcd\nXcd\n");
+    case("abcd\nab|cd", "<C-v>khcXYZ<Esc>", "aXY|Zd\naXYZd");
+    case("a|b\nabcd\nabc", "<C-v>jj$cX<Esc>", "a|X\naX\naX");
+    case("ab|cd\na\nabcd", "<C-v>jjcX<Esc>", "ab|Xd\na\nabXd");
+    case("|日本x\n日本x", "<C-v>jcé<Esc>", "|é本x\né本x");
+    case("|e\u{301}bc\nabc", "l<C-v>jcX<Esc>", "e\u{301}|Xc\naXc");
+}
+
+#[test]
+fn block_change_that_types_nothing() {
+    case("|abcd\nabcd\nabcd", "<C-v>jjlc<Esc>", "|cd\ncd\ncd");
+    case("a|bcd\nabcd\nabcd", "<C-v>jjlc<Esc>", "|ad\nad\nad");
+    case("|ab\nab", "<C-v>jlc<Esc>", "|\n");
+}
+
+#[test]
+fn block_change_is_one_undo_step() {
+    let mut h = Harness::new("a|bcd\nabcd\n");
+    h.keys("<C-v>jcXY<Esc>");
+    assert_eq!(h.text(), "aXYcd\naXYcd\n");
+    h.keys("u");
+    assert_eq!(h.text(), "abcd\nabcd\n");
+    h.keys("<C-r>");
+    assert_eq!(h.text(), "aXYcd\naXYcd\n");
+}
+
+#[test]
 fn block_append_on_ragged_lines() {
     case("|abc\nd\nefg", "<C-v>jjlAX<Esc>", "ab|Xc\ndX\nefXg");
 }

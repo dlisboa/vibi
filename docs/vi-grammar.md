@@ -424,6 +424,10 @@ line and start insert mode. Insert mode types at each cursor (see §4), so the t
 lines while you type. `<Esc>` keeps only the top cursor. The whole insert is one undo step. For `A`,
 a line that ends inside the block gets the text at its end.
 
+Block `c` deletes the block first, then does the same with one cursor where the block was on each
+line. `edit_spans` returns these positions, mapped through the delete: each line starts earlier by the
+chars that the delete took from the lines above. The delete and the insert are one undo step.
+
 ## 6. Text objects
 
 Code: `src/core/textobject.rs`. The scan for the partner of a bracket is in `src/core/bracket.rs`:

@@ -277,12 +277,16 @@ fn block_operator(editor: &mut Editor, op: Operator, spans: &[Span]) {
     if let Some(kind) = op.yank_kind() {
         store_block(editor, kind, spans);
     }
-    let mut case = |case| edit_spans(editor, spans, |old| Some(change_case(old, case)));
+    let mut case = |case| {
+        edit_spans(editor, spans, |old| Some(change_case(old, case)));
+    };
     match op {
         Operator::Lower => case(Case::Lower),
         Operator::Upper => case(Case::Upper),
         Operator::ToggleCase => case(Case::Toggle),
-        Operator::Delete => edit_spans(editor, spans, |_| None),
+        Operator::Delete => {
+            edit_spans(editor, spans, |_| None);
+        }
         Operator::Change => return change_block(editor, spans),
         _ => {}
     }
@@ -294,8 +298,7 @@ fn block_operator(editor: &mut Editor, op: Operator, spans: &[Span]) {
 fn change_block(editor: &mut Editor, spans: &[Span]) {
     let (view, doc) = editor.current_mut();
     doc.history.begin_step(&view.cursors);
-    edit_spans(editor, spans, |_| None);
-    let starts: Vec<usize> = spans.iter().map(|s| s.start).collect();
+    let starts = edit_spans(editor, spans, |_| None);
     insert_at_columns(editor, &starts);
     let (view, doc) = editor.current_mut();
     doc.history.end_step(&view.cursors);
@@ -313,8 +316,13 @@ fn store_block(editor: &mut Editor, kind: YankKind, spans: &[Span]) {
 }
 
 /// Replace the text of each span with `f(old)` (`None` deletes), as one
-/// changeset.
-fn edit_spans(editor: &mut Editor, spans: &[Span], f: impl Fn(&str) -> Option<String>) {
+/// changeset. Return where each span starts after the change: an edit moves
+/// the lines below it.
+fn edit_spans(
+    editor: &mut Editor,
+    spans: &[Span],
+    f: impl Fn(&str) -> Option<String>,
+) -> Vec<usize> {
     let (view, doc) = editor.current_mut();
     let edits: Vec<Edit> = spans
         .iter()
@@ -324,7 +332,8 @@ fn edit_spans(editor: &mut Editor, spans: &[Span], f: impl Fn(&str) -> Option<St
             text: f(&doc.text.slice(s.start..s.end).to_string()),
         })
         .collect();
-    doc.apply_edits(edits, &mut view.cursors);
+    let starts: Vec<usize> = spans.iter().map(|s| s.start).collect();
+    doc.apply_edits_and_map(edits, &mut view.cursors, &starts)
 }
 
 /// Put one cursor before (`I`) or after (`A`) the block on each line, and
