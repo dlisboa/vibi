@@ -572,12 +572,13 @@ there, so `"ayiw`, `"_dd` and visual `"by` work without a register parameter in 
 
 Code: `src/app/repeat.rs`.
 
-After each normal-mode command, `App::run_resolved` compares the history revision before and after
+After each normal-mode command, `App::run_resolved` compares `Document::edits_run` before and after
 the command:
 
 1. If the command started insert mode, it keeps the `Resolved` command and then every key of the
    insert session up to `<Esc>`.
-2. Else, if the revision changed, it keeps the `Resolved` command alone.
+2. Else, if an edit ran, it keeps the `Resolved` command alone. The history revision cannot tell
+   this: `rx` on an `x` makes no revision (see [rope.md](rope.md) §7), but `.` repeats it.
 3. Motions, `u`, `<C-r>`, visual-mode commands and the replay itself are not kept.
 
 `.` runs the kept command with `commands::execute`, with the new count if one is typed, then types

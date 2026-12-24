@@ -269,6 +269,12 @@ Rules:
 - An undo, a redo or a jump closes the open step, but keeps the session. After `<C-o>u` in insert
   mode, the typing until `<Esc>` is again one step.
 - A step without changes is dropped. A failed command does not add an empty undo entry.
+- An edit that puts the same text again is not a change: `rb` on a `b`, `~` on a digit, `:s/a/a/`.
+  `Document::apply_edits` drops each such edit (`Edit::changes`), and `apply_change` ignores a
+  changeset that has no insert and no delete. Thus there is no step, the next `u` undoes a change
+  that you can see, `<C-r>` still works, and `[+]` does not appear. If one cursor or one line
+  changes, there is one step. Vim makes a step in each case. The rule is for one edit, not for an
+  insert session: `cwab<Esc>` on `ab` deletes and inserts, so it makes a step.
 - `record` outside a step is a bug and panics. `Document::apply` (Task 1.7) opens a step when no
   step is open.
 - A closed step becomes a **revision**: a node of the **undo tree**. See §7.1.

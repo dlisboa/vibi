@@ -85,6 +85,9 @@ pub struct Document {
     /// jump list and the cursors of the other views of this document
     /// through them.
     pub change_log: Vec<Change>,
+    /// How many edits ran, also those that did not change the text. `.`
+    /// uses it to know that a command was an edit (`app::repeat`).
+    pub edits_run: usize,
     /// The diagnostics of the language server. Every edit maps them.
     pub diagnostics: Vec<Diagnostic>,
     /// The inline LSP inlay hints of the document, sorted by `pos`.
@@ -149,6 +152,7 @@ impl Document {
             last_visual: None,
             tracked: Vec::new(),
             change_log: Vec::new(),
+            edits_run: 0,
             diagnostics: Vec::new(),
             inlay_hints: Vec::new(),
             lsp: None,
@@ -175,7 +179,14 @@ impl Document {
     }
 
     /// Apply `change`, as `apply` does.
+    ///
+    /// A change without an insert or a delete makes no undo step, so the
+    /// next `u` undoes a change that you can see.
     pub fn apply_change(&mut self, change: Change, cursors: &mut Cursors) {
+        self.edits_run += 1;
+        if change.set().first_change().is_none() {
+            return;
+        }
         let own_step = !self.history.is_open();
         if own_step {
             self.history.begin_step(cursors);
@@ -205,16 +216,20 @@ impl Document {
     }
 
     /// Apply `edits` as one change, as `apply` does. The edits must be
-    /// sorted and must not overlap (`ChangeSet::from_edits`). Return where
-    /// each edit starts in the new text. Edits that touch keep a start of
-    /// their own (`changeset::new_starts`).
+    /// sorted and must not overlap (`ChangeSet::from_edits`). An edit that
+    /// puts the same text again is left out: if all are so, there is no undo
+    /// step.
+    ///
+    /// Return where each edit starts in the new text. Edits that touch keep
+    /// a start of their own (`changeset::new_starts`).
     pub fn apply_edits(
         &mut self,
         edits: impl IntoIterator<Item = Edit>,
         cursors: &mut Cursors,
     ) -> Vec<usize> {
-        let edits: Vec<Edit> = edits.into_iter().collect();
+        let mut edits: Vec<Edit> = edits.into_iter().collect();
         let starts = new_starts(&edits);
+        edits.retain(|edit| edit.changes(&self.text));
         self.apply(ChangeSet::from_edits(self.text.len_chars(), edits), cursors);
         starts
     }
@@ -838,6 +853,24 @@ mod tests {
         assert_eq!(cursors.primary().pos, 2);
         doc.undo();
         assert_eq!(doc.text, "abc\n");
+    }
+
+    #[test]
+    fn an_edit_that_puts_the_same_text_makes_no_step() {
+        let mut doc = Document::from_str(DocId(1), "abc\n");
+        let mut cursors = Cursors::single(2);
+        let same = || [Edit::replace(0..1, "a"), Edit::delete(1..1)];
+        assert_eq!(doc.apply_edits(same(), &mut cursors), [0, 1]);
+        assert!(!doc.is_modified());
+        let one = [Edit::replace(0..1, "xy"), Edit::replace(1..2, "b")];
+        assert_eq!(doc.apply_edits(one, &mut cursors), [0, 2]);
+        assert_eq!(doc.text, "xybc\n");
+        doc.undo();
+        assert_eq!(
+            (doc.text.to_string().as_str(), doc.is_modified()),
+            ("abc\n", false)
+        );
+        assert_eq!(doc.edits_run, 2);
     }
 
     #[test]
