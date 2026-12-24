@@ -7,7 +7,7 @@
 
 use std::fmt::Write;
 
-use super::layout::{self, Placed, Point};
+use super::layout::{self, Link, Placed, Point};
 use super::model::{Edge, Graph, Metrics, Node};
 
 /// The space around the picture.
@@ -61,12 +61,12 @@ impl Drawn {
     pub fn new(key: &'static str, graph: Graph, metrics: Metrics, style: Style) -> Drawn {
         let (visual, space) = radii(&graph, &metrics, &style);
         let (groups, _) = graph.group_indices();
-        let edges: Vec<(usize, usize, f64)> = graph
+        let links: Vec<Link> = graph
             .edges
             .iter()
             .map(|e| (e.from, e.to, f64::from(e.weight)))
             .collect();
-        let placed = layout::place(&groups, &space, &edges);
+        let placed = layout::place(&groups, &space, &links);
         Drawn {
             key,
             graph,
