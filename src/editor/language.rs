@@ -99,58 +99,26 @@ pub fn comment_syntax(language: Option<&str>) -> CommentSyntax {
 
 /// Auto-indent and `=` reindent rules for the LSP language id `language`.
 pub fn indent_rules(language: Option<&str>) -> IndentRules {
-    let comments = comment_syntax(language);
-    match language {
-        Some("python" | "yaml") => IndentRules {
-            comments,
-            colon_opens: true,
-            single_quote_strings: true,
-            ..IndentRules::default()
-        },
-        Some("c" | "cpp" | "go") => IndentRules {
-            comments,
-            switch_case: true,
-            ..IndentRules::default()
-        },
-        Some("javascript" | "javascriptreact" | "typescript" | "typescriptreact") => IndentRules {
-            comments,
-            switch_case: true,
-            single_quote_strings: true,
-            ..IndentRules::default()
-        },
-        Some("ruby") => IndentRules {
-            comments,
-            single_quote_strings: true,
-            keyword_blocks: KeywordBlocks::Ruby,
-            ..IndentRules::default()
-        },
-        Some("lua") => IndentRules {
-            comments,
-            single_quote_strings: true,
-            keyword_blocks: KeywordBlocks::Lua,
-            ..IndentRules::default()
-        },
-        Some("shellscript") => IndentRules {
-            comments,
-            single_quote_strings: true,
-            keyword_blocks: KeywordBlocks::Shell,
-            ..IndentRules::default()
-        },
-        Some("fish") => IndentRules {
-            comments,
-            single_quote_strings: true,
-            keyword_blocks: KeywordBlocks::Fish,
-            ..IndentRules::default()
-        },
-        Some("css" | "sql") => IndentRules {
-            comments,
-            single_quote_strings: true,
-            ..IndentRules::default()
-        },
-        _ => IndentRules {
-            comments,
-            ..IndentRules::default()
-        },
+    let id = language.unwrap_or_default();
+    let is_javascript = matches!(
+        id,
+        "javascript" | "javascriptreact" | "typescript" | "typescriptreact"
+    );
+    let keyword_blocks = match id {
+        "ruby" => KeywordBlocks::Ruby,
+        "lua" => KeywordBlocks::Lua,
+        "shellscript" => KeywordBlocks::Shell,
+        "fish" => KeywordBlocks::Fish,
+        _ => KeywordBlocks::None,
+    };
+    IndentRules {
+        comments: comment_syntax(language),
+        colon_opens: matches!(id, "python" | "yaml"),
+        switch_case: is_javascript || matches!(id, "c" | "cpp" | "go"),
+        single_quote_strings: is_javascript
+            || keyword_blocks != KeywordBlocks::None
+            || matches!(id, "python" | "yaml" | "css" | "sql"),
+        keyword_blocks,
     }
 }
 
