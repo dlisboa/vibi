@@ -204,7 +204,7 @@ impl Registry {
     /// requests of the server, and return the rest.
     pub fn on_message(&mut self, id: ServerId, msg: &Json) -> Option<Incoming> {
         let server = self.server_mut(id)?;
-        let method = msg.get("method").and_then(Json::as_str).map(str::to_string);
+        let method = msg.get_str("method").map(str::to_string);
         match (msg.get("id"), method) {
             (Some(req_id), Some(method)) => {
                 let result = server_request_result(&method, msg.get("params"));
@@ -264,10 +264,7 @@ impl Server {
         }
         let result = result.ok()?;
         self.capabilities = result.get("capabilities").cloned().unwrap_or(Json::Null);
-        let name = self
-            .capabilities
-            .get("positionEncoding")
-            .and_then(Json::as_str);
+        let name = self.capabilities.get_str("positionEncoding");
         self.encoding = Encoding::from_name(name);
         self.ready = true;
         crate::startup::mark("lsp: server initialized");
@@ -284,8 +281,8 @@ impl Server {
 fn server_request_result(method: &str, params: Option<&Json>) -> Json {
     match method {
         "workspace/configuration" => {
-            let items = params.and_then(|p| p.get("items")).and_then(Json::as_arr);
-            Json::Arr(vec![Json::Null; items.map_or(0, <[Json]>::len)])
+            let items = params.map_or(0, |p| p.get_items("items").len());
+            Json::Arr(vec![Json::Null; items])
         }
         _ => Json::Null,
     }

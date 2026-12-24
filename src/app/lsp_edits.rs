@@ -34,12 +34,8 @@ pub fn apply_workspace_edit(
                 .map(|(uri, edits)| (uri.clone(), edits.clone())),
         );
     }
-    for change in edit
-        .get("documentChanges")
-        .and_then(Json::as_arr)
-        .unwrap_or_default()
-    {
-        let uri = change.path(&["textDocument", "uri"]).and_then(Json::as_str);
+    for change in edit.get_items("documentChanges") {
+        let uri = change.get("textDocument").and_then(|d| d.get_str("uri"));
         let (Some(uri), Some(edits)) = (uri, change.get("edits")) else {
             return Err(
                 "vibi cannot create, rename or delete files from the language server".into(),
@@ -116,11 +112,7 @@ pub fn apply_completion(editor: &mut Editor, item: &Json, enc: Encoding) {
     let start = edit_start
         .unwrap_or_else(|| word_start(&doc.text, cursor))
         .min(cursor);
-    let additional = item
-        .get("additionalTextEdits")
-        .and_then(Json::as_arr)
-        .unwrap_or_default();
-    let mut edits = text_edits(additional, &doc.text, enc);
+    let mut edits = text_edits(item.get_items("additionalTextEdits"), &doc.text, enc);
     edits.retain(|e| e.end <= start || e.start >= cursor);
     edits.push(Edit {
         start,

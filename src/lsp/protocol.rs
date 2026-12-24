@@ -129,11 +129,8 @@ pub fn changeset_to_lsp_edits(cs: &ChangeSet, old: &Rope, enc: Encoding) -> Vec<
 
 /// The diagnostics of a `publishDiagnostics`, with ranges in `text`.
 pub fn diagnostics_from(params: &Json, text: &Rope, enc: Encoding) -> Vec<Diagnostic> {
-    let items = params
-        .get("diagnostics")
-        .and_then(Json::as_arr)
-        .unwrap_or_default();
-    let mut out: Vec<Diagnostic> = items
+    let mut out: Vec<Diagnostic> = params
+        .get_items("diagnostics")
         .iter()
         .filter_map(|d| diagnostic(d, text, enc))
         .collect();
@@ -149,8 +146,8 @@ fn diagnostic(d: &Json, text: &Rope, enc: Encoding) -> Option<Diagnostic> {
     Some(Diagnostic {
         range,
         severity: Severity::from_lsp(d.get("severity").and_then(Json::as_i64)),
-        message: d.get("message")?.as_str()?.to_string(),
-        source: d.get("source").and_then(Json::as_str).map(str::to_string),
+        message: d.get_str("message")?.to_string(),
+        source: d.get_str("source").map(str::to_string),
         code,
     })
 }
@@ -167,7 +164,7 @@ pub fn text_edits(edits: &[Json], text: &Rope, enc: Encoding) -> Vec<Edit> {
         .iter()
         .filter_map(|e| {
             let (start, end) = range_from_json(text, e.get("range")?, enc)?;
-            let new_text = e.get("newText")?.as_str()?.to_string();
+            let new_text = e.get_str("newText")?.to_string();
             Some(Edit {
                 start,
                 end,
@@ -216,8 +213,8 @@ pub fn hover_text(result: &Json) -> String {
         if let Some(s) = c.as_str() {
             return s.to_string();
         }
-        let value = c.get("value").and_then(Json::as_str).unwrap_or("");
-        match c.get("language").and_then(Json::as_str) {
+        let value = c.get_str("value").unwrap_or("");
+        match c.get_str("language") {
             Some(lang) => format!("```{lang}\n{value}\n```"),
             None => value.to_string(),
         }
@@ -258,8 +255,9 @@ pub fn inlay_hint_params(
 /// Parse a `textDocument/inlayHint` reply (`InlayHint[] | null`) into
 /// document char positions, sorted stably by position.
 pub fn inlay_hints_from(result: &Json, text: &Rope, enc: Encoding) -> Vec<InlayHint> {
-    let items = result.as_arr().unwrap_or_default();
-    let mut out: Vec<InlayHint> = items
+    let mut out: Vec<InlayHint> = result
+        .as_arr()
+        .unwrap_or_default()
         .iter()
         .filter_map(|item| inlay_hint(item, text, enc))
         .collect();
@@ -277,14 +275,8 @@ fn inlay_hint(item: &Json, text: &Rope, enc: Encoding) -> Option<InlayHint> {
         pos,
         label,
         kind: InlayHintKind::from_lsp(item.get("kind").and_then(Json::as_i64)),
-        padding_left: item
-            .get("paddingLeft")
-            .and_then(Json::as_bool)
-            .unwrap_or(false),
-        padding_right: item
-            .get("paddingRight")
-            .and_then(Json::as_bool)
-            .unwrap_or(false),
+        padding_left: item.get("paddingLeft") == Some(&Json::Bool(true)),
+        padding_right: item.get("paddingRight") == Some(&Json::Bool(true)),
     })
 }
 
@@ -293,13 +285,7 @@ fn inlay_label(val: &Json) -> Option<String> {
         return Some(s.to_string());
     }
     let parts = val.as_arr()?;
-    let mut out = String::new();
-    for part in parts {
-        if let Some(s) = part.get("value").and_then(Json::as_str) {
-            out.push_str(s);
-        }
-    }
-    Some(out)
+    Some(parts.iter().filter_map(|p| p.get_str("value")).collect())
 }
 
 #[cfg(test)]

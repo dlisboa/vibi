@@ -330,10 +330,7 @@ impl<B: Backend> App<B> {
                 if pending.kind == RequestKind::InlayHints {
                     return;
                 }
-                let message = error
-                    .get("message")
-                    .and_then(Json::as_str)
-                    .unwrap_or("request failed");
+                let message = error.get_str("message").unwrap_or("request failed");
                 return self.editor.set_error(format!("Language server: {message}"));
             }
         };
@@ -424,21 +421,16 @@ impl<B: Backend> App<B> {
     }
 
     fn on_code_actions(&mut self, server: ServerId, result: &Json) {
-        let actions: Vec<Json> = result.as_arr().map_or_else(Vec::new, <[Json]>::to_vec);
+        let actions = result.as_arr().unwrap_or_default();
         if actions.is_empty() {
             return self.editor.set_info("No code actions");
         }
         let titles = actions
             .iter()
-            .map(|a| {
-                a.get("title")
-                    .and_then(Json::as_str)
-                    .unwrap_or("?")
-                    .to_string()
-            })
+            .map(|a| a.get_str("title").unwrap_or("?").to_string())
             .collect();
         if let Some(lsp) = self.lsp.as_mut() {
-            lsp.code_actions = actions.into_iter().map(|a| (server, a)).collect();
+            lsp.code_actions = actions.iter().map(|a| (server, a.clone())).collect();
         }
         self.layers.push(Box::new(ActionMenu::new(
             MenuKind::CodeActions,
@@ -513,10 +505,7 @@ impl<B: Backend> App<B> {
         }
         let items: Vec<Json> = match result {
             Json::Arr(items) => items,
-            other => other
-                .get("items")
-                .and_then(Json::as_arr)
-                .map_or_else(Vec::new, <[Json]>::to_vec),
+            list => list.get_items("items").to_vec(),
         };
         let entries: Vec<CompletionEntry> = items.iter().map(completion_entry).collect();
         if let Some(lsp) = self.lsp.as_mut() {
@@ -566,16 +555,13 @@ impl<B: Backend> App<B> {
             .get("activeSignature")
             .and_then(Json::as_usize)
             .unwrap_or(0);
-        let signatures = result
-            .get("signatures")
-            .and_then(Json::as_arr)
-            .unwrap_or_default();
+        let signatures = result.get_items("signatures");
         let sig = signatures.get(active).or(signatures.first());
-        let Some(label) = sig.and_then(|s| s.get("label")?.as_str()) else {
+        let Some(label) = sig.and_then(|s| s.get_str("label")) else {
             return self.editor.set_info("No signature");
         };
         self.editor.set_info(label.to_string());
-        if let Some(doc) = sig.and_then(|s| extract_doc(s.get("documentation"))) {
+        if let Some(doc) = sig.and_then(documentation) {
             let md = format!("```\n{label}\n```\n\n{doc}");
             self.layers.remove("hover");
             self.layers.push(Box::new(Hover::new(
@@ -594,12 +580,12 @@ impl<B: Backend> App<B> {
         }
         let Some(t) = self.target() else { return };
         let caps = lsp.registry.server(t.server).map(|s| &s.capabilities);
-        let triggers = caps.and_then(|c| c.path(&["completionProvider", "triggerCharacters"]));
-        let is_trigger = triggers
-            .and_then(Json::as_arr)
-            .unwrap_or_default()
-            .iter()
-            .any(|c| c.as_str() == Some(&typed.to_string()));
+        let is_trigger = caps
+            .and_then(|c| c.get("completionProvider"))
+            .is_some_and(|p| {
+                let typed = Json::from(typed.to_string());
+                p.get_items("triggerCharacters").contains(&typed)
+            });
         let text = &self.editor.current().1.text;
         let word = t.pos - word_start(text, t.pos);
         if is_trigger || (is_word(typed) && word == 2) {
@@ -609,35 +595,19 @@ impl<B: Backend> App<B> {
 }
 
 fn completion_entry(item: &Json) -> CompletionEntry {
-    let label = item
-        .get("label")
-        .and_then(Json::as_str)
-        .unwrap_or("")
-        .to_string();
-    let kind = item
-        .get("kind")
-        .and_then(Json::as_u64)
-        .and_then(|k| u8::try_from(k).ok());
-    let detail = item
-        .get("detail")
-        .and_then(Json::as_str)
-        .map(str::to_string);
-    let doc = extract_doc(item.get("documentation"));
+    let kind = item.get("kind").and_then(Json::as_u64);
     CompletionEntry {
-        label,
-        kind,
-        detail,
-        doc,
+        label: item.get_str("label").unwrap_or("").to_string(),
+        kind: kind.and_then(|k| u8::try_from(k).ok()),
+        detail: item.get_str("detail").map(str::to_string),
+        doc: documentation(item),
     }
 }
 
-fn extract_doc(val: Option<&Json>) -> Option<String> {
-    let val = val?;
-    if let Some(s) = val.as_str() {
-        return (!s.trim().is_empty()).then(|| s.to_string());
-    }
-    val.get("value")
-        .and_then(Json::as_str)
-        .filter(|s| !s.trim().is_empty())
-        .map(str::to_string)
+/// The `documentation` of a completion item or a signature: a string or a
+/// `MarkupContent`. `None` if it is blank.
+fn documentation(item: &Json) -> Option<String> {
+    let doc = item.get("documentation")?;
+    let text = doc.as_str().or_else(|| doc.get_str("value"))?;
+    (!text.trim().is_empty()).then(|| text.to_string())
 }

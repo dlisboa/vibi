@@ -151,7 +151,7 @@ impl<B: Backend> App<B> {
             "textDocument/publishDiagnostics" => self.on_diagnostics(id, params),
             "$/progress" => self.on_progress(id, params),
             "window/showMessage" => {
-                if let Some(text) = params.get("message").and_then(Json::as_str) {
+                if let Some(text) = params.get_str("message") {
                     self.editor.set_info(text.to_string());
                 }
             }
@@ -170,7 +170,7 @@ impl<B: Backend> App<B> {
         };
         let key = format!("{}:{token}", server.0);
         let tokens = &mut self.editor.lsp_activity.tokens;
-        match params.path(&["value", "kind"]).and_then(Json::as_str) {
+        match params.get("value").and_then(|v| v.get_str("kind")) {
             Some("begin") if !tokens.contains(&key) => tokens.push(key),
             Some("end") => tokens.retain(|t| *t != key),
             _ => {}
@@ -182,7 +182,7 @@ impl<B: Backend> App<B> {
     /// message of the old server must not replace those of the new one.
     fn on_diagnostics(&mut self, id: ServerId, params: &Json) {
         let Some(lsp) = self.lsp.as_ref() else { return };
-        let uri = params.get("uri").and_then(Json::as_str).unwrap_or("");
+        let uri = params.get_str("uri").unwrap_or("");
         let Some(doc_id) = lsp
             .open
             .iter()
