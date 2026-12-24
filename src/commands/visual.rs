@@ -262,14 +262,14 @@ fn operator(editor: &mut Editor, op: Operator) {
     run_operator(editor, op, ranges);
 }
 
-/// The range of each cursor's selection.
+/// The ranges of each cursor's selection: one, or one per line for a block.
 pub(super) fn selection_ranges(editor: &Editor) -> OpRanges {
     let kind = visual_kind(editor);
     let (view, doc) = editor.current();
     let tab = editor.doc_tab_width(doc);
     OpRanges::of_cursors(&view.cursors, |cursor| {
         let spans = selection_spans(&doc.text, cursor, kind, tab);
-        spans.first().map(|span| span_range(*span, kind))
+        spans.into_iter().map(|span| span_range(span, kind))
     })
 }
 

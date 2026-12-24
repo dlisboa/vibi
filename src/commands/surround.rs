@@ -137,7 +137,8 @@ fn replace_with(editor: &mut Editor, found: Vec<Delimiters>, c: char) {
 }
 
 /// Replace each pair of delimiters with `open` and `close`. The cursors
-/// go to the start of each new `open`.
+/// go to the start of each new `open`. One cursor stays one: for a block, it
+/// goes to the first line.
 fn replace(editor: &mut Editor, found: &[Delimiters], (open, close): &(String, String)) {
     let mut edits = Vec::new();
     for d in found {
@@ -147,8 +148,13 @@ fn replace(editor: &mut Editor, found: &[Delimiters], (open, close): &(String, S
     // With nested pairs, an inner pair is between the two edits of the outer
     // one. The sort is stable, so edits at one position keep their order.
     edits.sort_by_key(|edit| edit.start);
-    let starts: Vec<usize> = found.iter().map(|d| d.open.start).collect();
     let (view, doc) = editor.current_mut();
+    let keep = if view.cursors.len() == 1 {
+        1
+    } else {
+        found.len()
+    };
+    let starts: Vec<usize> = found.iter().take(keep).map(|d| d.open.start).collect();
     let starts = doc.apply_edits_and_map(edits, &mut view.cursors, &starts);
     let clamped: Vec<usize> = starts.iter().map(|&s| clamp_normal(&doc.text, s)).collect();
     view.cursors = Cursors::from_positions(&clamped, 0);

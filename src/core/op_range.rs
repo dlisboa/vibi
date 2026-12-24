@@ -56,8 +56,8 @@ impl OpRange {
     }
 }
 
-/// The ranges of an operator, one for each cursor that has one, in the order
-/// of the cursors.
+/// The ranges of an operator, in the order of the cursors. A cursor has one
+/// range or none. A cursor with a block selection has one per line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpRanges {
     /// The ranges.
@@ -75,19 +75,21 @@ impl OpRanges {
         }
     }
 
-    /// The range that `range_of` gives for each cursor. If the primary
-    /// cursor has none, the first range is the primary one.
-    pub fn of_cursors(cursors: &Cursors, range_of: impl Fn(&Cursor) -> Option<OpRange>) -> Self {
+    /// The ranges that `ranges_of` gives for each cursor: one or none, or
+    /// one per line for a block. The first range of the primary cursor is
+    /// the primary one. If that cursor has none, it is the first of all.
+    pub fn of_cursors<R>(cursors: &Cursors, ranges_of: impl Fn(&Cursor) -> R) -> Self
+    where
+        R: IntoIterator<Item = OpRange>,
+    {
         let mut list = Vec::new();
         let mut primary = 0;
         for (i, cursor) in cursors.iter().enumerate() {
-            let Some(range) = range_of(cursor) else {
-                continue;
-            };
-            if i == cursors.primary_index() {
-                primary = list.len();
+            let first = list.len();
+            list.extend(ranges_of(cursor));
+            if i == cursors.primary_index() && first < list.len() {
+                primary = first;
             }
-            list.push(range);
         }
         Self { list, primary }
     }
@@ -222,6 +224,20 @@ mod tests {
         let kept = ranges.without_overlaps();
         assert_eq!(kept.list, vec![OpRange::chars(0, 4), OpRange::chars(4, 9)]);
         assert_eq!(kept.primary, 1);
+    }
+
+    #[test]
+    fn a_cursor_can_have_several_ranges() {
+        let cursors = Cursors::from_positions(&[0, 4, 9], 1);
+        let two = |cursor: &Cursor| {
+            let at = cursor.pos;
+            [OpRange::chars(at, at + 1), OpRange::chars(at + 2, at + 3)]
+        };
+        let ranges = OpRanges::of_cursors(&cursors, two);
+        assert_eq!(ranges.starts(), vec![0, 2, 4, 6, 9, 11]);
+        assert_eq!(ranges.primary, 2, "the first range of the primary cursor");
+        let first_only = |cursor: &Cursor| (cursor.pos == 0).then_some(OpRange::chars(0, 1));
+        assert_eq!(OpRanges::of_cursors(&cursors, first_only).primary, 0);
     }
 
     #[test]

@@ -145,6 +145,34 @@ fn visual_s_surrounds_a_line_with_several_cursors_once() {
 }
 
 #[test]
+fn visual_s_surrounds_each_line_of_a_block() {
+    assert_eq!(text_after("|abc\nabc\n", "<C-v>jlS)"), "(ab)c\n(ab)c\n");
+    assert_eq!(text_after("|abc\nabc\n", "<C-v>jls("), "( ab )c\n( ab )c\n");
+    assert_eq!(
+        text_after("|ab\nabcd\n", "<C-v>j$S\""),
+        "\"ab\"\n\"abcd\"\n"
+    );
+    assert_eq!(
+        text_after("|abc\nabc\n", "<C-v>jlSt b<CR>"),
+        "<b>ab</b>c\n<b>ab</b>c\n"
+    );
+    // A line without text in the block gets no pair.
+    assert_eq!(text_after("|ab\n\nab\n", "<C-v>jjS)"), "(a)b\n\n(a)b\n");
+    assert_eq!(text_after("a|b\nx\nab\n", "<C-v>jjS)"), "a(b)\nx\na(b)\n");
+}
+
+#[test]
+fn visual_s_on_a_block_is_one_undo_step_and_keeps_one_cursor() {
+    let mut h = Harness::new("abc\na|bc\n");
+    h.keys("<C-v>khS)");
+    assert_eq!(h.markup(), "|(ab)c\n(ab)c\n");
+    h.keys("u");
+    assert_eq!(h.text(), "abc\nabc\n");
+    h.keys("gg<C-v>jlStb<CR>");
+    assert_eq!(h.markup(), "|<b>ab</b>c\n<b>ab</b>c\n");
+}
+
+#[test]
 fn visual_s_on_a_block_without_text_does_nothing() {
     for (before, keys) in [
         ("one\n|\ntwo\n", "<C-v>S\""),

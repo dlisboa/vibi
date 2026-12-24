@@ -52,7 +52,8 @@ cursors        ranges                      one changeset           cursors after
   deletes the line break before it, and that line break can be in the range of the cursor above.
 - `!` (filter) and `gq` act on the primary range only. A shell command per cursor is not useful.
 - Visual `d c y ~ u U` use the selection of each cursor (`visual::selection_ranges`). Block
-  selections keep their own path (`block_operator`).
+  selections keep their own path (`block_operator`). Visual `s` uses `selection_ranges` for a block
+  too: there, a cursor has one range per line.
 - `r` and `~` follow the same rule with a count: `edit_each` drops an edit that overlaps the edit
   before it.
 - `J` joins at each cursor, top down, in one step. Cursors on lines that an earlier join already
