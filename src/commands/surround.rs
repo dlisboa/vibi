@@ -138,6 +138,9 @@ fn replace(editor: &mut Editor, found: &[Delimiters], (open, close): &(String, S
         edits.push(Edit::replace(d.open.clone(), open));
         edits.push(Edit::replace(d.close.clone(), close));
     }
+    // With nested pairs, an inner pair is between the two edits of the outer
+    // one. The sort is stable, so edits at one position keep their order.
+    edits.sort_by_key(|edit| edit.start);
     let starts: Vec<usize> = found.iter().map(|d| d.open.start).collect();
     let (view, doc) = editor.current_mut();
     let starts = doc.apply_edits_and_map(edits, &mut view.cursors, &starts);

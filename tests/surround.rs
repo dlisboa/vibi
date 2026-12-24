@@ -143,6 +143,27 @@ fn surround_multicursor() {
 }
 
 #[test]
+fn surround_multicursor_in_nested_pairs() {
+    assert_eq!(text_after("(|a\n(|b) c)", "ds("), "a\nb c");
+    assert_eq!(text_after("(|a\n(|b) c)", "cs(["), "[ a\n[ b ] c ]");
+    assert_eq!(text_after("(|a\n(|b) c)", "cs)]u"), "(a\n(b) c)");
+    assert_eq!(text_after("( |a ( |b ) )", "ds("), "a b");
+    assert_eq!(text_after("((|a) |b)", "cs)]"), "[[a] b]");
+    assert_eq!(text_after("[|a [|b [|c]]]", "dsr"), "a b c");
+    assert_eq!(text_after("{|a {|b} {|c}}", "dsB"), "a b c");
+    assert_eq!(text_after("<|a <|b>>", "cs>)"), "(a (b))");
+    assert_eq!(text_after("<a>|日<b>|y</b></a>", "dst"), "日y");
+    assert_eq!(text_after("(|a (|b))", "cs)tb<CR>"), "<b>a <b>b</b></b>");
+}
+
+#[test]
+fn surround_in_nested_pairs_puts_each_cursor_on_its_delimiter() {
+    let mut h = Harness::new("(|a\n(|b) c)");
+    h.keys("cs)]");
+    assert_eq!(h.markup(), "|[a\n|[b] c]");
+}
+
+#[test]
 fn surround_is_one_undo_step() {
     assert_eq!(text_after("|foo\n|bar", "siw\"u"), "foo\nbar");
 }

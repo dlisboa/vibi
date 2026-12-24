@@ -67,6 +67,10 @@ All the commands replace delimiters (`surround::replace`). `ds` and `cs` look up
 each cursor, sort them and drop duplicates. If one cursor has no delimiters, nothing changes. `s`
 and `S` replace empty delimiters at the two ends of each range.
 
+With cursors in nested pairs, the two edits of the inner pair are between the two edits of the outer
+pair: `ds(` on `(|a (|b) c)` gives `a b c`. `replace` sorts the edits by position, because a
+changeset needs them in that order.
+
 The edits of all cursors are one changeset, so each command is one undo step. The cursors go to the
 start of each open delimiter.
 
