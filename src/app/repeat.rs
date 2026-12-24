@@ -20,6 +20,7 @@
 
 use super::App;
 use crate::commands::{self, normal};
+use crate::editor::document::DocId;
 use crate::editor::mode::Mode;
 use crate::editor::register::Yank;
 use crate::input::key::KeyEvent;
@@ -91,7 +92,7 @@ impl<B: Backend> App<B> {
         };
         if matches!(self.editor.mode, Mode::Insert | Mode::Replace) {
             self.change_in_progress = Some(repeat);
-        } else if self.edits_run() != before {
+        } else if self.edited_since(before) {
             self.last_change = Some(repeat);
         }
     }
@@ -112,8 +113,17 @@ impl<B: Backend> App<B> {
         }
     }
 
-    fn edits_run(&self) -> usize {
-        self.editor.current().1.edits_run
+    /// The current buffer and its count of edits.
+    fn edits_run(&self) -> (DocId, usize) {
+        let doc = self.editor.current().1;
+        (doc.id, doc.edits_run)
+    }
+
+    /// True if the current buffer is the one of `before` and was edited.
+    /// A command that only goes to another buffer (`<C-^>`) edits nothing.
+    fn edited_since(&self, (doc, edits): (DocId, usize)) -> bool {
+        let now = self.edits_run();
+        now.0 == doc && now.1 != edits
     }
 
     /// `.`: run the last change again, with `count` if given.

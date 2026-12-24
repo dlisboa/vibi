@@ -73,3 +73,10 @@ fn recording_shows_in_status() {
 fn at_colon_repeats_ex_command() {
     case("|a\nb\nc\nd", ":2<CR>j@:", "a\n|b\nc\nd");
 }
+
+#[test]
+fn dot_does_not_repeat_a_switch_to_an_edited_buffer() {
+    let mut h = Harness::new("|abcd");
+    h.keys("x:enew<CR>iz<Esc>x<C-^>.");
+    assert_eq!(h.text(), "cd");
+}
