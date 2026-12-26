@@ -11,6 +11,9 @@
 //! server always sees the text that the positions refer to. A reply for a
 //! document that changed since the request (formatting) is dropped.
 
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
 use ropey::Rope;
 
 use super::App;
@@ -62,6 +65,13 @@ pub enum RequestKind {
         /// Its version when the request was sent.
         version: i64,
     },
+    /// Format-on-save (`:w`, `:wq`, `:x`), for one version of a document.
+    FormatOnSave {
+        /// The document.
+        doc: DocId,
+        /// Its version when the request was sent.
+        version: i64,
+    },
     /// Completion of the word that starts at `start`.
     Completion {
         /// The first char of the word.
@@ -76,6 +86,21 @@ pub enum RequestKind {
         /// Its version when the request was sent.
         version: i64,
     },
+}
+
+/// Maximum wait for an LSP format-on-save reply before writing unformatted.
+pub(super) const FORMAT_ON_SAVE_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// A save waiting on an LSP `textDocument/formatting` reply.
+#[derive(Debug, Clone)]
+pub(super) struct PendingSave {
+    pub(super) server: ServerId,
+    pub(super) request_id: u64,
+    pub(super) doc: DocId,
+    pub(super) save_count: u64,
+    pub(super) path: Option<PathBuf>,
+    pub(super) quit: bool,
+    pub(super) deadline: Instant,
 }
 
 /// The items of the open completion menu.
@@ -187,6 +212,129 @@ impl<B: Backend> App<B> {
             params.set(key, value);
         }
         self.send_request(t.server, method, params, kind);
+    }
+
+    /// True unless the server explicitly disables whole-document formatting.
+    fn supports_formatting(&self, server: ServerId) -> bool {
+        let Some(caps) = self
+            .lsp
+            .as_ref()
+            .and_then(|l| l.registry.server(server))
+            .map(|s| &s.capabilities)
+        else {
+            return false;
+        };
+        !matches!(
+            caps.get("documentFormattingProvider"),
+            Some(Json::Bool(false) | Json::Null)
+        )
+    }
+
+    /// Format-on-save via LSP: sync pending changes, request formatting, and
+    /// defer saving until the reply or `FORMAT_ON_SAVE_TIMEOUT`. If no ready
+    /// server can format the buffer, save immediately.
+    pub(super) fn run_format_and_save(&mut self, path: Option<PathBuf>, quit: bool) {
+        let doc_id = self.editor.current().1.id;
+        if let Some(lsp) = self.lsp.as_mut() {
+            super::lsp::sync_doc(lsp, &mut self.editor, doc_id);
+        }
+        let Some(t) = self.target().filter(|t| self.supports_formatting(t.server)) else {
+            return self.finish_save(doc_id, path.as_deref(), quit, None);
+        };
+        if let Some(prev) = self.lsp.as_mut().and_then(|l| l.pending_save.take())
+            && let Some(lsp) = self.lsp.as_mut()
+        {
+            lsp.pending.remove(&(prev.server, prev.request_id));
+        }
+        let params = self.format_params(&t);
+        let kind = RequestKind::FormatOnSave {
+            doc: t.doc,
+            version: t.version,
+        };
+        let Some(request_id) = self.send_request(t.server, "textDocument/formatting", params, kind)
+        else {
+            return self.finish_save(doc_id, path.as_deref(), quit, None);
+        };
+        let save_count = self.editor.current().1.save_count();
+        let deadline = self.clock.now() + FORMAT_ON_SAVE_TIMEOUT;
+        if let Some(lsp) = self.lsp.as_mut() {
+            lsp.pending_save = Some(PendingSave {
+                server: t.server,
+                request_id,
+                doc: t.doc,
+                save_count,
+                path,
+                quit,
+                deadline,
+            });
+        }
+    }
+
+    /// Write `doc` to disk, show the status or format error, and quit if asked.
+    pub(super) fn finish_save(
+        &mut self,
+        doc: DocId,
+        path: Option<&Path>,
+        quit: bool,
+        format_error: Option<&str>,
+    ) {
+        let use_ec = self.editor.config.options.editorconfig;
+        let focus_view = self.editor.focus;
+        let focused = self
+            .editor
+            .views
+            .get(&focus_view)
+            .is_some_and(|v| v.doc == doc);
+        let Some(document) = self.editor.docs.get_mut(&doc) else {
+            return;
+        };
+        let cursors = focused
+            .then(|| {
+                self.editor
+                    .views
+                    .get_mut(&focus_view)
+                    .map(|v| &mut v.cursors)
+            })
+            .flatten();
+        match document.save_with_options(path, false, use_ec, cursors) {
+            Ok(written) => {
+                match format_error {
+                    Some(err) => self.editor.set_error(format!("{err} ({written})")),
+                    None => self.editor.set_info(written),
+                }
+                if quit
+                    && self.editor.current().1.id == doc
+                    && let Err(e) = crate::commands::ex::files::quit_after_write(&mut self.editor)
+                {
+                    self.editor.set_error(e);
+                }
+            }
+            Err(err) => self.editor.set_error(err),
+        }
+    }
+
+    /// Flush a timed-out format-on-save by writing the buffer unformatted.
+    pub(super) fn check_format_save_timeout(&mut self, now: Instant) {
+        let Some(lsp) = self.lsp.as_mut() else { return };
+        let Some(save) = lsp.pending_save.take_if(|s| now >= s.deadline) else {
+            return;
+        };
+        lsp.pending.remove(&(save.server, save.request_id));
+        let already_saved = self
+            .editor
+            .docs
+            .get(&save.doc)
+            .is_none_or(|d| d.save_count() != save.save_count);
+        if already_saved {
+            return;
+        }
+        self.finish_save(
+            save.doc,
+            save.path.as_deref(),
+            save.quit,
+            Some("Format on save timed out"),
+        );
+        self.sync_lsp();
     }
 
     /// Ask for the completions of the word before the cursor.
@@ -313,6 +461,9 @@ impl<B: Backend> App<B> {
         if let (Some(lsp), RequestKind::Completion { .. }) = (self.lsp.as_mut(), kind) {
             lsp.completion_waiting = false;
         }
+        if let RequestKind::FormatOnSave { doc, version } = kind {
+            return self.on_format_on_save(server, doc, version, result);
+        }
         let result = match result {
             Ok(result) => result,
             Err(error) => {
@@ -331,7 +482,7 @@ impl<B: Backend> App<B> {
             RequestKind::Rename => self.on_workspace_edit(&result, enc),
             RequestKind::CodeActions => self.on_code_actions(server, &result),
             RequestKind::Resolve => self.run_code_action(server, &result),
-            RequestKind::ExecuteCommand => {}
+            RequestKind::ExecuteCommand | RequestKind::FormatOnSave { .. } => {}
             RequestKind::Format { doc, version } => self.on_format(doc, version, &result, enc),
             RequestKind::Completion { start } => self.on_completion(server, result, start),
             RequestKind::SignatureHelp => self.on_signature(&result),
@@ -479,6 +630,51 @@ impl<B: Backend> App<B> {
         }
         let edits = result.as_arr().unwrap_or_default();
         apply_text_edits(&mut self.editor, doc, edits, enc);
+    }
+
+    /// Take the pending save for `doc` if no newer save has already completed.
+    fn take_pending_save(&mut self, doc: DocId) -> Option<PendingSave> {
+        let save = self.lsp.as_mut()?.pending_save.take_if(|s| s.doc == doc)?;
+        let current = self.editor.docs.get(&save.doc)?.save_count();
+        (current == save.save_count).then_some(save)
+    }
+
+    fn on_format_on_save(
+        &mut self,
+        server: ServerId,
+        doc: DocId,
+        version: i64,
+        result: Result<Json, Json>,
+    ) {
+        let Some(save) = self.take_pending_save(doc) else {
+            return;
+        };
+        let Ok(result) = result else {
+            let msg = result
+                .err()
+                .and_then(|e| e.get("message").and_then(Json::as_str).map(str::to_string))
+                .unwrap_or_else(|| "request failed".to_string());
+            let err = format!("Language server: {msg}");
+            return self.finish_save(save.doc, save.path.as_deref(), save.quit, Some(&err));
+        };
+        let unchanged = self
+            .editor
+            .docs
+            .get(&doc)
+            .and_then(|d| d.lsp.as_ref())
+            .is_some_and(|l| l.version == version && l.changes.is_empty());
+        if !unchanged {
+            let msg = "Format skipped: text changed";
+            return self.finish_save(save.doc, save.path.as_deref(), save.quit, Some(msg));
+        }
+        let enc = self.encoding(server);
+        apply_text_edits(
+            &mut self.editor,
+            doc,
+            result.as_arr().unwrap_or_default(),
+            enc,
+        );
+        self.finish_save(save.doc, save.path.as_deref(), save.quit, None);
     }
 
     fn on_completion(&mut self, server: ServerId, result: Json, start: usize) {

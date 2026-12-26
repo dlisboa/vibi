@@ -8,6 +8,7 @@
 //! change test results.
 
 pub mod filetypes;
+pub mod formatter;
 pub mod lsp;
 pub mod options;
 pub mod themes;
@@ -29,6 +30,8 @@ pub struct Config {
     pub keys: Keymaps,
     /// The language servers.
     pub lsp: lsp::LspConfig,
+    /// External CLI formatters, in order of preference.
+    pub formatters: Vec<formatter::FormatterSpec>,
     /// User rules: a file name suffix gives a language id.
     pub filetypes: filetypes::Filetypes,
 }
@@ -40,6 +43,7 @@ impl Default for Config {
             theme: themes::dark(),
             keys: default_keymaps(),
             lsp: lsp::LspConfig::defaults(),
+            formatters: Vec::new(),
             filetypes: filetypes::Filetypes::default(),
         }
     }

@@ -5,9 +5,13 @@ tags: gqq
 
 `gq{motion}`, `[count]gqq`
 
-Ask the language server to format the lines that {motion} touches. If the
-buffer has no server, or the server cannot format a range, reflow the lines
-to |'textwidth'| (or 80 cells when |'textwidth'| is 0). Use |:format| for
-the whole buffer, or |:reflow| to reflow directly.
+Format the lines that {motion} touches. If `cfg.formatters` has an
+external formatter for the file's language (|config|), vibi pipes the
+lines to it and replaces them as one undo step.
 
-See also: |:reflow| |'textwidth'| |lsp|
+Otherwise, vibi asks the language server for range formatting. If the
+buffer has no server, or the server cannot format a range, vibi reflows
+the lines to |'textwidth'| (or 80 cells when |'textwidth'| is 0). Use
+|:format| for the whole buffer, or |:reflow| to reflow directly.
+
+See also: |:format| |:reflow| |'textwidth'| |lsp|

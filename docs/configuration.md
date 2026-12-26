@@ -58,6 +58,7 @@ flowchart LR
 | `text_width` | `None` | Maximum display width for `:reflow`, the `gq` fallback and insert-mode auto-wrap. |
 | `auto_wrap` | `true` | Hard-wrap lines in insert mode when typing past `text_width`. |
 | `autopairs` | `true` | Typing `(`, `[`, `{`, `"`, `'` or `` ` `` also inserts the closing char. Typing the closing char moves over it. |
+| `auto_format` | `false` | Format the buffer before saving (`:w`, `:wq`, `:x`, `<C-s>`, `:wa`, `:wqa`). `:w!` bypasses it. |
 | `mouse` | `true` | Click moves the cursor, drag selects, the wheel scrolls. Turn it off to give the mouse back to the terminal. |
 | `editorconfig` | `true` | Load and apply `.editorconfig` files for each document. |
 | `inline_diagnostics` | `CursorLine` | End-of-line `■ message`: `Off`, `CursorLine` or `All`. |
@@ -139,6 +140,38 @@ if let Some(ra) = cfg.lsp.servers.iter_mut().find(|s| s.program() == "rust-analy
 // No language servers at all.
 cfg.lsp.servers.clear();
 ```
+
+## Formatters
+
+`cfg.formatters` is a list of `config::formatter::FormatterSpec`, in order of preference. Each
+spec lists LSP `languageId`s, a command and arguments, and an optional per-language `auto_format`
+override. The command reads text from stdin and writes formatted text to stdout.
+
+Arguments may contain `{filepath}`, `{filedir}` or `{filename}`. vibi replaces them with the
+absolute path, directory or file name of the buffer before spawning the formatter.
+
+For a file, vibi picks the first spec for its language whose program is on `PATH`. When a language
+has both an external formatter and a language server, the external formatter runs instead of the
+server. `vibi --health` lists configured formatters and whether each program is on `PATH`.
+
+```rust
+use crate::config::formatter::FormatterSpec;
+
+// Turn on format-on-save globally.
+cfg.options.auto_format = true;
+
+// Format Rust with rustfmt and TypeScript with Prettier.
+cfg.formatters.push(FormatterSpec::new(&["rust"], &["rustfmt", "--edition", "2024"]));
+cfg.formatters.push(
+    FormatterSpec::new(
+        &["typescript", "typescriptreact"],
+        &["prettier", "--stdin-filepath", "{filepath}"],
+    )
+    .with_auto_format(false),
+);
+```
+
+`:w!` (and `:wq!`, `:x!`, `:wa!`, `:wqa!`) writes without running auto-format.
 
 ## Filetypes by file name
 
