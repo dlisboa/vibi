@@ -5,81 +5,56 @@
 //! indices and grapheme cluster boundaries on a line so `h`, `l`, `x` and
 //! rendering treat a family emoji, flag emoji or combining accent as one unit.
 
+use std::ops::Range;
+
 use ropey::Rope;
 use unicode_segmentation::UnicodeSegmentation;
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use unicode_width::UnicodeWidthStr;
 
-use super::position::line_len_no_eol;
+use super::position::line_bounds;
+use super::width::char_width;
 
 /// Char index of the next grapheme cluster boundary after `pos` on the same
-/// line (up to `line_end`). Returns `pos` if already at or past `line_end`.
+/// line. At the end of the line, `pos`.
 pub fn next_grapheme(text: &Rope, pos: usize) -> usize {
     let pos = pos.min(text.len_chars());
-    let line = text.char_to_line(pos);
-    let line_start = text.line_to_char(line);
-    let line_end = line_start + line_len_no_eol(text, line);
-    if pos >= line_end {
-        return line_end;
-    }
-    let slice = text.slice(line_start..line_end);
-    let content = slice.to_string();
-    let rel_chars = pos - line_start;
-    let mut char_idx = 0;
-    for g in content.graphemes(true) {
-        let len = g.chars().count();
-        if char_idx + len > rel_chars {
-            return line_start + char_idx + len;
-        }
-        char_idx += len;
-    }
-    line_end
+    cluster_at(text, pos).map_or(pos, |cluster| cluster.end)
 }
 
 /// Char index of the previous grapheme cluster start before `pos` on the same
-/// line. Returns `line_start` if already at or before `line_start`.
+/// line. At the start of the line, `pos`.
 pub fn prev_grapheme(text: &Rope, pos: usize) -> usize {
     let pos = pos.min(text.len_chars());
-    let line = text.char_to_line(pos);
-    let line_start = text.line_to_char(line);
-    if pos <= line_start {
-        return line_start;
-    }
-    let line_end = line_start + line_len_no_eol(text, line);
-    let rel_chars = pos.min(line_end) - line_start;
-    let content = text.slice(line_start..line_end).to_string();
-    let mut char_idx = 0;
-    let mut prev = 0;
-    for g in content.graphemes(true) {
-        let len = g.chars().count();
-        if char_idx >= rel_chars {
-            break;
-        }
-        prev = char_idx;
-        char_idx += len;
-    }
-    line_start + prev
+    let before = pos.checked_sub(1).and_then(|p| cluster_at(text, p));
+    before.map_or(pos, |cluster| cluster.start)
 }
 
 /// Char index of the start of the grapheme cluster containing `pos` on its line.
 pub fn grapheme_start(text: &Rope, pos: usize) -> usize {
     let pos = pos.min(text.len_chars());
-    let line = text.char_to_line(pos);
-    let line_start = text.line_to_char(line);
-    let line_end = line_start + line_len_no_eol(text, line);
-    if pos <= line_start || pos >= line_end {
-        return pos.min(line_end);
+    if pos == text.line_to_char(text.char_to_line(pos)) {
+        // The start of a line starts a cluster. Do not read the line.
+        return pos;
     }
-    let rel_chars = pos - line_start;
-    let content = text.slice(line_start..line_end).to_string();
-    let mut char_idx = 0;
-    for g in content.graphemes(true) {
-        let len = g.chars().count();
-        if char_idx + len > rel_chars {
-            return line_start + char_idx;
+    cluster_at(text, pos).map_or(pos, |cluster| cluster.start)
+}
+
+/// The grapheme cluster that holds the char at `pos`. `None` if `pos` is on
+/// a line break or at the end of the text.
+fn cluster_at(text: &Rope, pos: usize) -> Option<Range<usize>> {
+    let line = line_bounds(text, text.char_to_line(pos));
+    if pos >= line.end {
+        return None;
+    }
+    let mut start = line.start;
+    for g in text.slice(line).to_string().graphemes(true) {
+        let end = start + g.chars().count();
+        if pos < end {
+            return Some(start..end);
         }
-        char_idx += len;
+        start = end;
     }
-    line_start
+    None
 }
 
 /// Display width of a single grapheme cluster `g` starting at `at_col`.
@@ -89,14 +64,7 @@ pub fn grapheme_width(g: &str, tab_width: usize, at_col: usize) -> usize {
         return 0;
     };
     if chars.next().is_none() {
-        if first == '\t' {
-            let tab_width = tab_width.max(1);
-            return tab_width - at_col % tab_width;
-        }
-        if first.is_control() {
-            return 2;
-        }
-        return first.width().unwrap_or(0);
+        return char_width(first, tab_width, at_col);
     }
     // Multi-codepoint cluster: ZWJ sequences and flag regional indicators render
     // as a 2-cell emoji in modern terminals; combining marks keep the base width.
@@ -113,6 +81,17 @@ fn is_regional_indicator(c: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn grapheme_boundaries_stay_on_the_line() {
+        let text = Rope::from_str("a\nb");
+        assert_eq!(next_grapheme(&text, 1), 1, "on the line break");
+        assert_eq!(prev_grapheme(&text, 2), 2, "at the start of the line");
+        assert_eq!(next_grapheme(&text, 3), 3, "at the end of the text");
+        assert_eq!(prev_grapheme(&text, 0), 0);
+        assert_eq!(grapheme_start(&text, 1), 1);
+        assert_eq!(grapheme_start(&text, 9), 3);
+    }
 
     #[test]
     fn grapheme_boundaries_ascii_combining_and_emoji() {

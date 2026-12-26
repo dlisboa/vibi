@@ -5,8 +5,9 @@
 
 use super::keymap::{Action, CharTarget, Keymap, Keymaps};
 use crate::commands::{
-    Operator, cmdline, comment, diagnostics, edit, help, insert, leader, lsp, marks, multicursor,
-    normal, objects, pickers, replace, scroll, search, surround, visual, widen, windows,
+    Command, Operator, cmdline, comment, diagnostics, edit, help, insert, leader, lsp, marks,
+    multicursor, normal, objects, pickers, replace, scroll, search, surround, visual, visual_paste,
+    widen, windows,
 };
 use crate::core::motion::Motion;
 use crate::core::textobject::{SyntaxObject, TextObject};
@@ -17,8 +18,6 @@ pub fn default_keymaps() -> Keymaps {
     bind_motions(&mut maps.normal);
     bind_motions(&mut maps.operator_pending);
     bind_operators(&mut maps.normal);
-    maps.normal
-        .bind("<Esc>", Action::Command(&normal::collapse_cursors));
     bind_edits(&mut maps.normal);
     bind_insert_entries(&mut maps.normal);
     bind_scroll_and_search(&mut maps.normal);
@@ -31,16 +30,29 @@ pub fn default_keymaps() -> Keymaps {
     bind_visual_entries(&mut maps.normal);
     bind_leader(&mut maps.normal, &mut maps.visual);
     bind_lsp(&mut maps.normal, &mut maps.insert);
-    maps.normal
-        .bind("<C-]>", Action::Command(&help::follow_help_tag));
-    maps.normal
-        .bind("]d", Action::Command(&diagnostics::next_diagnostic));
-    maps.normal
-        .bind("[d", Action::Command(&diagnostics::prev_diagnostic));
     bind_windows(&mut maps.normal);
     bind_multicursor(&mut maps.normal, &mut maps.visual);
     bind_surround(&mut maps);
+    let others = [
+        ("<Esc>", &normal::collapse_cursors),
+        ("<C-]>", &help::follow_help_tag),
+        ("]d", &diagnostics::next_diagnostic),
+        ("[d", &diagnostics::prev_diagnostic),
+    ];
+    bind_commands(&mut maps.normal, &others);
     maps
+}
+
+/// Bind each key sequence of `table` to its command.
+fn bind_commands(map: &mut Keymap, table: &[(&str, &'static Command)]) {
+    for (keys, command) in table {
+        map.bind(keys, Action::Command(command));
+    }
+}
+
+/// Bind `keys` to a command that takes one more char: `r{c}`.
+fn bind_char_command(map: &mut Keymap, keys: &str, command: &'static Command) {
+    map.bind(keys, Action::AwaitChar(CharTarget::Command(command)));
 }
 
 /// The surround keys. `s` is the surround operator (`saw)`), `S`
@@ -52,10 +64,7 @@ fn bind_surround(maps: &mut Keymaps) {
     maps.normal.bind("s", Action::Operator(Operator::Surround));
     maps.normal.bind("S", Action::Surround);
     for key in ["s", "S"] {
-        maps.visual.bind(
-            key,
-            Action::AwaitChar(CharTarget::Command(&surround::visual_surround)),
-        );
+        bind_char_command(&mut maps.visual, key, &surround::visual_surround);
     }
 }
 
@@ -146,15 +155,6 @@ fn bind_edits(map: &mut Keymap) {
         ("J", &edit::join_lines),
         ("u", &edit::undo),
         ("<C-r>", &edit::redo),
-    ];
-    for (keys, command) in commands {
-        map.bind(keys, Action::Command(command));
-    }
-    map.bind(
-        "r",
-        Action::AwaitChar(CharTarget::Command(&edit::replace_char)),
-    );
-    let more = [
         ("~", &edit::toggle_case_char),
         ("gJ", &edit::join_lines_raw),
         ("g-", &edit::earlier),
@@ -174,24 +174,14 @@ fn bind_edits(map: &mut Keymap) {
         ("<C-s>", &normal::write_file),
         ("<C-^>", &normal::alternate_buffer),
         ("<C-z>", &normal::suspend),
+        (".", &normal::dot_repeat),
     ];
-    for (keys, command) in more {
-        map.bind(keys, Action::Command(command));
-    }
+    bind_commands(map, &commands);
     map.label("gc", "comment");
-    map.bind(
-        "m",
-        Action::AwaitChar(CharTarget::Command(&marks::set_mark)),
-    );
-    map.bind(".", Action::Command(&normal::dot_repeat));
-    map.bind(
-        "q",
-        Action::AwaitChar(CharTarget::Command(&normal::record_macro)),
-    );
-    map.bind(
-        "@",
-        Action::AwaitChar(CharTarget::Command(&normal::play_macro)),
-    );
+    bind_char_command(map, "r", &edit::replace_char);
+    bind_char_command(map, "m", &marks::set_mark);
+    bind_char_command(map, "q", &normal::record_macro);
+    bind_char_command(map, "@", &normal::play_macro);
 }
 
 /// The commands that enter insert mode.
@@ -205,9 +195,7 @@ fn bind_insert_entries(map: &mut Keymap) {
         ("o", &insert::open_below),
         ("O", &insert::open_above),
     ];
-    for (keys, command) in commands {
-        map.bind(keys, Action::Command(command));
-    }
+    bind_commands(map, &commands);
 }
 
 /// Scrolling, search and the command line.
@@ -228,9 +216,7 @@ fn bind_scroll_and_search(map: &mut Keymap) {
         ("N", &search::search_prev),
         (":", &cmdline::open_ex),
     ];
-    for (keys, command) in commands {
-        map.bind(keys, Action::Command(command));
-    }
+    bind_commands(map, &commands);
     map.label("z", "view");
     map.bind("/", Action::Search { forward: true });
     map.bind("?", Action::Search { forward: false });
@@ -262,9 +248,7 @@ fn bind_insert_mode(map: &mut Keymap) {
         ("<Home>", &insert::move_line_start),
         ("<End>", &insert::move_line_end),
     ];
-    for (keys, command) in commands {
-        map.bind(keys, Action::Command(command));
-    }
+    bind_commands(map, &commands);
 }
 
 /// The keys that start a visual mode from normal mode.
@@ -292,8 +276,8 @@ fn bind_visual_mode(map: &mut Keymap) {
         ("U", &visual::visual_upper),
         ("~", &visual::visual_toggle_case),
         ("J", &visual::visual_join),
-        ("p", &visual::visual_paste),
-        ("P", &visual::visual_paste),
+        ("p", &visual_paste::visual_paste),
+        ("P", &visual_paste::visual_paste),
         ("I", &visual::block_insert),
         ("A", &visual::block_append),
         (">", &visual::visual_indent),
@@ -302,19 +286,15 @@ fn bind_visual_mode(map: &mut Keymap) {
         ("<C-z>", &normal::suspend),
         ("gq", &visual::visual_format),
         ("gc", &comment::visual_toggle_comment),
+        (":", &visual::visual_cmdline),
     ];
-    for (keys, command) in commands {
-        map.bind(keys, Action::Command(command));
-    }
-    map.bind(
-        "r",
-        Action::AwaitChar(CharTarget::Command(&visual::visual_replace)),
-    );
-    map.bind(":", Action::Command(&visual::visual_cmdline));
+    bind_commands(map, &commands);
+    bind_char_command(map, "r", &visual::visual_replace);
 }
 
 /// The text objects, under `i` (inner) and `a` (around).
 fn bind_text_objects(map: &mut Keymap) {
+    let pair = |open, close| TextObject::Pair { open, close };
     let objects = [
         ("w", TextObject::Word { big: false }),
         ("W", TextObject::Word { big: true }),
@@ -324,76 +304,16 @@ fn bind_text_objects(map: &mut Keymap) {
         ("c", TextObject::Syntax(SyntaxObject::Class)),
         ("a", TextObject::Syntax(SyntaxObject::Parameter)),
         ("/", TextObject::Syntax(SyntaxObject::Comment)),
-        (
-            "(",
-            TextObject::Pair {
-                open: '(',
-                close: ')',
-            },
-        ),
-        (
-            ")",
-            TextObject::Pair {
-                open: '(',
-                close: ')',
-            },
-        ),
-        (
-            "b",
-            TextObject::Pair {
-                open: '(',
-                close: ')',
-            },
-        ),
-        (
-            "[",
-            TextObject::Pair {
-                open: '[',
-                close: ']',
-            },
-        ),
-        (
-            "]",
-            TextObject::Pair {
-                open: '[',
-                close: ']',
-            },
-        ),
-        (
-            "{",
-            TextObject::Pair {
-                open: '{',
-                close: '}',
-            },
-        ),
-        (
-            "}",
-            TextObject::Pair {
-                open: '{',
-                close: '}',
-            },
-        ),
-        (
-            "B",
-            TextObject::Pair {
-                open: '{',
-                close: '}',
-            },
-        ),
-        (
-            "<lt>",
-            TextObject::Pair {
-                open: '<',
-                close: '>',
-            },
-        ),
-        (
-            ">",
-            TextObject::Pair {
-                open: '<',
-                close: '>',
-            },
-        ),
+        ("(", pair('(', ')')),
+        (")", pair('(', ')')),
+        ("b", pair('(', ')')),
+        ("[", pair('[', ']')),
+        ("]", pair('[', ']')),
+        ("{", pair('{', '}')),
+        ("}", pair('{', '}')),
+        ("B", pair('{', '}')),
+        ("<lt>", pair('<', '>')),
+        (">", pair('<', '>')),
         ("\"", TextObject::Quote('"')),
         ("'", TextObject::Quote('\'')),
         ("`", TextObject::Quote('`')),
@@ -461,50 +381,51 @@ fn bind_multicursor(normal: &mut Keymap, visual: &mut Keymap) {
         ("<A-k>", &multicursor::add_cursor_above),
         ("<A-,>", &multicursor::remove_primary_cursor),
     ];
-    for (keys, command) in in_normal {
-        normal.bind(keys, Action::Command(command));
-    }
+    bind_commands(normal, &in_normal);
     let in_visual = [
         ("<C-n>", &multicursor::select_word_or_next),
         ("<C-x>", &multicursor::skip_match),
         ("<C-p>", &multicursor::remove_last_selection),
     ];
-    for (keys, command) in in_visual {
-        visual.bind(keys, Action::Command(command));
-    }
+    bind_commands(visual, &in_visual);
 }
 
-/// `<C-9>` and `<A-o>` (widen), `<C-0>` and `<A-i>` (narrow), and the `<Space>` leader. `<Space>` is not a motion in
-/// normal and visual mode; `d<Space>` still works.
+/// `<C-9>` and `<A-o>` (widen), `<C-0>` and `<A-i>` (narrow), and the
+/// `<Space>` leader. `<Space>` is not a motion in normal and visual mode;
+/// `d<Space>` still works.
 fn bind_leader(normal: &mut Keymap, visual: &mut Keymap) {
+    let in_both = [
+        ("<C-9>", &widen::widen),
+        ("<A-o>", &widen::widen),
+        ("<Space>y", &leader::clipboard_yank),
+        ("<Space>p", &leader::clipboard_paste),
+    ];
     for map in [&mut *normal, &mut *visual] {
-        map.bind("<C-9>", Action::Command(&widen::widen));
-        map.bind("<A-o>", Action::Command(&widen::widen));
         map.unbind("<Space>");
         map.label("<Space>", "leader");
-        map.bind("<Space>y", Action::Command(&leader::clipboard_yank));
-        map.bind("<Space>p", Action::Command(&leader::clipboard_paste));
+        bind_commands(map, &in_both);
     }
-    visual.bind("<C-0>", Action::Command(&widen::narrow));
-    visual.bind("<A-i>", Action::Command(&widen::narrow));
-    normal.bind("<Space>/", Action::Command(&pickers::pick_grep));
-    normal.bind("<C-l>", Action::Command(&leader::clear_highlight));
-    normal.bind("<Space>r", Action::Command(&lsp::rename));
-    normal.bind("<Space>a", Action::Command(&lsp::code_actions));
-    normal.bind("<Space>k", Action::Command(&lsp::hover));
-    normal.bind("<Space>f", Action::Command(&pickers::find_files));
-    normal.bind("<Space>b", Action::Command(&pickers::pick_buffers));
-    normal.bind("<Space>s", Action::Command(&pickers::pick_symbols));
-    normal.bind(
-        "<Space>S",
-        Action::Command(&pickers::pick_workspace_symbols),
-    );
-    normal.bind("<Space>d", Action::Command(&pickers::pick_diagnostics));
-    normal.bind("<Space>:", Action::Command(&pickers::pick_commands));
-    normal.bind("<Space>j", Action::Command(&pickers::pick_jumplist));
-    normal.bind("<Space>o", Action::Command(&pickers::pick_recent));
-    normal.bind("<Space>u", Action::Command(&pickers::pick_undo));
-    normal.bind("<Space>g", Action::Command(&pickers::pick_grep));
+    let in_visual = [("<C-0>", &widen::narrow), ("<A-i>", &widen::narrow)];
+    bind_commands(visual, &in_visual);
+    let in_normal = [
+        ("<Space>/", &pickers::pick_grep),
+        ("<C-l>", &leader::clear_highlight),
+        ("<Space>r", &lsp::rename),
+        ("<Space>a", &lsp::code_actions),
+        ("<Space>k", &lsp::hover),
+        ("<Space>i", &lsp::toggle_inlay_hints),
+        ("<Space>f", &pickers::find_files),
+        ("<Space>b", &pickers::pick_buffers),
+        ("<Space>s", &pickers::pick_symbols),
+        ("<Space>S", &pickers::pick_workspace_symbols),
+        ("<Space>d", &pickers::pick_diagnostics),
+        ("<Space>:", &pickers::pick_commands),
+        ("<Space>j", &pickers::pick_jumplist),
+        ("<Space>o", &pickers::pick_recent),
+        ("<Space>u", &pickers::pick_undo),
+        ("<Space>g", &pickers::pick_grep),
+    ];
+    bind_commands(normal, &in_normal);
 }
 
 /// The LSP keys and the quickfix keys. `gr` replaces Vim's virtual
@@ -520,19 +441,12 @@ fn bind_lsp(normal: &mut Keymap, insert: &mut Keymap) {
         ("K", &lsp::hover),
         ("]q", &lsp::quickfix_next),
         ("[q", &lsp::quickfix_prev),
-    ];
-    for (key, command) in keys {
-        normal.bind(key, Action::Command(command));
-    }
-    normal.bind("gq", Action::Operator(Operator::Format));
-    let motions = [
         ("]f", &objects::next_function),
         ("[f", &objects::prev_function),
         ("]c", &objects::next_class),
         ("[c", &objects::prev_class),
     ];
-    for (key, command) in motions {
-        normal.bind(key, Action::Command(command));
-    }
+    bind_commands(normal, &keys);
+    normal.bind("gq", Action::Operator(Operator::Format));
     insert.bind("<C-k>", Action::Command(&lsp::signature_help));
 }

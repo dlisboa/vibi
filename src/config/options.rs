@@ -169,6 +169,8 @@ pub struct Options {
     pub editorconfig: bool,
     /// When to render inline diagnostic text at end of line.
     pub inline_diagnostics: InlineDiagnostics,
+    /// Show LSP inlay hints inline.
+    pub inlay_hints: bool,
     /// Where the output popup of `:sh` goes.
     pub shell_popup: ShellPopup,
     /// How long to wait after a lone Esc byte, in milliseconds.
@@ -200,25 +202,14 @@ pub enum ThemeChoice {
 
 impl Default for Options {
     fn default() -> Self {
+        let two_spaces = LanguageIndent {
+            tab_width: 2,
+            expand_tab: true,
+        };
         Self {
             tab_width: 4,
             expand_tab: false,
-            language_indent: BTreeMap::from([
-                (
-                    "ruby",
-                    LanguageIndent {
-                        tab_width: 2,
-                        expand_tab: true,
-                    },
-                ),
-                (
-                    "json",
-                    LanguageIndent {
-                        tab_width: 2,
-                        expand_tab: true,
-                    },
-                ),
-            ]),
+            language_indent: BTreeMap::from([("json", two_spaces), ("ruby", two_spaces)]),
             scrolloff: 5,
             number: true,
             relative_number: false,
@@ -235,6 +226,7 @@ impl Default for Options {
             mouse: true,
             editorconfig: true,
             inline_diagnostics: InlineDiagnostics::CursorLine,
+            inlay_hints: false,
             shell_popup: ShellPopup::Center,
             esc_timeout_ms: 25,
             which_key_delay_ms: 300,

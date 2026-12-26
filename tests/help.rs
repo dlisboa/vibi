@@ -141,6 +141,17 @@ fn help_for_keys_shows_the_bindings() {
 }
 
 #[test]
+fn filetype_option_tags_find_the_option_page() {
+    let mut h = Harness::new("");
+    for tag in ["'ft'", "'filetype'"] {
+        h.keys(&format!(":help {tag}<CR>"));
+        assert!(h.text().starts_with("# 'filetype'"), "{tag}: {}", h.text());
+    }
+    h.keys(":help ft<CR>");
+    assert!(h.text().starts_with("# :filetype"), "{}", h.text());
+}
+
+#[test]
 fn unknown_tag_is_an_error() {
     let mut h = Harness::new("");
     h.keys(":help nosuchthing<CR>");

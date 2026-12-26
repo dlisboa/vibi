@@ -43,8 +43,8 @@ shows the command line, and the cursor shape is a bar.
 
 In command-line mode, `src/app.rs:command_key` sends each key to
 `src/commands/cmdline.rs:handle_key`. `w` is a plain char, so it is inserted at the cursor of the
-line. `<CR>` returns `Outcome::Submit(':', "w")`. `command_key` sets the mode back to `Normal` and
-calls `src/commands/ex/mod.rs:execute`.
+line. `<CR>` returns `Outcome::Submit(':', "w")`. `leave_cmdline` sets the mode back to `Normal`,
+and `submit_cmdline` calls `src/commands/ex/mod.rs:execute` through `App::run_ex`.
 
 ### 3. Parse and find the command
 
@@ -123,8 +123,17 @@ makes the buffer modified again, and a redo (or `g+`) back to the saved revision
 modified.
 `save` also stores the new modification time, for the check in step 5 of the next save.
 
+If the user loaded text from a crash with `:recover`, `finish_save` deletes the recovery file now
+(see [terminal.md](../terminal.md#crash-recovery)).
+
 A buffer with no path (a new buffer) takes the path of `:w path`. A `:w other.txt` on a buffer that
 has a path writes a copy and does not change the buffer's path or its modified state.
+
+When a save gives a buffer its first path, `files::detect_language` detects the language from the
+new path, if the buffer has no language yet. A language that the buffer has, also one that
+`:filetype` set, stays: `:filetype json`, then `:w x.txt` keeps `json`. A new language runs
+`Editor::language_changed`: the widen stacks are cleared, and the buffer can now get a language
+server (see [lsp.md](../lsp.md) §5).
 
 ### 9. The message
 
@@ -152,7 +161,9 @@ Each failure is a message. The buffer does not change, and it stays modified.
 | `:x` | `:exit`, `:write-quit-if-modified` | Write only if modified, then quit. |
 | `:q` | `:quit` | Quit. Refuse with `E37` if modified, unless `:q!`. |
 | `:qa` | `:quit-all` | Quit. Refuse if any buffer is modified, unless `:qa!`. |
-| `:e [file]` | `:open` | Open a file, or reload the current file. Refuse with `E37` if modified, unless `:e!`. |
+| `:e [file]` | `:open` | Open a file, or reload the current file. Refuse with `E37` if modified, unless `:e!`. A reload detects the language again and removes a `:filetype` override. |
+| `:recover` | | Load the unsaved text from a crash. `:recover!` deletes it. |
+| `:filetype [id]` | `:ft` | Show or set the language of the buffer. A save keeps it. |
 
 ## Where the code is
 

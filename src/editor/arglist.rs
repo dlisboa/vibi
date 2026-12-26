@@ -58,6 +58,19 @@ impl Editor {
         }
     }
 
+    /// Make each relative path that the editor holds absolute from `dir`,
+    /// the working directory that it was relative to. `:cd` calls this:
+    /// without it, `:w` writes a new file in the new directory.
+    pub fn anchor_paths(&mut self, dir: &Path) {
+        let docs = self.docs.values_mut().filter_map(|doc| doc.path.as_mut());
+        let items = self.quickfix.items.iter_mut().map(|item| &mut item.path);
+        for path in docs.chain(items).chain(&mut self.arglist) {
+            if path.is_relative() {
+                *path = dir.join(path.as_path());
+            }
+        }
+    }
+
     /// The argument list for `:args`: the names, with the current buffer's
     /// file in brackets. `None` if the list is empty.
     pub fn arglist_line(&self) -> Option<String> {
@@ -82,6 +95,6 @@ impl Editor {
 }
 
 /// True if `a` and `b` name the same file, also when one is relative.
-fn same_file(a: &Path, b: &Path) -> bool {
+pub(super) fn same_file(a: &Path, b: &Path) -> bool {
     a == b || std::path::absolute(a).ok() == std::path::absolute(b).ok()
 }

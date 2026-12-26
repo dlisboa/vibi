@@ -13,6 +13,7 @@ A command matches its full name, any prefix of the name that starts with the abb
 | `:qall` | `:qa` | `:quit-all` | yes | Quit; refuse if any buffer has unsaved changes, unless ! |
 | `:edit` | `:e` | `:open` | yes | Open a file; without a file, reload the current file |
 | `:enew` | `:ene` |  |  | Edit a new empty buffer, with a file name if given |
+| `:recover` | `:rec` |  | yes | Load the unsaved text from a crash; with !, delete it |
 | `:delete` | `:d` | `:delete-lines` |  | Delete lines [into register x]: :[range]d [x] |
 | `:yank` | `:y` | `:yank-lines` |  | Yank lines [into register x]: :[range]y [x] |
 | `:move` | `:m` | `:move-lines` |  | Move lines below line N: :[range]m N (0 = to the top) |
@@ -50,11 +51,12 @@ A command matches its full name, any prefix of the name that starts with the abb
 | `:balt` | `:balt` | `:buffer-alternate` |  | Show the alternate buffer (as :e# and <C-^>) |
 | `:args` | `:ar` |  |  | Open files as buffers and show the first; alone, list them |
 | `:set` | `:se` | `:option` |  | Set or show options: :set nu nonu nu! ts=2 ts? (alone: list on/off options) |
+| `:filetype` | `:filet` | `:ft` |  | Show or set the filetype of the buffer: :filetype yaml, :filetype detect |
 | `:lsp-log` | `:lsp-log` |  |  | Open the log (stderr) of the language server of this buffer |
 | `:lsp-start` | `:lsp-start` |  |  | Start the language server of this buffer, if none is running |
 | `:lsp-restart` | `:lsp-restart` |  |  | Restart the running language server of this buffer |
 | `:lsp-stop` | `:lsp-stop` |  |  | Stop the language server of this buffer |
-| `:format` | `:form` | `:fmt` |  | Format the buffer with the configured formatter or language server |
+| `:format` | `:form` | `:fmt` |  | Format the buffer with the language server |
 | `:help` | `:h` |  |  | Show the help for a tag, or the help index |
 | `:find-file` | `:find-file` | `:Files`, `:file-picker` |  | Open the file fuzzy picker |
 | `:buffer-picker` | `:buffer-picker` | `:Buffers` |  | Open the buffer fuzzy picker |
@@ -93,6 +95,7 @@ These commands are in the code, but they are hidden: they do not run, and they a
 | `matchbrackets` | `mb` | on | Highlight matching brackets under the cursor |
 | `autowrap` | `aw` | on | Hard-wrap lines while typing past textwidth |
 | `editorconfig` | `ec` | on | Load and apply .editorconfig files |
+| `inlayhints` | `ih` | off | Show LSP inlay hints inline |
 
 ## Options for `:set`
 
@@ -115,3 +118,4 @@ These commands are in the code, but they are hidden: they do not run, and they a
 | `textwidth` | `tw` | number | Maximum line width for hard-wrap and :reflow (0 disables) |
 | `autowrap` | `aw` | on/off | Hard-wrap lines while typing past textwidth |
 | `editorconfig` | `ec` | on/off | Load and apply .editorconfig files |
+| `inlayhints` | `ih` | on/off | Show LSP inlay hints inline |

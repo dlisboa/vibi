@@ -14,6 +14,7 @@ delete its buffer, so a window can show it again at once.
 |:edit|        open a file
 |:args|        open several files; show the argument list
 |:wall|        write all changed buffers
+|:recover|     load the unsaved text from a crash
 |:filepath|    show the absolute path of the file
 
 A change of buffer is a jump: |<C-o>| goes back to the old buffer and

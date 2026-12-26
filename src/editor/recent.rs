@@ -4,6 +4,10 @@
 //! first. Errors reading or writing the file are ignored so read-only
 //! environments work. The editor keeps a copy in `Editor::recent_files`
 //! for the start screen and the recent-files picker (`<Space>o`).
+//!
+//! `Editor::recent_store` holds the path of the saved list. Only the
+//! editor in a terminal has one. In a test and in `--headless`, the list
+//! is not read and not written, so they cannot change the user's list.
 
 use std::fmt::Write as _;
 use std::fs;
@@ -12,18 +16,15 @@ use std::path::{Path, PathBuf};
 /// The maximum number of recent files kept.
 const MAX_RECENT: usize = 20;
 
-/// The path to the recent-files list on macOS.
-fn store_path() -> Option<PathBuf> {
+/// The path of the user's saved list, or `None` without `HOME`.
+pub fn default_store() -> Option<PathBuf> {
     let home = std::env::var_os("HOME")?;
     Some(PathBuf::from(home).join("Library/Application Support/vibi/recent"))
 }
 
-/// Load the saved recent files (at most `MAX_RECENT`).
-pub fn load() -> Vec<PathBuf> {
-    let Some(path) = store_path() else {
-        return Vec::new();
-    };
-    let Ok(text) = fs::read_to_string(path) else {
+/// Load the recent files that are saved in `store` (at most `MAX_RECENT`).
+pub fn load(store: &Path) -> Vec<PathBuf> {
+    let Ok(text) = fs::read_to_string(store) else {
         return Vec::new();
     };
     text.lines()
@@ -42,12 +43,10 @@ pub fn push_front(list: &mut Vec<PathBuf>, opened: &Path) {
     list.truncate(MAX_RECENT);
 }
 
-/// Record `opened` at the front of the saved recent-files list.
-pub fn record(opened: &Path) {
-    let Some(store) = store_path() else {
-        return;
-    };
-    let mut list = load();
+/// Record `opened` at the front of the list that is saved in `store`. The
+/// list is read again first: another vibi can have changed it.
+pub fn record(store: &Path, opened: &Path) {
+    let mut list = load(store);
     push_front(&mut list, opened);
     if let Some(parent) = store.parent() {
         let _ = fs::create_dir_all(parent);

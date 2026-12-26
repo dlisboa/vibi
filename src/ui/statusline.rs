@@ -13,11 +13,10 @@ use super::surface::Surface;
 use crate::config::options::StatusSegment;
 use crate::core::editorconfig::Charset;
 use crate::core::line_ending::LineEnding;
-use crate::core::position::last_line;
+use crate::core::position::{char_to_pos, last_line};
 use crate::core::search::matches_in_line;
 use crate::editor::Editor;
 use crate::editor::document::Document;
-use crate::editor::language::language_for;
 use crate::editor::lsp_state::Severity;
 use crate::editor::mode::Mode;
 use crate::editor::view::View;
@@ -38,10 +37,17 @@ pub fn render(editor: &Editor, view: &View, doc: &Document, surface: &mut Surfac
         theme.status_inactive
     };
     surface.fill(row, base);
+    let line = StatusLine {
+        editor,
+        view,
+        doc,
+        base,
+        focused,
+    };
     let layout = &editor.config.options.statusline;
-    let left = build_group(&layout.left, editor, view, doc, base, focused, true);
-    let center = build_group(&layout.center, editor, view, doc, base, focused, false);
-    let right = build_group(&layout.right, editor, view, doc, base, focused, false);
+    let left = line.group(&layout.left, true);
+    let center = line.group(&layout.center, false);
+    let right = line.group(&layout.right, false);
 
     let left_end = draw_parts(surface, row.x, row.y, &left, row.right());
     let right_w = parts_width(&right).saturating_add(1);
@@ -58,86 +64,79 @@ pub fn render(editor: &Editor, view: &View, doc: &Document, surface: &mut Surfac
     }
 }
 
-/// Build the styled spans for one group (left, center, or right).
-fn build_group(
-    segments: &[StatusSegment],
-    editor: &Editor,
-    view: &View,
-    doc: &Document,
+/// What the segments of one status line show.
+struct StatusLine<'a> {
+    editor: &'a Editor,
+    view: &'a View,
+    doc: &'a Document,
+    /// The style of a segment with no color of its own.
     base: Style,
     focused: bool,
-    is_left: bool,
-) -> Vec<Part> {
-    let mut parts: Vec<Part> = Vec::new();
-    for &seg in segments {
-        let seg_parts = render_segment(seg, editor, view, doc, base, focused);
-        if seg_parts.is_empty() {
-            continue;
-        }
-        if seg == StatusSegment::Mode {
-            parts.extend(seg_parts);
-            continue;
-        }
-        if parts.is_empty() {
-            if is_left {
-                parts.push((" ".to_string(), base));
-            }
-        } else {
-            parts.push((" ".to_string(), base));
-        }
-        parts.extend(seg_parts);
-    }
-    parts
 }
 
-/// Render a single `StatusSegment` into zero or more styled parts.
-fn render_segment(
-    seg: StatusSegment,
-    editor: &Editor,
-    view: &View,
-    doc: &Document,
-    base: Style,
-    focused: bool,
-) -> Vec<Part> {
-    let one = |s: String| vec![(s, base)];
-    match seg {
-        StatusSegment::Mode if focused => {
-            vec![(format!(" {} ", editor.mode.label()), mode_style(editor))]
+impl StatusLine<'_> {
+    /// Build the styled spans for one group (left, center, or right).
+    fn group(&self, segments: &[StatusSegment], is_left: bool) -> Vec<Part> {
+        let mut parts: Vec<Part> = Vec::new();
+        for &segment in segments {
+            let new = self.segment(segment);
+            if new.is_empty() {
+                continue;
+            }
+            // The mode label has its own padding.
+            if segment != StatusSegment::Mode && (is_left || !parts.is_empty()) {
+                parts.push((" ".to_string(), self.base));
+            }
+            parts.extend(new);
         }
-        StatusSegment::FileName => one(doc.display_name()),
-        StatusSegment::Modified if doc.is_modified() => one("[+]".to_string()),
-        StatusSegment::ReadOnly if doc.read_only => one("[RO]".to_string()),
-        StatusSegment::GitBranch => doc.git_branch.clone().map_or_default(one),
-        StatusSegment::Diagnostics => diagnostics_parts(editor, doc, base),
-        StatusSegment::LspStatus => lsp_status_parts(editor, doc, base),
-        StatusSegment::Cursors if view.cursors.len() > 1 => {
-            one(format!("{} cursors", view.cursors.len()))
+        parts
+    }
+
+    /// Render a single `StatusSegment` into zero or more styled parts.
+    fn segment(&self, segment: StatusSegment) -> Vec<Part> {
+        let (editor, view, doc) = (self.editor, self.view, self.doc);
+        let one = |s: String| vec![(s, self.base)];
+        match segment {
+            StatusSegment::Mode if self.focused => {
+                vec![(format!(" {} ", editor.mode.label()), mode_style(editor))]
+            }
+            StatusSegment::FileName => one(doc.display_name()),
+            StatusSegment::Modified if doc.is_modified() => one("[+]".to_string()),
+            StatusSegment::ReadOnly if doc.read_only => one("[RO]".to_string()),
+            StatusSegment::GitBranch => doc.git_branch.clone().map_or_default(one),
+            StatusSegment::Diagnostics => diagnostics_parts(editor, doc, self.base),
+            StatusSegment::LspStatus => lsp_status_parts(editor, doc, self.base),
+            StatusSegment::Cursors if view.cursors.len() > 1 => {
+                one(format!("{} cursors", view.cursors.len()))
+            }
+            StatusSegment::Recording if self.focused => editor
+                .recording
+                .as_ref()
+                .map_or_default(|(reg, _)| one(format!("recording @{reg}"))),
+            StatusSegment::Search => search_count(editor, view, doc).map_or_default(one),
+            StatusSegment::Position => one(position_text(doc, view)),
+            StatusSegment::Percent => one(percent_text(doc, view)),
+            StatusSegment::FileType => file_type(doc).map_or_default(|ft| one(ft.to_string())),
+            StatusSegment::LineEnding => one(line_ending_label(editor, doc).to_string()),
+            StatusSegment::Encoding => one(encoding_label(editor, doc).to_string()),
+            StatusSegment::Spacer => one(" ".to_string()),
+            _ => Vec::new(),
         }
-        StatusSegment::Recording if focused => editor
-            .recording
-            .as_ref()
-            .map_or_default(|(reg, _)| one(format!("recording @{reg}"))),
-        StatusSegment::Search => search_count(editor, view, doc).map_or_default(one),
-        StatusSegment::Position => one(position_text(doc, view)),
-        StatusSegment::Percent => one(percent_text(doc, view)),
-        StatusSegment::FileType => file_type(doc).map_or_default(|ft| one(ft.to_string())),
-        StatusSegment::LineEnding => {
-            let le = match doc.effective_line_ending(editor.config.options.editorconfig) {
-                LineEnding::Lf => "LF",
-                LineEnding::Crlf => "CRLF",
-                LineEnding::Cr => "CR",
-            };
-            one(le.to_string())
-        }
-        StatusSegment::Encoding => {
-            let enc = match doc.effective_charset(editor.config.options.editorconfig) {
-                Some(Charset::Utf8Bom) => "UTF-8 BOM",
-                _ => "UTF-8",
-            };
-            one(enc.to_string())
-        }
-        StatusSegment::Spacer => one(" ".to_string()),
-        _ => Vec::new(),
+    }
+}
+
+fn line_ending_label(editor: &Editor, doc: &Document) -> &'static str {
+    match doc.effective_line_ending(editor.config.options.editorconfig) {
+        LineEnding::Lf => "LF",
+        LineEnding::Crlf => "CRLF",
+        LineEnding::Cr => "CR",
+    }
+}
+
+fn encoding_label(editor: &Editor, doc: &Document) -> &'static str {
+    match doc.effective_charset(editor.config.options.editorconfig) {
+        Some(Charset::Utf8Bom) => "UTF-8 BOM",
+        _ => "UTF-8",
     }
 }
 
@@ -185,15 +184,9 @@ fn diagnostics_parts(editor: &Editor, doc: &Document, base: Style) -> Vec<Part> 
     out
 }
 
-/// `[current/total]` for the active search when `hlsearch` is on.
+/// `[current/total]` for the search whose matches the screen shows.
 fn search_count(editor: &Editor, view: &View, doc: &Document) -> Option<String> {
-    let pattern = editor.search_preview.as_ref().or_else(|| {
-        editor
-            .search
-            .as_ref()
-            .filter(|_| editor.hlsearch)
-            .map(|s| &s.pattern)
-    })?;
+    let pattern = editor.shown_search()?;
     let pos = view.cursors.primary().pos.min(doc.text.len_chars());
     let mut total = 0usize;
     let mut current = 0usize;
@@ -208,18 +201,19 @@ fn search_count(editor: &Editor, view: &View, doc: &Document) -> Option<String> 
     (total > 0).then(|| format!("[{current}/{total}]"))
 }
 
+/// The language of `doc`. A help page shows none: its language is
+/// always `markdown`.
 fn file_type(doc: &Document) -> Option<&'static str> {
-    let path = doc.path.as_deref()?;
-    let first = doc.text.line(0).to_string();
-    language_for(path, &first)
+    if doc.help.is_some() {
+        None
+    } else {
+        doc.language()
+    }
 }
 
 fn position_text(doc: &Document, view: &View) -> String {
-    let text = &doc.text;
-    let pos = view.cursors.primary().pos.min(text.len_chars());
-    let line = text.char_to_line(pos);
-    let col = pos - text.line_to_char(line);
-    format!("{}:{}", line + 1, col + 1)
+    let at = char_to_pos(&doc.text, view.cursors.primary().pos);
+    format!("{}:{}", at.line + 1, at.col + 1)
 }
 
 fn percent_text(doc: &Document, view: &View) -> String {

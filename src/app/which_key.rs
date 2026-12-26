@@ -36,13 +36,14 @@ impl<B: Backend> App<B> {
     }
 
     /// The next time that `tick` has work: the which-key popup, the
-    /// spinner, a format-on-save timeout, or a layer (the debounce of live
-    /// grep).
+    /// spinner, a format-on-save timeout, debounced inlay hints, or a layer
+    /// (the debounce of live grep).
     pub fn next_deadline(&self) -> Option<Instant> {
         [
             self.which_key_deadline(),
             self.spinner_deadline(),
             self.format_save_deadline(),
+            self.inlay_hint_deadline(),
             self.layers.deadline(),
         ]
         .into_iter()
@@ -72,6 +73,7 @@ impl<B: Backend> App<B> {
             self.layers.push(Box::new(popup));
         }
         self.check_format_save_timeout(now);
+        self.poll_inlay_hints();
         self.layers.poll(now);
     }
 
@@ -111,7 +113,7 @@ impl<B: Backend> App<B> {
             .marks
             .iter()
             .map(|(name, pos)| {
-                let line = doc.text.char_to_line((*pos).min(doc.text.len_chars()));
+                let line = doc.text.char_to_line(pos.min(doc.text.len_chars()));
                 (
                     format!("'{name}"),
                     format!(

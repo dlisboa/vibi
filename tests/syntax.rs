@@ -2,7 +2,9 @@
 //! the limits.
 
 use ropey::Rope;
+use vibi::config::filetypes::Filetypes;
 use vibi::core::changeset::{ChangeSet, Edit};
+use vibi::editor::document::{DocId, Document};
 use vibi::syntax::{MAX_BYTES, Syntax};
 use vibi::testing::harness::Harness;
 
@@ -14,7 +16,7 @@ fn scope_at(syntax: &Syntax, text: &Rope, pos: usize) -> Option<String> {
         .iter()
         .rev()
         .find(|h| h.start <= pos && pos < h.end)
-        .map(|h| syntax.scope(h.capture).to_string())
+        .map(|h| h.scope.to_string())
 }
 
 #[test]
@@ -47,6 +49,7 @@ fn other_languages_parse() {
         ("ruby", "def hi\n  puts 1\nend\n"),
         ("fish", "set -l a 1\n"),
         ("dockerfile", "FROM rust:1\n"),
+        ("sql", "SELECT 1;\n"),
     ] {
         let text = Rope::from_str(src);
         let syntax = Syntax::parse(&text, lang).unwrap_or_else(|| panic!("{lang} has a grammar"));
@@ -60,6 +63,35 @@ fn other_languages_parse() {
 #[test]
 fn unknown_language_no_syntax() {
     assert!(Syntax::parse(&Rope::from_str("hello"), "plaintext").is_none());
+}
+
+#[test]
+fn rule_sets_language_on_open() {
+    let dir = std::env::temp_dir().join(format!("vibi-syntax-rule-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("the temp directory");
+    let path = dir.join("deploy.yaml.tpl");
+    std::fs::write(&path, "a: 1\n").expect("the test file");
+    let mut rules = Filetypes::default();
+    rules.add(".yaml.tpl", "yaml");
+    let (doc, _) = Document::open(DocId(1), &path, &rules).expect("the file opens");
+    assert_eq!(doc.language(), Some("yaml"));
+    assert!(doc.syntax.is_some());
+    let (doc, _) = Document::open(DocId(2), &path, &Filetypes::default()).expect("the file opens");
+    assert_eq!(doc.language(), None);
+    assert!(doc.syntax.is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn new_file_gets_its_language_on_open() {
+    let dir = std::env::temp_dir().join(format!("vibi-syntax-new-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("the temp directory");
+    let path = dir.join("new.rs");
+    let _ = std::fs::remove_file(&path);
+    let (doc, _) = Document::open(DocId(1), &path, &Filetypes::default()).expect("a new buffer");
+    assert_eq!(doc.language(), Some("rust"));
+    assert!(doc.syntax.is_some());
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -234,6 +266,7 @@ fn every_scope_has_a_style() {
         "json",
         "toml",
         "go",
+        "sql",
     ] {
         let config = vibi::syntax::languages::for_id(lang).expect("grammar");
         let query = config.query().expect("query");

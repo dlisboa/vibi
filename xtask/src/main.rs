@@ -51,6 +51,18 @@ fn root() -> PathBuf {
         .to_path_buf()
 }
 
+/// The `HOME` of each vibi that xtask starts in a pty. That editor writes
+/// the list of recent files, and the list of the user must not change.
+fn pty_home() -> String {
+    root().join("target/xtask-home").display().to_string()
+}
+
+/// Build the release binary of vibi. Return its path.
+fn build_release() -> Result<PathBuf, String> {
+    cargo(&["build", "--release", "--quiet", "-p", "vibi"])?;
+    Ok(root().join("target/release/vibi"))
+}
+
 /// Run one `cargo` command in the workspace root. A non-zero exit status
 /// is an error.
 fn cargo(args: &[&str]) -> Result<(), String> {

@@ -6,7 +6,7 @@
 //! insert mode does: one undo step, and the cursor moves one char left.
 
 use crate::command;
-use crate::core::changeset::ChangeSet;
+use crate::core::changeset::Edit;
 use crate::core::position::line_end_char;
 use crate::editor::Editor;
 use crate::editor::mode::Mode;
@@ -26,14 +26,10 @@ command!(
 pub fn type_char(editor: &mut Editor, c: char) {
     let (view, doc) = editor.current_mut();
     let pos = view.cursors.primary().pos.min(doc.text.len_chars());
-    let len = doc.text.len_chars();
     let old =
         (pos < line_end_char(&doc.text, doc.text.char_to_line(pos))).then(|| doc.text.char(pos));
     let end = if old.is_some() { pos + 1 } else { pos };
-    doc.apply(
-        ChangeSet::replace(len, pos..end, &c.to_string()),
-        &mut view.cursors,
-    );
+    doc.apply_edits([Edit::replace(pos..end, c)], &mut view.cursors);
     view.cursors.primary_mut().pos = pos + 1;
     editor.replace_stack.push(old);
 }
@@ -52,9 +48,6 @@ pub fn backspace(editor: &mut Editor) {
         return;
     }
     let restore = old.map_or_else(String::new, String::from);
-    doc.apply(
-        ChangeSet::replace(doc.text.len_chars(), pos - 1..pos, &restore),
-        &mut view.cursors,
-    );
+    doc.apply_edits([Edit::replace(pos - 1..pos, restore)], &mut view.cursors);
     view.cursors.primary_mut().pos = pos - 1;
 }

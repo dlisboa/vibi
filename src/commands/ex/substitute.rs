@@ -19,10 +19,12 @@
 
 use regex::Captures;
 
-use super::ExArgs;
 use super::range::LineRange;
-use crate::core::changeset::{ChangeSet, Edit};
-use crate::core::cursor::Cursor;
+use super::{ExArgs, last_search};
+use crate::commands::{cursor_line, first_non_blank_at};
+use crate::core::changeset::Edit;
+use crate::core::cursor::{Cursor, Cursors};
+use crate::core::position::line_text;
 use crate::core::search::Pattern;
 use crate::editor::{ConfirmState, Editor, SearchState, SubstituteState};
 
@@ -39,55 +41,31 @@ pub struct SubFlags {
     pub count_only: bool,
 }
 
-/// Compute planned `:s` edits for `cmdline` restricted to `visible` lines,
-/// without modifying `editor`. Returns empty when `cmdline` is not a `:s`
-/// command or the regex is incomplete/invalid.
+/// The edits that the `:s` command in `cmdline` would make on the lines
+/// `visible`, for the preview. Empty if `cmdline` is not a complete and
+/// valid `:s`.
 pub fn preview_edits(editor: &Editor, cmdline: &str, visible: std::ops::Range<usize>) -> Vec<Edit> {
+    preview(editor, cmdline, visible).unwrap_or_default()
+}
+
+fn preview(editor: &Editor, cmdline: &str, visible: std::ops::Range<usize>) -> Option<Vec<Edit>> {
     let (range_text, rest) = super::range::split(cmdline);
     let parsed = super::parser::parse_command(rest);
-    let is_sub = super::find(&parsed.name).is_some_and(|c| c.name == "substitute");
-    if !is_sub || parsed.args.len() < 2 {
-        return Vec::new();
+    if super::find(&parsed.name)?.name != "substitute" || parsed.args.len() < 2 {
+        return None;
     }
-    let Ok(range_opt) = super::evaluate_range(editor, range_text) else {
-        return Vec::new();
+    let range = super::evaluate_range(editor, range_text).ok()?;
+    let range = range.unwrap_or_else(|| LineRange::single(cursor_line(editor)));
+    let shown = LineRange {
+        start: range.start.max(visible.start),
+        end: range.end.min(visible.end.saturating_sub(1)),
     };
-    let line = super::cursor_line(editor);
-    let raw = range_opt.unwrap_or(LineRange {
-        start: line,
-        end: line,
-    });
-    let vis_end = visible.end.saturating_sub(1);
-    if raw.end < visible.start || raw.start > vis_end {
-        return Vec::new();
+    if shown.start > shown.end {
+        return None;
     }
-    let range = LineRange {
-        start: raw.start.max(visible.start),
-        end: raw.end.min(vis_end),
-    };
-    let (pattern_str, replacement, flags) = parse(&parsed.args);
-    let source = if pattern_str.is_empty() {
-        let Some(prev) = editor.search.as_ref() else {
-            return Vec::new();
-        };
-        prev.pattern.source().to_string()
-    } else {
-        pattern_str
-    };
-    let case = match flags.ignore_case {
-        Some(true) => "\\c",
-        Some(false) => "\\C",
-        None => "",
-    };
-    let Ok(pattern) = Pattern::new(&format!("{source}{case}")) else {
-        return Vec::new();
-    };
-    let state = SubstituteState {
-        source,
-        replacement,
-        flags,
-    };
-    plan(editor, range, &pattern, &state).edits
+    let state = state_from_args(editor, &parsed.args).ok()?;
+    let pattern = compile(&state).ok()?;
+    Some(plan(editor, shown, &pattern, &state).edits)
 }
 
 /// `:s`. With no argument, repeat the last substitute without its flags.
@@ -101,21 +79,7 @@ pub fn substitute(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
     if args.args.is_empty() {
         return repeat(editor, range, false);
     }
-    let (pattern, replacement, flags) = parse(&args.args);
-    let source = if pattern.is_empty() {
-        editor
-            .search
-            .as_ref()
-            .map(|s| s.pattern.source().to_string())
-            .ok_or("E35: No previous regular expression")?
-    } else {
-        pattern
-    };
-    let state = SubstituteState {
-        source,
-        replacement,
-        flags,
-    };
+    let state = state_from_args(editor, &args.args)?;
     run(editor, range, &state)
 }
 
@@ -138,6 +102,32 @@ fn repeat(editor: &mut Editor, range: LineRange, keep_flags: bool) -> Result<(),
         state.flags = SubFlags::default();
     }
     run(editor, range, &state)
+}
+
+/// The substitute that `/pat/rep/flags` asks for. An empty pattern is the
+/// last search.
+fn state_from_args(editor: &Editor, args: &str) -> Result<SubstituteState, String> {
+    let (pattern, replacement, flags) = parse(args);
+    let source = if pattern.is_empty() {
+        last_search(editor)?.source().to_string()
+    } else {
+        pattern
+    };
+    Ok(SubstituteState {
+        source,
+        replacement,
+        flags,
+    })
+}
+
+/// The pattern of `state`, with the case that its flags ask for.
+fn compile(state: &SubstituteState) -> Result<Pattern, String> {
+    let case = match state.flags.ignore_case {
+        Some(true) => "\\c",
+        Some(false) => "\\C",
+        None => "",
+    };
+    Pattern::new(&format!("{}{case}", state.source))
 }
 
 /// Split `/pat/rep/flags`. Missing parts are empty.
@@ -201,12 +191,7 @@ fn parse_flags(s: &str) -> SubFlags {
 /// Run a substitute on `range`. Store it for `:&`, and its pattern as the
 /// last search.
 fn run(editor: &mut Editor, range: LineRange, state: &SubstituteState) -> Result<(), String> {
-    let case = match state.flags.ignore_case {
-        Some(true) => "\\c",
-        Some(false) => "\\C",
-        None => "",
-    };
-    let pattern = Pattern::new(&format!("{}{case}", state.source))?;
+    let pattern = compile(state)?;
     editor.last_substitute = Some(state.clone());
     editor.last_replacement = Some(state.replacement.clone());
     editor.registers.last_search.clone_from(&state.source);
@@ -247,17 +232,13 @@ fn plan(editor: &Editor, range: LineRange, pattern: &Pattern, state: &Substitute
     let mut lines = 0;
     for line in range.start..=range.end.min(text.len_lines().saturating_sub(1)) {
         let start = text.line_to_char(line);
-        let content = text.line(line).to_string();
-        let content = content.strip_suffix('\n').unwrap_or(&content);
+        let content = line_text(text, line);
         let before = edits.len();
-        for caps in pattern.regex().captures_iter(content) {
+        for caps in pattern.regex().captures_iter(&content) {
             let m = caps.get(0).expect("group 0 is the match");
             let at = |byte: usize| start + content[..byte].chars().count();
-            edits.push(Edit {
-                start: at(m.start()),
-                end: at(m.end()),
-                text: Some(expand(&state.replacement, &caps, &previous)),
-            });
+            let new = expand(&state.replacement, &caps, &previous);
+            edits.push(Edit::replace(at(m.start())..at(m.end()), new));
             if !state.flags.global {
                 break;
             }
@@ -275,12 +256,8 @@ pub fn apply(editor: &mut Editor, edits: Vec<Edit>, lines: usize) {
         return;
     };
     let (view, doc) = editor.current_mut();
-    doc.apply(
-        ChangeSet::from_edits(doc.text.len_chars(), edits),
-        &mut view.cursors,
-    );
-    let line = doc.text.char_to_line(last.min(doc.text.len_chars()));
-    let pos = crate::commands::first_non_blank_at(&doc.text, doc.text.line_to_char(line));
+    doc.apply_edits(edits, &mut view.cursors);
+    let pos = first_non_blank_at(&doc.text, last);
     *view.cursors.primary_mut() = Cursor::at(pos);
     if count > 1 {
         editor.set_info(format!("{count} substitutions on {lines} lines"));
@@ -307,7 +284,7 @@ pub fn show_confirm(editor: &mut Editor) {
         return;
     };
     let (start, replacement) = (edit.start, edit.text.clone().unwrap_or_default());
-    editor.current_mut().0.cursors = crate::core::cursor::Cursors::single(start);
+    editor.current_mut().0.cursors = Cursors::single(start);
     editor.set_info(format!("replace with {replacement} (y/n/a/q/l)?"));
 }
 

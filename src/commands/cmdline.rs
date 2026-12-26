@@ -23,8 +23,11 @@
 //! above the line (`ui::completion_grid`).
 
 use crate::command;
+use crate::commands::ex::filetype::DETECT;
 use crate::commands::ex::{EX_COMMANDS, files::expand_path, find, set::OPTION_SPECS};
+use crate::core::cycle;
 use crate::editor::Editor;
+use crate::editor::language::known_ids;
 use crate::editor::message::{CmdLine, Completion, CompletionItem};
 use crate::editor::mode::Mode;
 use crate::input::key::{KeyCode, KeyEvent, Mods};
@@ -59,6 +62,14 @@ pub fn open(editor: &mut Editor, prefix: char) {
     };
     editor.mode = Mode::Command;
     editor.message = None;
+}
+
+/// Start command-line mode with `prefix`, and with `text` in the line. The
+/// cursor is after the text.
+pub fn open_with(editor: &mut Editor, prefix: char, text: String) {
+    open(editor, prefix);
+    editor.cmdline.cursor = text.chars().count();
+    editor.cmdline.text = text;
 }
 
 /// Edit the command line with one key.
@@ -190,12 +201,7 @@ fn complete(editor: &mut Editor, forward: bool) -> Outcome {
             typed: before[start..].to_string(),
         });
     } else if let Some(c) = editor.cmdline.completion.as_mut() {
-        let n = c.items.len();
-        c.index = if forward {
-            (c.index + 1) % n
-        } else {
-            (c.index + n - 1) % n
-        };
+        c.index = cycle::step(c.index, c.items.len(), forward);
     }
     show_completion(editor);
     Outcome::Continue
@@ -208,10 +214,9 @@ fn move_in_grid(editor: &mut Editor, code: KeyCode) -> Outcome {
     let (w, h) = (editor.views_area.w, editor.views_area.h.saturating_add(1));
     if let Some(c) = editor.cmdline.completion.as_mut() {
         let grid = c.grid(w, h);
-        let n = c.items.len();
         c.index = match code {
-            KeyCode::Up => (c.index + n - 1) % n,
-            KeyCode::Down => (c.index + 1) % n,
+            KeyCode::Up => cycle::step(c.index, c.items.len(), false),
+            KeyCode::Down => cycle::step(c.index, c.items.len(), true),
             KeyCode::Left => grid.left(c.index),
             _ => grid.right(c.index),
         };
@@ -230,37 +235,22 @@ fn show_completion(editor: &mut Editor) {
     line.cursor = line.text.chars().count();
 }
 
-/// The matches for the text before the cursor: where the word starts and
-/// the candidates. Only the `:` line completes.
+/// The matches for the text before the cursor: where the word starts, what
+/// the matches are, for the title of the grid, and the matches. Only the
+/// `:` line completes.
 fn candidates(editor: &Editor, before: &str) -> Option<(usize, &'static str, Vec<CompletionItem>)> {
     if editor.cmdline.prefix != ':' {
         return None;
     }
-    let items = match before.rfind(' ') {
-        None => (0, "commands", command_names(before)),
+    let (start, (title, items)) = match before.rfind(' ') {
+        None => (0, ("commands", command_names(before))),
         Some(space) => {
-            let word = &before[space + 1..];
-            let command = before[..space]
-                .split_whitespace()
-                .next()
-                .and_then(find)
-                .map(|c| c.name);
-            let title = argument_title(command);
-            (space + 1, title, argument_candidates(editor, command, word))
+            let (command, word) = (&before[..space], &before[space + 1..]);
+            let command = command.split_whitespace().next().and_then(find)?;
+            (space + 1, argument_candidates(editor, command.name, word)?)
         }
     };
-    (!items.2.is_empty()).then_some(items)
-}
-
-/// What the matches after the command are, for the title of the grid.
-fn argument_title(command: Option<&str>) -> &'static str {
-    match command {
-        Some("edit" | "enew" | "write" | "split" | "vsplit" | "read" | "cd" | "args") => "files",
-        Some("buffer" | "bdelete") => "buffers",
-        Some("help") => "help tags",
-        Some("set") => "options",
-        _ => "matches",
-    }
+    (!items.is_empty()).then_some((start, title, items))
 }
 
 /// Command names and aliases that start with `word`, with their docs. The
@@ -301,43 +291,68 @@ fn plain_items(names: Vec<String>) -> Vec<CompletionItem> {
         .collect()
 }
 
-fn argument_candidates(editor: &Editor, command: Option<&str>, word: &str) -> Vec<CompletionItem> {
-    match command {
-        Some("edit" | "enew" | "write" | "split" | "vsplit" | "read" | "cd" | "args") => {
-            plain_items(path_candidates(word))
+/// What the argument of `command` is, and the values that match `word`.
+/// `None` if the argument has no completion.
+fn argument_candidates(
+    editor: &Editor,
+    command: &str,
+    word: &str,
+) -> Option<(&'static str, Vec<CompletionItem>)> {
+    let matches = match command {
+        "edit" | "enew" | "write" | "split" | "vsplit" | "read" | "cd" | "args" => {
+            ("files", plain_items(path_candidates(word)))
         }
-        Some("buffer" | "bdelete") => {
-            let names = editor
-                .docs
-                .values()
-                .filter_map(|d| d.path.as_ref())
-                .map(|p| p.display().to_string())
-                .filter(|n| n.contains(word))
-                .collect();
-            plain_items(names)
-        }
-        Some("help") => {
-            let tags = super::help::tags(&editor.config.keys);
-            let mut names: Vec<String> = tags
-                .into_iter()
-                .map(|(t, _)| t)
-                .filter(|t| {
-                    t.starts_with(word) || t.get(1..).is_some_and(|rest| rest.starts_with(word))
-                })
-                .collect();
-            names.sort_by_key(String::len);
-            plain_items(names)
-        }
-        Some("set") => OPTION_SPECS
-            .iter()
-            .filter(|o| o.name.starts_with(word))
-            .map(|o| CompletionItem {
-                text: o.name.to_string(),
-                doc: Some(o.doc.to_string()),
-            })
-            .collect(),
-        _ => Vec::new(),
-    }
+        "buffer" | "bdelete" => ("buffers", plain_items(buffer_candidates(editor, word))),
+        "help" => ("help tags", plain_items(help_candidates(editor, word))),
+        "set" => ("options", option_candidates(word)),
+        "filetype" => ("filetypes", plain_items(filetype_candidates(word))),
+        _ => return None,
+    };
+    Some(matches)
+}
+
+/// The paths of the buffers that contain `word`.
+fn buffer_candidates(editor: &Editor, word: &str) -> Vec<String> {
+    editor
+        .docs
+        .values()
+        .filter_map(|d| d.path.as_ref())
+        .map(|p| p.display().to_string())
+        .filter(|n| n.contains(word))
+        .collect()
+}
+
+/// The help tags that start with `word`, or with one char and `word` (as
+/// `:w` for `w`). The shortest is first.
+fn help_candidates(editor: &Editor, word: &str) -> Vec<String> {
+    let mut names: Vec<String> = super::help::tags(&editor.config.keys)
+        .into_iter()
+        .map(|(tag, _)| tag)
+        .filter(|t| t.starts_with(word) || t.get(1..).is_some_and(|rest| rest.starts_with(word)))
+        .collect();
+    names.sort_by_key(String::len);
+    names
+}
+
+/// The options whose names start with `word`, with their docs.
+fn option_candidates(word: &str) -> Vec<CompletionItem> {
+    OPTION_SPECS
+        .iter()
+        .filter(|o| o.name.starts_with(word))
+        .map(|o| CompletionItem {
+            text: o.name.to_string(),
+            doc: Some(o.doc.to_string()),
+        })
+        .collect()
+}
+
+/// `detect` and the known language ids that start with `word`.
+fn filetype_candidates(word: &str) -> Vec<String> {
+    std::iter::once(DETECT)
+        .chain(known_ids())
+        .filter(|id| id.starts_with(word))
+        .map(str::to_string)
+        .collect()
 }
 
 /// Files and directories that start with `word`. Directories end with `/`.

@@ -5,19 +5,25 @@
 //! delimiters around a position. This module turns them into edits, one
 //! changeset for all cursors, so each command is one undo step.
 //!
+//! `replace` does all three jobs: `ds` puts empty text in the place of the
+//! delimiters, and `s` replaces empty delimiters at the two ends of a range.
+//!
 //! With `t`, the tag comes from a prompt (prefix `<`). The command stores
-//! its ranges in `Editor::surround_request`, and `submit_tag` finishes it
-//! after `<CR>`.
+//! its delimiters in `Editor::surround_request`, and `submit_tag` finishes
+//! it after `<CR>`.
 
-use super::cmdline;
-use super::multi_ops::{apply, set_cursors};
-use super::operators::OpRange;
+use ropey::Rope;
+
+use super::operators::run_operator;
 use super::visual::{exit, selection_ranges};
+use super::{Operator, cmdline};
 use crate::command;
-use crate::core::changeset::{Assoc, Edit};
-use crate::core::position::line_end_char;
+use crate::core::changeset::Edit;
+use crate::core::cursor::Cursors;
+use crate::core::op_range::{OpRange, OpRanges};
+use crate::core::position::{clamp_normal, line_end_char};
 use crate::core::surround::{Delimiters, find_delimiters, pair_for, tag_pair};
-use crate::editor::{Editor, SurroundRequest};
+use crate::editor::Editor;
 
 command!(
     delete_surround,
@@ -45,62 +51,46 @@ command!(
     |cx| {
         let ranges = selection_ranges(cx.editor);
         exit(cx.editor);
+        // A block that is right of the text of its lines selects nothing.
+        if ranges.list.is_empty() {
+            cx.editor.failed = true;
+            return;
+        }
         cx.editor.op_char = cx.char_arg;
-        add(cx.editor, &ranges);
+        run_operator(cx.editor, Operator::Surround, ranges);
     }
 );
 
 /// The surround operator: add the delimiters of `Editor::op_char` around
-/// each range. A linewise range covers its lines without the indent and
-/// the line break. A charwise range drops its trailing white space.
-pub fn add(editor: &mut Editor, ranges: &[(OpRange, bool)]) {
+/// each range. `run_operator` calls this, so the ranges do not overlap.
+pub fn add(editor: &mut Editor, ranges: &OpRanges) {
     let Some(c) = editor.op_char else { return };
-    let spans: Vec<(usize, usize)> = ranges.iter().map(|(r, _)| span_of(editor, *r)).collect();
-    if c == 't' {
-        editor.surround_request = Some(SurroundRequest::Add(spans));
-        return cmdline::open(editor, '<');
-    }
-    add_pair(editor, &spans, &pair_for(c));
-}
-
-/// The text that the surround covers for one operator range.
-fn span_of(editor: &Editor, range: OpRange) -> (usize, usize) {
     let text = &editor.current().1.text;
-    if range.linewise {
-        let last = text.char_to_line(range.end.saturating_sub(1).max(range.start));
-        let start = super::first_non_blank_at(text, range.start);
-        return (start, line_end_char(text, last).max(start));
-    }
-    let mut end = range.end;
-    while end > range.start && text.char(end - 1).is_whitespace() {
-        end -= 1;
-    }
-    (range.start, end)
+    let ends = ranges.list.iter().map(|r| ends_of(text, *r)).collect();
+    replace_with(editor, ends, c);
 }
 
-/// Insert `open` and `close` around each span. The cursors go to the start
-/// of each `open`.
-fn add_pair(editor: &mut Editor, spans: &[(usize, usize)], (open, close): &(String, String)) {
-    let mut edits = Vec::new();
-    for &(start, end) in spans {
-        edits.push(Edit {
-            start,
-            end: start,
-            text: Some(open.clone()),
-        });
-        edits.push(Edit {
-            start: end,
-            end,
-            text: Some(close.clone()),
-        });
+/// The empty delimiters at the two ends of the text that the surround
+/// covers. A linewise range covers its lines without the indent and the
+/// line break. A charwise range drops its trailing white space.
+fn ends_of(text: &Rope, range: OpRange) -> Delimiters {
+    let (start, end) = if range.linewise {
+        let start = super::first_non_blank_at(text, range.start);
+        // Not `OpRange::lines`: for an empty range at the end of the text,
+        // `close` goes after the last line break.
+        let last = text.char_to_line(range.end.saturating_sub(1).max(range.start));
+        (start, line_end_char(text, last).max(start))
+    } else {
+        let mut end = range.end;
+        while end > range.start && text.char(end - 1).is_whitespace() {
+            end -= 1;
+        }
+        (range.start, end)
+    };
+    Delimiters {
+        open: start..start,
+        close: end..end,
     }
-    let cs = apply(editor, edits);
-    let starts: Vec<(usize, bool)> = spans
-        .iter()
-        .enumerate()
-        .map(|(i, &(s, _))| (cs.map_pos(s, Assoc::Before), i == 0))
-        .collect();
-    set_cursors(editor, &starts, false);
 }
 
 /// The delimiters of kind `c` around each cursor, sorted, without
@@ -130,52 +120,55 @@ fn delete(editor: &mut Editor, c: char) {
 
 /// `cs{old}{new}`.
 fn change(editor: &mut Editor, old: char, new: char) {
-    let Some(found) = delimiters(editor, old) else {
-        return;
-    };
-    if new == 't' {
-        editor.surround_request = Some(SurroundRequest::Replace(found));
-        return cmdline::open(editor, '<');
+    if let Some(found) = delimiters(editor, old) {
+        replace_with(editor, found, new);
     }
-    replace(editor, &found, &pair_for(new));
+}
+
+/// Replace each pair of delimiters with the pair that `c` stands for. For
+/// `t`, ask for the tag first.
+fn replace_with(editor: &mut Editor, found: Vec<Delimiters>, c: char) {
+    if c == 't' {
+        editor.surround_request = Some(found);
+        cmdline::open(editor, '<');
+    } else {
+        replace(editor, &found, &pair_for(c));
+    }
 }
 
 /// Replace each pair of delimiters with `open` and `close`. The cursors
-/// go to the start of each new `open`.
+/// go to the start of each new `open`. One cursor stays one: for a block, it
+/// goes to the first line.
 fn replace(editor: &mut Editor, found: &[Delimiters], (open, close): &(String, String)) {
     let mut edits = Vec::new();
     for d in found {
-        edits.push(Edit {
-            start: d.open.start,
-            end: d.open.end,
-            text: Some(open.clone()),
-        });
-        edits.push(Edit {
-            start: d.close.start,
-            end: d.close.end,
-            text: Some(close.clone()),
-        });
+        edits.push((Edit::replace(d.open.clone(), open), true));
+        edits.push((Edit::replace(d.close.clone(), close), false));
     }
-    let cs = apply(editor, edits);
-    let starts: Vec<(usize, bool)> = found
-        .iter()
-        .enumerate()
-        .map(|(i, d)| (cs.map_pos(d.open.start, Assoc::Before), i == 0))
+    // With nested pairs, an inner pair is between the two edits of the outer
+    // one. The sort is stable, so edits at one position keep their order.
+    edits.sort_by_key(|(edit, _)| edit.start);
+    let (edits, is_open): (Vec<Edit>, Vec<bool>) = edits.into_iter().unzip();
+    let (view, doc) = editor.current_mut();
+    let keep = if view.cursors.len() == 1 {
+        1
+    } else {
+        found.len()
+    };
+    let starts = doc.apply_edits(edits, &mut view.cursors);
+    let opens = starts.iter().zip(is_open).filter(|(_, open)| *open);
+    let clamped: Vec<usize> = opens
+        .take(keep)
+        .map(|(&start, _)| clamp_normal(&doc.text, start))
         .collect();
-    set_cursors(editor, &starts, false);
+    view.cursors = Cursors::from_positions(&clamped, 0);
 }
 
 /// `<CR>` in the tag prompt: finish the waiting surround with the tag.
 pub fn submit_tag(editor: &mut Editor, tag: &str) {
-    let Some(request) = editor.surround_request.take() else {
-        return;
-    };
-    if tag.trim().is_empty() {
-        return;
-    }
-    let pair = tag_pair(tag);
-    match request {
-        SurroundRequest::Add(spans) => add_pair(editor, &spans, &pair),
-        SurroundRequest::Replace(found) => replace(editor, &found, &pair),
+    if let Some(found) = editor.surround_request.take()
+        && !tag.trim().is_empty()
+    {
+        replace(editor, &found, &tag_pair(tag));
     }
 }

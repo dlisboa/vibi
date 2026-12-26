@@ -7,6 +7,7 @@
 //! Tests use `Config::default()`, so a change in `user_config.rs` does not
 //! change test results.
 
+pub mod filetypes;
 pub mod formatter;
 pub mod lsp;
 pub mod options;
@@ -31,6 +32,8 @@ pub struct Config {
     pub lsp: lsp::LspConfig,
     /// External CLI formatters, in order of preference.
     pub formatters: Vec<formatter::FormatterSpec>,
+    /// User rules: a file name suffix gives a language id.
+    pub filetypes: filetypes::Filetypes,
 }
 
 impl Default for Config {
@@ -41,6 +44,7 @@ impl Default for Config {
             keys: default_keymaps(),
             lsp: lsp::LspConfig::defaults(),
             formatters: Vec::new(),
+            filetypes: filetypes::Filetypes::default(),
         }
     }
 }

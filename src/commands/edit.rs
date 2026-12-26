@@ -6,10 +6,14 @@
 use super::operators::{operate, operate_lines};
 use super::{Context, Operator, first_non_blank_at};
 use crate::command;
-use crate::core::changeset::{Assoc, ChangeSet, Edit};
+use crate::core::case::{Case, change_case};
+use crate::core::changeset::Edit;
 use crate::core::cursor::{Cursor, Cursors};
 use crate::core::motion::Motion;
-use crate::core::position::{clamp_normal, last_line, line_end_char, line_len_no_eol};
+use crate::core::position::{
+    char_to_pos, clamp_normal, indent_end, last_line, line_end_char, line_len_no_eol, line_text,
+    next_line_start, visible_line,
+};
 use crate::editor::Editor;
 use crate::editor::document::Document;
 use crate::editor::mode::Mode;
@@ -71,16 +75,16 @@ command!(
     join_lines,
     "Join the line below to this line, with one space",
     |cx| {
-        join(cx.editor, cx.count_or(2).max(2) - 1, false);
+        join(cx.editor, cx.count_or(2), false);
     }
 );
 
 command!(undo, "Undo the last change", |cx| {
-    history_steps(cx.editor, cx.count_or(1), true);
+    history_steps(cx.editor, cx.count_or(1), false);
 });
 
 command!(redo, "Redo the last undone change", |cx| {
-    history_steps(cx.editor, cx.count_or(1), false);
+    history_steps(cx.editor, cx.count_or(1), true);
 });
 
 command!(
@@ -107,11 +111,7 @@ fn start_insert(editor: &mut Editor) {
 fn replace(editor: &mut Editor, c: char, count: usize) {
     edit_each(editor, |text, _, pos| {
         let line_end = line_end_char(text, text.char_to_line(pos));
-        let edit = Edit {
-            start: pos,
-            end: pos + count,
-            text: Some(c.to_string().repeat(count)),
-        };
+        let edit = Edit::replace(pos..pos + count, c.to_string().repeat(count));
         (pos + count <= line_end).then_some((edit, count - 1))
     });
 }
@@ -121,78 +121,66 @@ fn paste(cx: &mut Context, after: bool) {
     let Some(yank) = cx.editor.registers.get(cx.register) else {
         return;
     };
-    if cx.editor.current().0.cursors.len() > 1 {
-        return paste_each(cx.editor, &yank, after, cx.count_or(1));
-    }
-    let text = yank.text.repeat(cx.count_or(1));
-    if text.is_empty() {
-        return;
-    }
-    if yank.linewise {
-        paste_lines(cx.editor, &text, after);
-    } else {
-        paste_chars(cx.editor, &text, after);
+    if cx.editor.current().0.cursors.len() > 1 || !yank.text.is_empty() {
+        paste_each(cx.editor, &yank, after, cx.count_or(1));
     }
 }
 
-/// Paste text in the line, after or at the cursor. The cursor goes to the
-/// last pasted char.
-fn paste_chars(editor: &mut Editor, s: &str, after: bool) {
-    let (view, doc) = editor.current_mut();
-    let text = &doc.text;
-    let pos = view.cursors.primary().pos.min(text.len_chars());
-    let line = text.char_to_line(pos).min(last_line(text));
-    let step = usize::from(after && line_len_no_eol(text, line) > 0);
-    let at = (pos + step).min(line_end_char(text, line));
-    doc.apply(
-        ChangeSet::insert(text.len_chars(), at, s),
-        &mut view.cursors,
-    );
-    let end = at + s.chars().count() - 1;
-    *view.cursors.primary_mut() = Cursor::at(clamp_normal(&doc.text, end));
+/// The edit that adds the lines `s` below `line`, and the offset of the
+/// first new line from the start of the edit.
+///
+/// The edit is at the start of the next line, and not at the end of `line`:
+/// on an empty line these ends are one place, and a mark there would go
+/// down with the new lines. After a last line without a line break, the
+/// line break goes before `s`, so the text still ends without one.
+pub(super) fn lines_below(text: &ropey::Rope, line: usize, s: &str) -> (Edit, usize) {
+    let at = next_line_start(text, line);
+    if at > 0 && text.char(at - 1) == '\n' {
+        return (Edit::insert(at, s), 0);
+    }
+    let s = s.strip_suffix('\n').unwrap_or(s);
+    (Edit::insert(at, format!("\n{s}")), 1)
 }
 
-/// Paste whole lines below (`after`) or above the cursor line. The cursor
-/// goes to the first non-blank char of the first pasted line.
-fn paste_lines(editor: &mut Editor, s: &str, after: bool) {
-    let (view, doc) = editor.current_mut();
-    let text = &doc.text;
-    let len = text.len_chars();
-    let line = text
-        .char_to_line(view.cursors.primary().pos.min(len))
-        .min(last_line(text));
-    let (at, new_line) = match (after, line + 1 < text.len_lines()) {
-        (true, true) => (text.line_to_char(line + 1), line + 1),
-        (true, false) => (len, line + 1),
-        (false, _) => (text.line_to_char(line), line),
-    };
-    let insert = if at == len && len > 0 && text.char(len - 1) != '\n' {
-        format!("\n{}", s.strip_suffix('\n').unwrap_or(s))
-    } else {
-        s.to_string()
-    };
-    doc.apply(ChangeSet::insert(len, at, &insert), &mut view.cursors);
-    let new_line = new_line.min(last_line(&doc.text));
-    let pos = first_non_blank_at(&doc.text, doc.text.line_to_char(new_line));
-    *view.cursors.primary_mut() = Cursor::at(pos);
+/// The edit that pastes the lines `s` below (`after`) or above the line of
+/// `pos`, and the offset of the first pasted line from the start of the
+/// edit. In an empty text, the lines replace the one empty line.
+pub(super) fn paste_lines_edit(
+    text: &ropey::Rope,
+    pos: usize,
+    s: &str,
+    after: bool,
+) -> (Edit, usize) {
+    let line = visible_line(text, pos);
+    if after && text.len_chars() > 0 {
+        return lines_below(text, line, s);
+    }
+    (Edit::insert(text.line_to_char(line), s), 0)
 }
 
-/// `J` (or `gJ` if `raw`): join `joins` times, in one undo step. Fail on
-/// the last line.
-fn join(editor: &mut Editor, joins: usize, raw: bool) {
+/// `J` (or `gJ` if `raw`): join `count` lines at each cursor, 2 or more, in
+/// one undo step. Do nothing on the last line.
+pub fn join(editor: &mut Editor, count: usize, raw: bool) {
+    let joins = count.max(2) - 1;
     let (view, doc) = editor.current_mut();
-    let mut lines: Vec<usize> = view
-        .cursors
-        .iter()
-        .map(|c| doc.text.char_to_line(c.pos.min(doc.text.len_chars())))
-        .collect();
-    lines.sort_unstable();
-    lines.dedup();
+    let lines = view.cursors.lines(|cursor| {
+        let line = visible_line(&doc.text, cursor.pos);
+        line..=line
+    });
+    let blocks: Vec<(usize, usize)> = lines.into_iter().map(|line| (line, joins)).collect();
+    join_blocks(editor, &blocks, raw);
+}
+
+/// For each `(line, n)` of `blocks`, in order from the top, join `line` with
+/// the `n` lines below it. All are one undo step. A block that starts in the
+/// block before it is dropped.
+pub(super) fn join_blocks(editor: &mut Editor, blocks: &[(usize, usize)], raw: bool) {
+    let (view, doc) = editor.current_mut();
     doc.history.begin_step(&view.cursors);
     // Top down: a join removes `n` line breaks, so each later line moves
     // up by `n`. Positions above the join do not change.
     let (mut removed, mut next_free, mut ats) = (0, 0, Vec::new());
-    for line in lines {
+    for &(line, joins) in blocks {
         if line < next_free {
             continue;
         }
@@ -205,10 +193,8 @@ fn join(editor: &mut Editor, joins: usize, raw: bool) {
         }
     }
     if !ats.is_empty() {
-        view.cursors = Cursors::single(clamp_normal(&doc.text, ats[0]));
-        for at in &ats[1..] {
-            view.cursors.push(Cursor::at(clamp_normal(&doc.text, *at)));
-        }
+        let positions: Vec<usize> = ats.iter().map(|&at| clamp_normal(&doc.text, at)).collect();
+        view.cursors = Cursors::from_positions(&positions, 0);
     }
     doc.history.end_step(&view.cursors);
 }
@@ -230,10 +216,7 @@ fn join_at(
         } else {
             join_edit(&doc.text, line)
         };
-        doc.apply(
-            ChangeSet::replace(doc.text.len_chars(), start..end, sep),
-            cursors,
-        );
+        doc.apply_edits([Edit::replace(start..end, sep)], cursors);
         at = Some(start);
     }
     at
@@ -241,66 +224,53 @@ fn join_at(
 
 /// The edit that joins `line` with the next line: replace the line break
 /// and the indent of the next line with one space. No space if the next
-/// line is empty or starts with `)`, or if this line ends with a space.
+/// line is empty or starts with `)`, or if this line is empty or ends with
+/// a space.
 fn join_edit(text: &ropey::Rope, line: usize) -> (usize, usize, &'static str) {
     let eol = line_end_char(text, line);
-    let next = eol + 1;
-    let indent = text
-        .line(line + 1)
-        .chars()
-        .take_while(|&c| c == ' ' || c == '\t')
-        .count();
-    let rest_empty = line_len_no_eol(text, line + 1) == indent;
-    let next_char = text.get_char(next + indent);
-    let ends_with_space = eol > text.line_to_char(line) && text.char(eol - 1) == ' ';
-    let sep = if rest_empty || next_char == Some(')') || ends_with_space {
+    let rest = indent_end(text, line + 1);
+    let rest_empty = rest == line_end_char(text, line + 1);
+    let next_char = text.get_char(rest);
+    let empty = eol == text.line_to_char(line);
+    let ends_with_space = !empty && text.char(eol - 1) == ' ';
+    let sep = if rest_empty || next_char == Some(')') || empty || ends_with_space {
         ""
     } else {
         " "
     };
-    (eol, next + indent, sep)
+    (eol, rest, sep)
+}
+
+/// `u` and `<C-r>`: undo, or redo if `forward`, up to `count` steps.
+fn history_steps(editor: &mut Editor, count: usize, forward: bool) {
+    let doc = editor.current_mut().1;
+    let step = |_| if forward { doc.redo() } else { doc.undo() };
+    let cursors = (0..count).map_while(step).last();
+    end_history_move(editor, cursors, forward);
 }
 
 /// `g-` and `g+`: go `count` revisions back or `forward`.
 fn time_travel(editor: &mut Editor, count: usize, forward: bool) {
+    let cursors = editor.current_mut().1.time_travel(count, forward);
+    end_history_move(editor, cursors, forward);
+}
+
+/// Put the cursors of the revision that the move reached in the view, or
+/// say that there is no revision in that direction.
+fn end_history_move(editor: &mut Editor, cursors: Option<Cursors>, forward: bool) {
     let (view, doc) = editor.current_mut();
-    if let Some(cursors) = doc.time_travel(count, forward) {
-        set_history_cursors(view, doc, cursors);
-    } else {
-        editor.set_error(if forward {
-            "Already at newest change"
-        } else {
-            "Already at oldest change"
-        });
+    match cursors {
+        Some(cursors) => set_history_cursors(view, doc, cursors),
+        None if forward => editor.set_error("Already at newest change"),
+        None => editor.set_error("Already at oldest change"),
     }
 }
 
 /// Put the cursors of an undo, a redo or a jump in the view, clamped to
 /// the text.
 pub fn set_history_cursors(view: &mut View, doc: &Document, mut cursors: Cursors) {
-    for cursor in cursors.iter_mut() {
-        cursor.pos = clamp_normal(&doc.text, cursor.pos);
-    }
+    cursors.clamp_normal(&doc.text);
     view.cursors = cursors;
-}
-
-/// Undo (`backward = true`) or redo up to `count` steps.
-fn history_steps(editor: &mut Editor, count: usize, backward: bool) {
-    let mut done = 0;
-    let (view, doc) = editor.current_mut();
-    for _ in 0..count {
-        let cursors = if backward { doc.undo() } else { doc.redo() };
-        let Some(cursors) = cursors else { break };
-        set_history_cursors(view, doc, cursors);
-        done += 1;
-    }
-    if done == 0 {
-        editor.set_error(if backward {
-            "Already at oldest change"
-        } else {
-            "Already at newest change"
-        });
-    }
 }
 
 /// `<C-a>` and `<C-x>`: find the number under or after the cursor on the
@@ -309,21 +279,17 @@ fn history_steps(editor: &mut Editor, count: usize, backward: bool) {
 fn add_to_number(editor: &mut Editor, delta: i128) {
     let (view, doc) = editor.current_mut();
     let text = &doc.text;
-    let pos = view.cursors.primary().pos.min(text.len_chars());
-    let line = text.char_to_line(pos);
-    let start = text.line_to_char(line);
-    let chars: Vec<char> = text
-        .line(line)
-        .chars()
-        .take(line_len_no_eol(text, line))
-        .collect();
-    let Some((from, to, new)) = number_edit(&chars, pos - start, delta) else {
+    let cursor = char_to_pos(text, view.cursors.primary().pos);
+    let start = text.line_to_char(cursor.line);
+    let chars: Vec<char> = line_text(text, cursor.line).chars().collect();
+    let Some((from, to, new)) = number_edit(&chars, cursor.col, delta) else {
         editor.failed = true;
         return;
     };
-    let cs = ChangeSet::replace(text.len_chars(), start + from..start + to, &new);
-    doc.apply(cs, &mut view.cursors);
-    *view.cursors.primary_mut() = Cursor::at(start + from + new.chars().count() - 1);
+    let last_digit = start + from + new.chars().count() - 1;
+    let edit = Edit::replace(start + from..start + to, new);
+    doc.apply_edits([edit], &mut view.cursors);
+    *view.cursors.primary_mut() = Cursor::at(last_digit);
 }
 
 /// The number at or after `col` in `chars`: its range and the new text.
@@ -355,7 +321,7 @@ command!(
     join_lines_raw,
     "Join the line below to this line, with no space change (gJ)",
     |cx| {
-        join(cx.editor, cx.count_or(2).max(2) - 1, true);
+        join(cx.editor, cx.count_or(2), true);
     }
 );
 
@@ -366,18 +332,8 @@ command!(
         let count = cx.count.unwrap_or(1);
         edit_each(cx.editor, |text, _, pos| {
             let end = (pos + count).min(line_end_char(text, text.char_to_line(pos)));
-            let new =
-                crate::core::case::change_case(&text.slice(pos..end).to_string(), false, false);
-            (pos < end).then(|| {
-                (
-                    Edit {
-                        start: pos,
-                        end,
-                        text: Some(new),
-                    },
-                    end - pos,
-                )
-            })
+            let new = change_case(&text.slice(pos..end).to_string(), Case::Toggle);
+            (pos < end).then(|| (Edit::replace(pos..end, new), end - pos))
         });
     }
 );
@@ -431,38 +387,48 @@ command!(
 
 /// Edits at each cursor for `p`/`P`, `r` and `~`, as one changeset. `edit`
 /// gets the text, the cursor index and its position, and returns the edit
-/// and the new cursor position as an offset from the start of the edit.
+/// and the new cursor position as an offset from the start of the edit. An
+/// edit that overlaps the one before it is dropped, with its cursor.
 fn edit_each(
     editor: &mut Editor,
     edit: impl Fn(&ropey::Rope, usize, usize) -> Option<(Edit, usize)>,
 ) {
     let (view, doc) = editor.current_mut();
-    let primary = view.cursors.primary_index();
-    let planned: Vec<(Edit, usize, bool)> = view
-        .cursors
-        .iter()
-        .enumerate()
-        .filter_map(|(i, c)| {
-            let (e, offset) = edit(&doc.text, i, c.pos.min(doc.text.len_chars()))?;
-            Some((e, offset, i == primary))
-        })
-        .collect();
-    if planned.is_empty() {
+    let (mut edits, mut offsets, mut primary) = (Vec::new(), Vec::new(), 0);
+    for (i, cursor) in view.cursors.iter().enumerate() {
+        let pos = cursor.pos.min(doc.text.len_chars());
+        let Some((edit, offset)) = edit(&doc.text, i, pos) else {
+            continue;
+        };
+        // `3rx` at cursors that are close: as an operator does, keep the
+        // first of two edits that overlap.
+        if edits
+            .last()
+            .is_none_or(|last: &Edit| last.end <= edit.start)
+        {
+            edits.push(edit);
+            offsets.push(offset);
+        }
+        if i == view.cursors.primary_index() {
+            primary = edits.len() - 1;
+        }
+    }
+    if edits.is_empty() {
         editor.failed = true;
         return;
     }
-    let edits: Vec<Edit> = planned.iter().map(|(e, _, _)| e.clone()).collect();
-    let cs = ChangeSet::from_edits(doc.text.len_chars(), edits);
-    doc.apply(cs.clone(), &mut view.cursors);
-    let positions: Vec<(usize, bool)> = planned
+    let starts = doc.apply_edits(edits, &mut view.cursors);
+    let positions: Vec<usize> = starts
         .iter()
-        .map(|(e, offset, p)| (cs.map_pos(e.start, Assoc::Before) + offset, *p))
+        .zip(offsets)
+        .map(|(start, offset)| clamp_normal(&doc.text, start + offset))
         .collect();
-    super::multi_ops::set_cursors(editor, &positions, false);
+    view.cursors = Cursors::from_positions(&positions, primary);
 }
 
-/// `p`/`P` with several cursors: each cursor pastes its own part if the
-/// yank has one part per cursor, else the whole text.
+/// `p`/`P` at each cursor. Each pastes its own part if the yank has one part
+/// per cursor, else the whole text. After a paste of lines, each cursor goes
+/// to the first non-blank char of its first pasted line.
 fn paste_each(
     editor: &mut Editor,
     yank: &crate::editor::register::Yank,
@@ -471,52 +437,41 @@ fn paste_each(
 ) {
     let n = editor.current().0.cursors.len();
     edit_each(editor, |text, i, pos| {
-        let part = if yank.parts.len() == n {
-            &yank.parts[i]
-        } else {
-            &yank.text
-        };
-        Some(paste_edit(
-            text,
-            pos,
-            part.repeat(count),
-            yank.linewise,
-            after,
-        ))
+        let s = yank.part(i, n).repeat(count);
+        Some(paste_edit(text, pos, &s, yank.linewise, after))
     });
+    if yank.linewise {
+        let (view, doc) = editor.current_mut();
+        for cursor in view.cursors.iter_mut() {
+            *cursor = Cursor::at(first_non_blank_at(&doc.text, cursor.pos));
+        }
+    }
 }
 
 /// The edit that pastes `s` at `pos` (`p` if `after`, else `P`), and the
-/// offset of the cursor after it from the start of the edit: the last
-/// pasted char, or the start of a linewise paste.
+/// offset of the cursor after it from the start of the edit: the start of a
+/// linewise paste, else `cursor_after_chars`.
 fn paste_edit(
     text: &ropey::Rope,
     pos: usize,
-    s: String,
+    s: &str,
     linewise: bool,
     after: bool,
 ) -> (Edit, usize) {
-    let line = text.char_to_line(pos).min(last_line(text));
-    let (at, offset) = if linewise {
-        let next = if line + 1 < text.len_lines() {
-            text.line_to_char(line + 1)
-        } else {
-            text.len_chars()
-        };
-        (if after { next } else { text.line_to_char(line) }, 0)
-    } else {
-        let step = usize::from(after && line_len_no_eol(text, line) > 0);
-        (
-            (pos + step).min(line_end_char(text, line)),
-            s.chars().count().saturating_sub(1),
-        )
-    };
-    (
-        Edit {
-            start: at,
-            end: at,
-            text: Some(s),
-        },
-        offset,
-    )
+    if linewise {
+        return paste_lines_edit(text, pos, s, after);
+    }
+    let line = visible_line(text, pos);
+    let step = usize::from(after && line_len_no_eol(text, line) > 0);
+    let at = (pos + step).min(line_end_char(text, line));
+    (Edit::insert(at, s), cursor_after_chars(s))
+}
+
+/// Where the cursor goes in the pasted chars `s`: the last char, or the
+/// first one if `s` has a line break, as in vi.
+pub(super) fn cursor_after_chars(s: &str) -> usize {
+    if s.contains('\n') {
+        return 0;
+    }
+    s.chars().count().saturating_sub(1)
 }

@@ -86,7 +86,8 @@ and replays the output with `testing::vt::Screen`.
   `Screen::unsupported`, and the test `only_documented_escapes` fails.
 
 The pty tests check what the harness cannot: raw mode, the alternate screen, the resize signal, the
-restore after a panic (`VIBI_DEBUG_PANIC=1`), and the exact bytes on the wire.
+restore after a panic (`VIBI_DEBUG_PANIC=1`), crash recovery (`VIBI_DEBUG_PANIC='<C-y>'` panics when
+that key arrives), and the exact bytes on the wire.
 
 ### `vibi --headless`
 
@@ -98,6 +99,21 @@ vibi --headless --size 60x10 --keys 'dd:w<CR>' --print-screen --print-text notes
 
 The exit status is 1 if the final message is an error. `--headless` takes several files and `-O` or
 `-o`, as `vibi` does: `vibi --headless -O a.rs b.rs --print-screen` prints two windows.
+
+## The files of the user
+
+vibi keeps two things in `~/Library/Application Support/vibi`: the list of recent files and the text
+from a crash. It also writes the macOS clipboard. A test must not change them.
+
+- `Editor::recent_store` and `Editor::recovery_dir` hold the paths. Both are `None` in a new `Editor`,
+  so the harness and `vibi --headless` do not read or write these files. Only `main.rs:edit`, the
+  editor in a terminal, sets the paths.
+- `Registers::system_clipboard` is false in a new `Editor`, so `"+` is private there too. Only
+  `main.rs:edit` sets it.
+- A pty test starts that editor. `tests/e2e_pty.rs:spawn` gives it a `HOME` under `target/test-tmp/`.
+  Always start vibi with this function. The `HOME` does not protect the clipboard: a pty test must
+  not use `"+`.
+- A test that needs the list calls `Editor::use_recent_store` with a path under `target/test-tmp/`.
 
 ## Pictures
 

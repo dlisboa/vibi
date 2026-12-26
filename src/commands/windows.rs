@@ -109,8 +109,7 @@ command!(
     move_window_left,
     "Move the window to the far left (<C-w>H)",
     |cx| {
-        let focus = cx.editor.focus;
-        cx.editor.layout.move_to_edge(focus, Side::Left);
+        move_to_edge(cx.editor, Side::Left);
     }
 );
 
@@ -118,8 +117,7 @@ command!(
     move_window_down,
     "Move the window to the bottom (<C-w>J)",
     |cx| {
-        let focus = cx.editor.focus;
-        cx.editor.layout.move_to_edge(focus, Side::Down);
+        move_to_edge(cx.editor, Side::Down);
     }
 );
 
@@ -127,8 +125,7 @@ command!(
     move_window_up,
     "Move the window to the top (<C-w>K)",
     |cx| {
-        let focus = cx.editor.focus;
-        cx.editor.layout.move_to_edge(focus, Side::Up);
+        move_to_edge(cx.editor, Side::Up);
     }
 );
 
@@ -136,8 +133,7 @@ command!(
     move_window_right,
     "Move the window to the far right (<C-w>L)",
     |cx| {
-        let focus = cx.editor.focus;
-        cx.editor.layout.move_to_edge(focus, Side::Right);
+        move_to_edge(cx.editor, Side::Right);
     }
 );
 
@@ -202,6 +198,12 @@ fn resize(editor: &mut Editor, dir: Dir, delta: i32) {
     editor.layout.resize(focus, dir, delta, area);
 }
 
+/// `<C-w>H J K L`.
+fn move_to_edge(editor: &mut Editor, side: Side) {
+    let focus = editor.focus;
+    editor.layout.move_to_edge(focus, side);
+}
+
 /// `<C-w>w` and `<C-w>W`: the next or previous window in layout order.
 fn cycle(editor: &mut Editor, steps: usize, forward: bool) {
     let order = editor.layout.views();
@@ -217,35 +219,18 @@ fn cycle(editor: &mut Editor, steps: usize, forward: bool) {
     editor.set_focus(order[next]);
 }
 
-/// `<C-w>h j k l`.
+/// `<C-w>h j k l`. If the window does not show its cursor, use the top left
+/// cell of the window.
 fn go(editor: &mut Editor, side: Side) {
-    let view = editor.current().0;
-    let cursor = cursor_cell(editor).unwrap_or((view.area.x, view.area.y));
+    editor.scroll_focused();
+    let (view, doc) = editor.current();
+    let cursor = view
+        .cursor_cell(doc, &editor.config.options, editor.inlay_hints_active())
+        .unwrap_or((view.area.x, view.area.y));
     if let Some(next) = editor
         .layout
         .neighbor(editor.views_area, editor.focus, side, cursor)
     {
         editor.set_focus(next);
     }
-}
-
-/// The screen cell of the focused cursor, from the last layout.
-fn cursor_cell(editor: &Editor) -> Option<(u16, u16)> {
-    let (view, doc) = editor.current();
-    let text = &doc.text;
-    let pos = view.cursors.primary().pos.min(text.len_chars());
-    let line = text.char_to_line(pos);
-    let row = u16::try_from(line.checked_sub(view.top_line)?).ok()?;
-    let gutter = crate::editor::view::View::gutter_width_for(doc, &editor.config.options);
-    let col = crate::core::width::display_col(
-        text,
-        line,
-        pos - text.line_to_char(line),
-        doc.effective_tab_width(&editor.config.options),
-    );
-    let x = u16::try_from(col.saturating_sub(view.left_col)).ok()?;
-    Some((
-        view.area.x.saturating_add(gutter).saturating_add(x),
-        view.area.y.saturating_add(row),
-    ))
 }

@@ -24,223 +24,127 @@ pub fn score(pattern: &str, candidate: &str) -> Option<(i32, Vec<usize>)> {
 
 /// Score a single whitespace-free term against `candidate`.
 fn score_term(term: &str, candidate: &str) -> Option<(i32, Vec<usize>)> {
-    if term.is_ascii() && candidate.is_ascii() {
-        return score_ascii(term.as_bytes(), candidate.as_bytes());
-    }
     let case_sensitive = term.chars().any(char::is_uppercase);
-    let pat: Vec<char> = term.chars().collect();
-    let cand: Vec<char> = candidate.chars().collect();
-    score_slice(&pat, &cand, case_sensitive)
-}
-
-/// Fast path for ASCII strings (nearly all file paths and symbol names).
-fn score_ascii(pat: &[u8], cand: &[u8]) -> Option<(i32, Vec<usize>)> {
-    let case_sensitive = pat.iter().any(u8::is_ascii_uppercase);
-    let (first, last) = ascii_window(pat, cand, case_sensitive)?;
-    let window = &cand[first..=last];
-    let pat_chars: Vec<char> = pat.iter().map(|&b| char::from(b)).collect();
-    let cand_chars: Vec<char> = window.iter().map(|&b| char::from(b)).collect();
-    let (mut s, mut idx) = dp_score(&pat_chars, &cand_chars, case_sensitive, first, cand)?;
-    for i in &mut idx {
-        *i += first;
-    }
-    s -= i32::try_from(cand.len() / 8).unwrap_or(0);
-    Some((s, idx))
-}
-
-/// Quick O(N) subsequence check for ASCII bytes; returns `(first_hit, last_hit)`.
-fn ascii_window(pat: &[u8], cand: &[u8], case_sensitive: bool) -> Option<(usize, usize)> {
-    let eq = |a: u8, b: u8| {
-        if case_sensitive {
-            a == b
-        } else {
-            a.eq_ignore_ascii_case(&b)
-        }
+    // Most candidates do not match. Find that out before any allocation, and
+    // on bytes if possible: nearly all paths and symbol names are ASCII.
+    let first = if term.is_ascii() && candidate.is_ascii() {
+        first_hit(term.bytes(), candidate.bytes(), |a, b| {
+            a == b || (!case_sensitive && a.eq_ignore_ascii_case(&b))
+        })?
+    } else {
+        first_hit(term.chars(), candidate.chars(), |a, b| {
+            char_eq(a, b, case_sensitive)
+        })?
     };
-    let mut pi = 0;
-    let mut first = 0;
-    for (ci, &cb) in cand.iter().enumerate() {
-        if eq(pat[pi], cb) {
-            if pi == 0 {
-                first = ci;
-            }
-            pi += 1;
-            if pi == pat.len() {
-                let mut rpi = pat.len();
-                for (rci, &rcb) in cand.iter().enumerate().rev() {
-                    if eq(pat[rpi - 1], rcb) {
-                        rpi -= 1;
-                        if rpi == 0 {
-                            return Some((first, cand.len() - 1));
-                        }
-                    }
-                    if rci == first {
-                        break;
-                    }
-                }
-                return Some((first, ci));
-            }
-        }
-    }
-    None
-}
-
-/// General Unicode path.
-fn score_slice(pat: &[char], cand: &[char], case_sensitive: bool) -> Option<(i32, Vec<usize>)> {
-    let mut pi = 0;
-    let mut first = 0;
-    for (ci, &c) in cand.iter().enumerate() {
-        if char_eq(pat[pi], c, case_sensitive) {
-            if pi == 0 {
-                first = ci;
-            }
-            pi += 1;
-            if pi == pat.len() {
-                break;
-            }
-        }
-    }
-    if pi < pat.len() {
-        return None;
-    }
-    let window = &cand[first..];
-    let (mut s, mut idx) = dp_score_chars(pat, window, case_sensitive, first, cand)?;
-    for i in &mut idx {
+    let pat: Vec<char> = term.chars().collect();
+    let window = Window::new(candidate, first, case_sensitive);
+    let (best, mut indices) = align(&pat, &window)?;
+    for i in &mut indices {
         *i += first;
     }
-    s -= i32::try_from(cand.len() / 8).unwrap_or(0);
-    Some((s, idx))
+    let len = first + window.chars.len();
+    Some((best - i32::try_from(len / 8).unwrap_or(0), indices))
 }
 
-/// DP matcher over an ASCII byte slice window.
-fn dp_score(
-    pat: &[char],
-    window: &[char],
-    case_sensitive: bool,
-    offset: usize,
-    full_bytes: &[u8],
-) -> Option<(i32, Vec<usize>)> {
-    let bonuses: Vec<i32> = (0..window.len())
-        .map(|i| {
-            let abs = offset + i;
-            let prev = abs.checked_sub(1).map(|p| char::from(full_bytes[p]));
-            position_bonus(prev, window[i])
-        })
-        .collect();
-    run_dp(pat, window, case_sensitive, &bonuses)
+/// The index in `cand` of the first char of `pat`, or `None` if `pat` is not
+/// a subsequence of `cand`.
+fn first_hit<T: Copy>(
+    mut pat: impl Iterator<Item = T>,
+    cand: impl Iterator<Item = T>,
+    eq: impl Fn(T, T) -> bool,
+) -> Option<usize> {
+    let mut cand = cand.enumerate();
+    let mut next_hit = |p| cand.find(|&(_, c)| eq(p, c));
+    let (first, _) = next_hit(pat.next()?)?;
+    pat.all(|p| next_hit(p).is_some()).then_some(first)
 }
 
-/// DP matcher over a char slice window.
-fn dp_score_chars(
-    pat: &[char],
-    window: &[char],
+/// The candidate from the first char that a match can use.
+struct Window {
+    chars: Vec<char>,
+    /// The boundary bonus of each char.
+    bonuses: Vec<i32>,
     case_sensitive: bool,
-    offset: usize,
-    full: &[char],
-) -> Option<(i32, Vec<usize>)> {
-    let bonuses: Vec<i32> = (0..window.len())
-        .map(|i| {
-            let abs = offset + i;
-            let prev = abs.checked_sub(1).map(|p| full[p]);
-            position_bonus(prev, window[i])
-        })
-        .collect();
-    run_dp(pat, window, case_sensitive, &bonuses)
 }
 
-const NEG_INF: i32 = i32::MIN / 4;
-
-/// Optimal subsequence alignment using boundary and consecutive bonuses.
-fn run_dp(
-    pat: &[char],
-    window: &[char],
-    case_sensitive: bool,
-    bonuses: &[i32],
-) -> Option<(i32, Vec<usize>)> {
-    let (m, n) = (pat.len(), window.len());
-    let mut score_row = vec![NEG_INF; n];
-    let mut prev_pos = vec![vec![0usize; n]; m];
-    for j in 0..n {
-        if char_eq(pat[0], window[j], case_sensitive) {
-            let exact = i32::from(pat[0] == window[j]);
-            score_row[j] = 16 + bonuses[j] + exact - i32::try_from(j).unwrap_or(0);
-        }
-    }
-    for i in 1..m {
-        score_row = dp_step(
-            pat[i],
-            window,
-            case_sensitive,
+impl Window {
+    fn new(candidate: &str, first: usize, case_sensitive: bool) -> Self {
+        let mut rest = candidate.chars();
+        let mut prev = first.checked_sub(1).and_then(|i| rest.nth(i));
+        // `collect` cannot know the size, and grows the vector many times.
+        let mut chars = Vec::with_capacity(rest.as_str().len());
+        chars.extend(rest);
+        let bonuses = chars
+            .iter()
+            .map(|&c| position_bonus(prev.replace(c), c))
+            .collect();
+        Self {
+            chars,
             bonuses,
-            &score_row,
-            &mut prev_pos[i],
-        );
+            case_sensitive,
+        }
     }
-    let (best_end, &best_score) = score_row.iter().enumerate().max_by_key(|&(_, s)| s)?;
-    if best_score <= NEG_INF / 2 {
-        return None;
+
+    /// The points for `target` on char `j`, or `None` if they are not equal.
+    fn points(&self, target: char, j: usize) -> Option<i32> {
+        let c = self.chars[j];
+        char_eq(target, c, self.case_sensitive)
+            .then(|| 16 + self.bonuses[j] + i32::from(target == c))
     }
-    Some((best_score, backtrack(&prev_pos, best_end)))
 }
 
-fn dp_step(
-    target: char,
-    window: &[char],
-    case_sensitive: bool,
-    bonuses: &[i32],
-    prev_row: &[i32],
-    prev_pos: &mut [usize],
-) -> Vec<i32> {
-    let mut next = vec![NEG_INF; window.len()];
-    let mut best_prev = NEG_INF;
-    let mut best_j = 0usize;
-    for j in 0..window.len() {
-        if j > 0 && prev_row[j - 1] > NEG_INF {
-            let gap = prev_row[j - 1] - 3;
-            if gap > best_prev {
-                best_prev = gap;
-                best_j = j - 1;
-            }
+/// The score of a place that no match can use.
+const NO_MATCH: i32 = i32::MIN / 4;
+
+/// The best way to put the chars of `pat` on the chars of `window`, in order:
+/// the score, and the index for each char of `pat`.
+///
+/// `row[j]` is the best score of the chars of `pat` so far, if the last one is
+/// on char `j`. `prev_pos[i][j]` tells where char `i - 1` is then.
+fn align(pat: &[char], window: &Window) -> Option<(i32, Vec<usize>)> {
+    let n = window.chars.len();
+    let mut prev_pos = vec![vec![0usize; n]; pat.len()];
+    let mut row: Vec<i32> = (0..n)
+        .map(|j| match window.points(pat[0], j) {
+            Some(points) => points - i32::try_from(j).unwrap_or(0),
+            None => NO_MATCH,
+        })
+        .collect();
+    for i in 1..pat.len() {
+        row = next_row(pat[i], window, &row, &mut prev_pos[i]);
+    }
+    let (end, &best) = row.iter().enumerate().max_by_key(|&(_, s)| s)?;
+    let mut indices = vec![end; pat.len()];
+    for i in (1..pat.len()).rev() {
+        indices[i - 1] = prev_pos[i][indices[i]];
+    }
+    Some((best, indices))
+}
+
+/// The row for the next char of the pattern, `target`. The char before it is
+/// on `j - 1`, or further back: a gap costs 3 points, and 1 more for each
+/// char.
+fn next_row(target: char, window: &Window, row: &[i32], prev_pos: &mut [usize]) -> Vec<i32> {
+    let mut next = vec![NO_MATCH; row.len()];
+    let (mut gapped, mut gapped_at) = (NO_MATCH, 0);
+    for j in 1..row.len() {
+        let adjacent = row[j - 1];
+        if adjacent - 3 > gapped {
+            (gapped, gapped_at) = (adjacent - 3, j - 1);
         }
-        if best_prev > NEG_INF {
-            best_prev -= 1;
-        }
-        if !char_eq(target, window[j], case_sensitive) {
+        if gapped == NO_MATCH {
             continue;
         }
-        let bonus = 16 + bonuses[j] + i32::from(target == window[j]);
-        let consec = if j > 0 && prev_row[j - 1] > NEG_INF {
-            prev_row[j - 1] + bonus
-        } else {
-            NEG_INF
-        };
-        let gapped = if best_prev > NEG_INF {
-            best_prev + bonus
-        } else {
-            NEG_INF
-        };
-        if consec >= gapped && consec > NEG_INF {
-            next[j] = consec;
-            prev_pos[j] = j - 1;
-        } else if gapped > NEG_INF {
-            next[j] = gapped;
-            prev_pos[j] = best_j;
+        gapped -= 1;
+        if let Some(points) = window.points(target, j) {
+            (next[j], prev_pos[j]) = if adjacent >= gapped {
+                (adjacent + points, j - 1)
+            } else {
+                (gapped + points, gapped_at)
+            };
         }
     }
     next
-}
-
-fn backtrack(prev_pos: &[Vec<usize>], best_end: usize) -> Vec<usize> {
-    let m = prev_pos.len();
-    let mut indices = vec![0usize; m];
-    let mut cur = best_end;
-    for i in (0..m).rev() {
-        indices[i] = cur;
-        if i > 0 {
-            cur = prev_pos[i][cur];
-        }
-    }
-    indices
 }
 
 /// Boundary bonus for `cur` preceded by `prev`.

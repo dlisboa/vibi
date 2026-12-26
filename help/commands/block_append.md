@@ -2,7 +2,7 @@
 
 `A`
 
-Append after the block on each line. Type the text on the first line; at
-`<Esc>` it goes on the other lines too.
+Append after the block on each line. The text appears on all lines while
+you type. A line that ends before the right edge gets the text at its end.
 
 See also: |v_I| |<C-v>|

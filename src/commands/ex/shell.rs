@@ -19,49 +19,29 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 use super::{ExArgs, ExCommand};
-use crate::core::changeset::ChangeSet;
-use crate::core::cursor::Cursor;
-use crate::core::position::{last_line, line_end_char};
+use ropey::Rope;
+
+use crate::commands::cursor_to_line;
+use crate::commands::edit::lines_below;
+use crate::core::changeset::Edit;
+use crate::core::position::{last_line, line_end_char, next_line_start};
 use crate::editor::{Editor, ExRequest, root};
 
 /// The commands of this module, in match order.
-pub static COMMANDS: [ExCommand; 4] = [
-    ExCommand {
-        name: "!",
-        abbrev: "!",
-        aliases: &["shell-command"],
-        doc: "Run a shell command; with a range, filter the lines through it",
-        bang: false,
-        takes_args: true,
-        run: bang,
-    },
-    ExCommand {
-        name: "read",
-        abbrev: "r",
-        aliases: &[],
-        doc: "Insert a file, or the output of !cmd, below the cursor line",
-        bang: false,
-        takes_args: true,
-        run: read,
-    },
-    ExCommand {
-        name: "sh",
-        abbrev: "sh",
-        aliases: &[],
-        doc: "Run a shell command; show its output in a popup",
-        bang: false,
-        takes_args: true,
-        run: sh,
-    },
-    ExCommand {
-        name: "suspend",
-        abbrev: "sus",
-        aliases: &["stop"],
-        doc: "Suspend vibi and return to the parent shell",
-        bang: false,
-        takes_args: false,
-        run: suspend,
-    },
+pub static COMMANDS: &[ExCommand] = &[
+    ExCommand::new("!", "!", bang)
+        .with_doc("Run a shell command; with a range, filter the lines through it")
+        .with_aliases(&["shell-command"])
+        .with_args(),
+    ExCommand::new("read", "r", read)
+        .with_doc("Insert a file, or the output of !cmd, below the cursor line")
+        .with_args(),
+    ExCommand::new("sh", "sh", sh)
+        .with_doc("Run a shell command; show its output in a popup")
+        .with_args(),
+    ExCommand::new("suspend", "sus", suspend)
+        .with_doc("Suspend vibi and return to the parent shell")
+        .with_aliases(&["stop"]),
 ];
 
 /// The output of a captured command.
@@ -71,9 +51,12 @@ struct Output {
     ok: bool,
 }
 
-/// The shell for commands.
-pub fn shell_program() -> String {
-    std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string())
+/// `$SHELL -c command`, or `/bin/zsh` if `SHELL` is not set.
+pub fn shell_command(command: &str) -> Command {
+    let program = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
+    let mut shell = Command::new(program);
+    shell.arg("-c").arg(command);
+    shell
 }
 
 /// The variables of a command: `{filename}` (the file name), `{filedir}`
@@ -152,9 +135,7 @@ pub fn expand(command: &str, editor: &Editor) -> Result<String, String> {
 
 /// Run `command` with `input` on stdin, and capture its output.
 fn capture(command: &str, input: Option<&str>) -> Result<Output, String> {
-    let mut child = Command::new(shell_program())
-        .arg("-c")
-        .arg(command)
+    let mut child = shell_command(command)
         .stdin(if input.is_some() {
             Stdio::piped()
         } else {
@@ -200,14 +181,9 @@ fn bang(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
 fn filter(editor: &mut Editor, first: usize, last: usize, command: &str) -> Result<(), String> {
     let text = &editor.current().1.text;
     let start = text.line_to_char(first);
-    let end = if last + 1 < text.len_lines() {
-        text.line_to_char(last + 1)
-    } else {
-        text.len_chars()
-    };
+    let end = next_line_start(text, last);
     let mut input = text.slice(start..end).to_string();
-    let had_newline = input.ends_with('\n');
-    if !had_newline {
+    if !input.ends_with('\n') {
         input.push('\n');
     }
     let out = capture(command, Some(&input))?;
@@ -219,17 +195,42 @@ fn filter(editor: &mut Editor, first: usize, last: usize, command: &str) -> Resu
         };
         return Err(format!("E485: {reason}"));
     }
-    let mut output = out.stdout;
-    if !had_newline && output.ends_with('\n') {
-        output.pop();
-    }
     let (view, doc) = editor.current_mut();
-    doc.apply(
-        ChangeSet::replace(doc.text.len_chars(), start..end, &output),
-        &mut view.cursors,
-    );
-    *view.cursors.primary_mut() = Cursor::at(crate::commands::first_non_blank_at(&doc.text, start));
+    let edits = filter_edits(&doc.text, first, last, &out.stdout);
+    doc.apply_edits(edits, &mut view.cursors);
+    cursor_to_line(view, &doc.text, first);
     Ok(())
+}
+
+/// The edits that replace lines `first..=last` with the lines of `output`.
+///
+/// Line N of the output replaces line N of the input, so that a mark stays
+/// on its line number, as in vi. The last pair also takes the lines that
+/// only the input has. The lines that only the output has go below it.
+fn filter_edits(text: &Rope, first: usize, last: usize, output: &str) -> Vec<Edit> {
+    if output.is_empty() {
+        return vec![Edit::delete(
+            text.line_to_char(first)..next_line_start(text, last),
+        )];
+    }
+    let new: Vec<&str> = output
+        .strip_suffix('\n')
+        .unwrap_or(output)
+        .split('\n')
+        .collect();
+    let last_pair = (first + new.len() - 1).min(last);
+    let (pairs, more) = new.split_at(last_pair - first + 1);
+    let mut edits: Vec<Edit> = (first..)
+        .zip(pairs)
+        .map(|(line, new)| {
+            let end = if line == last_pair { last } else { line };
+            Edit::replace(text.line_to_char(line)..line_end_char(text, end), *new)
+        })
+        .collect();
+    if !more.is_empty() {
+        edits.push(lines_below(text, last, &(more.join("\n") + "\n")).0);
+    }
+    edits
 }
 
 /// `:r file` or `:r !cmd`: insert below the range end (or the cursor line).
@@ -263,14 +264,10 @@ fn insert_below(editor: &mut Editor, line: usize, content: &str) {
     let (view, doc) = editor.current_mut();
     let text = &doc.text;
     let line = line.min(last_line(text));
-    let eol = line_end_char(text, line);
     let body = content.strip_suffix('\n').unwrap_or(content);
-    doc.apply(
-        ChangeSet::insert(text.len_chars(), eol, &format!("\n{body}")),
-        &mut view.cursors,
-    );
-    let pos = doc.text.line_to_char(line + 1);
-    *view.cursors.primary_mut() = Cursor::at(crate::commands::first_non_blank_at(&doc.text, pos));
+    let (edit, _) = lines_below(text, line, &format!("{body}\n"));
+    doc.apply_edits([edit], &mut view.cursors);
+    cursor_to_line(view, &doc.text, line + 1);
 }
 
 /// `:sh cmd`: run `cmd` in the background, and show its output in a popup.
@@ -284,10 +281,6 @@ fn sh(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
 }
 
 /// `:suspend` (`:sus`, `:stop`): suspend vibi and return to the parent shell.
-#[expect(
-    clippy::unnecessary_wraps,
-    reason = "every ex command has the ExFn signature"
-)]
 fn suspend(editor: &mut Editor, _args: &ExArgs) -> Result<(), String> {
     editor.ex_requests.push(ExRequest::Suspend);
     Ok(())

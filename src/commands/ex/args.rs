@@ -5,15 +5,9 @@ use super::{ExArgs, ExCommand};
 use crate::editor::Editor;
 
 /// The commands of this module, in match order.
-pub static COMMANDS: [ExCommand; 1] = [ExCommand {
-    name: "args",
-    abbrev: "ar",
-    aliases: &[],
-    doc: "Open files as buffers and show the first; alone, list them",
-    bang: false,
-    takes_args: true,
-    run: args,
-}];
+pub static COMMANDS: &[ExCommand] = &[ExCommand::new("args", "ar", args)
+    .with_doc("Open files as buffers and show the first; alone, list them")
+    .with_args()];
 
 /// `:args {file ...}` makes the files the argument list, opens each one as
 /// a buffer and shows the first in the window. The names are separated by

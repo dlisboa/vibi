@@ -28,11 +28,30 @@ fn tmp_copy(name: &str) -> PathBuf {
     path
 }
 
+/// The home directory of the vibi that these tests start: not the real one,
+/// where vibi keeps the recent files of the user.
+fn home() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/test-tmp/e2e/home")
+}
+
+/// Start vibi with `args` and the environment `env`, in `home()`. A `HOME`
+/// in `env` replaces that directory.
+fn spawn(args: &[&str], size: (u16, u16), env: &[(&str, &str)]) -> Pty {
+    spawn_program(binary(), args, size, env)
+}
+
+/// `spawn` for another program: a shell that starts vibi.
+fn spawn_program(program: &Path, args: &[&str], size: (u16, u16), env: &[(&str, &str)]) -> Pty {
+    let home = home();
+    let mut all = vec![("HOME", home.to_str().expect("utf-8 path"))];
+    all.extend(env);
+    Pty::spawn(program, args, size, &all).expect("spawn")
+}
+
 /// Start vibi on `file`, wait for the first frame, and return the pty and
 /// the screen.
 fn start(file: &Path, size: (u16, u16)) -> (Pty, Screen) {
-    let mut pty =
-        Pty::spawn(binary(), &[file.to_str().expect("utf-8 path")], size, &[]).expect("spawn vibi");
+    let mut pty = spawn(&[file.to_str().expect("utf-8 path")], size, &[]);
     let mut screen = Screen::new(size.0, size.1);
     screen.feed(
         &pty.read_until_quiet(Duration::from_millis(600))
@@ -87,7 +106,7 @@ fn big_o_shows_two_windows_side_by_side() {
     let b = a.with_file_name("other.txt");
     fs::write(&b, "other file\n").expect("write");
     let args = ["-O", a.to_str().expect("utf-8"), b.to_str().expect("utf-8")];
-    let mut pty = Pty::spawn(binary(), &args, (60, 8), &[]).expect("spawn vibi");
+    let mut pty = spawn(&args, (60, 8), &[]);
     let mut screen = Screen::new(60, 8);
     screen.feed(
         &pty.read_until_quiet(Duration::from_millis(600))
@@ -146,13 +165,8 @@ fn resize_redraws() {
 #[test]
 fn panic_restores_terminal() {
     let path = tmp_copy("panic");
-    let mut pty = Pty::spawn(
-        binary(),
-        &[path.to_str().expect("utf-8")],
-        (40, 8),
-        &[("VIBI_DEBUG_PANIC", "1")],
-    )
-    .expect("spawn");
+    let args = [path.to_str().expect("utf-8")];
+    let mut pty = spawn(&args, (40, 8), &[("VIBI_DEBUG_PANIC", "1")]);
     let out = pty
         .read_until_quiet(Duration::from_millis(800))
         .expect("read");
@@ -173,6 +187,107 @@ fn panic_restores_terminal() {
         text[..message_at].contains("\x1b[?25h"),
         "the cursor is shown"
     );
+}
+
+/// The recovery files under the home directory `home`.
+fn recovery_files(home: &Path) -> Vec<PathBuf> {
+    fs::read_dir(home.join("Library/Application Support/vibi/recovery"))
+        .into_iter()
+        .flatten()
+        .map(|entry| entry.expect("entry").path())
+        .collect()
+}
+
+#[test]
+fn panic_saves_unsaved_text_and_recover_loads_it() {
+    let path = tmp_copy("panic_recover");
+    let home = path.with_file_name("home");
+    let home_arg = home.to_str().expect("utf-8");
+    let before = fs::read_to_string(&path).expect("read");
+    let args = [path.to_str().expect("utf-8")];
+
+    let env = [("VIBI_DEBUG_PANIC", "<C-y>"), ("HOME", home_arg)];
+    let mut pty = spawn(&args, (90, 10), &env);
+    pty.read_until_quiet(Duration::from_millis(600))
+        .expect("read");
+    pty.write_keys("iunsaved <C-y>").expect("keys");
+    let out = pty.read_until_quiet(QUIET).expect("read");
+    assert!(!pty.wait(Duration::from_secs(2)).expect("wait").success());
+    let out = String::from_utf8_lossy(&out);
+    let restore_at = out.rfind("\x1b[?1049l").expect("leaves the screen");
+    let report_at = out.rfind(":recover").expect("the report names :recover");
+    assert!(restore_at < report_at, "the report is on the shell screen");
+    assert!(out[restore_at..].contains("hello.txt"), "{out}");
+    assert_eq!(fs::read_to_string(&path).expect("read"), before);
+    assert_eq!(recovery_files(&home).len(), 1);
+
+    let mut pty = spawn(&args, (90, 10), &[("HOME", home_arg)]);
+    pty.read_until_quiet(Duration::from_millis(600))
+        .expect("read");
+    pty.write_keys(":recover<CR>:wq<CR>").expect("keys");
+    pty.read_until_quiet(QUIET).expect("read");
+    assert!(pty.wait(Duration::from_secs(2)).expect("wait").success());
+    assert_eq!(
+        fs::read_to_string(&path).expect("read"),
+        format!("unsaved {before}")
+    );
+    assert_eq!(recovery_files(&home).len(), 0);
+}
+
+/// The saved list of recent files under the home directory `home`.
+fn recent_list(home: &Path) -> PathBuf {
+    home.join("Library/Application Support/vibi/recent")
+}
+
+#[test]
+fn the_recent_files_stay_after_a_restart() {
+    let path = tmp_copy("recent");
+    let home = path.with_file_name("home");
+    let env = [("HOME", home.to_str().expect("utf-8"))];
+    let mut pty = spawn(&[path.to_str().expect("utf-8")], (60, 12), &env);
+    pty.read_until_quiet(Duration::from_millis(600))
+        .expect("read");
+    pty.write_keys(":q<CR>").expect("keys");
+    assert!(pty.wait(Duration::from_secs(2)).expect("wait").success());
+    let saved = fs::read_to_string(recent_list(&home)).expect("the list is saved");
+    assert_eq!(saved, format!("{}\n", path.display()));
+
+    let mut pty = spawn(&[], (60, 12), &env);
+    pty.read_until_quiet(Duration::from_millis(600))
+        .expect("read");
+    pty.write_keys("<Space>o<CR>").expect("keys");
+    pty.read_until_quiet(QUIET).expect("read");
+    pty.write_keys(":s/hello/again/<CR>:wq<CR>").expect("keys");
+    pty.read_until_quiet(QUIET).expect("read");
+    assert!(pty.wait(Duration::from_secs(2)).expect("wait").success());
+    let text = fs::read_to_string(&path).expect("read");
+    assert!(text.starts_with("again from vibi"), "{text}");
+}
+
+#[test]
+fn headless_does_not_read_or_write_the_recent_files() {
+    let path = tmp_copy("recent_headless");
+    let home = path.with_file_name("home");
+    let run = |keys: &str| {
+        let out = std::process::Command::new(binary())
+            .env("HOME", &home)
+            .args(["--headless", "--keys", keys, "--print-screen"])
+            .arg(&path)
+            .output()
+            .expect("run headless");
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    run("");
+    assert!(!recent_list(&home).exists(), "headless saved the list");
+    let list = recent_list(&home);
+    fs::create_dir_all(list.parent().expect("dir")).expect("create dir");
+    let other = path.with_file_name("other.txt");
+    fs::write(&other, "x\n").expect("write");
+    let saved = format!("{}\n", other.display());
+    fs::write(&list, &saved).expect("write");
+    let screen = run("<Space>o");
+    assert!(!screen.contains("other.txt"), "{screen}");
+    assert_eq!(fs::read_to_string(&list).expect("read"), saved);
 }
 
 #[test]
@@ -256,7 +371,7 @@ fn startuptime_writes_the_log_at_the_first_frame_and_at_exit() {
         log.to_str().expect("utf-8 path"),
         path.to_str().expect("utf-8 path"),
     ];
-    let mut pty = Pty::spawn(binary(), &args, size, &[]).expect("spawn vibi");
+    let mut pty = spawn(&args, size, &[]);
     pty.read_until_quiet(Duration::from_millis(600))
         .expect("read");
     let first = fs::read_to_string(&log).expect("log after the first frame");
@@ -281,7 +396,7 @@ fn startuptime_shows_the_language_server_starting_after_the_first_frame() {
         log.to_str().expect("utf-8 path"),
         path.to_str().expect("utf-8 path"),
     ];
-    let mut pty = Pty::spawn(binary(), &args, (40, 8), &[]).expect("spawn vibi");
+    let mut pty = spawn(&args, (40, 8), &[]);
     pty.read_until_quiet(Duration::from_millis(600))
         .expect("read");
     pty.write_keys(":q<CR>").expect("keys");
@@ -318,8 +433,7 @@ fn widen_keys_arrive_in_every_encoding() {
 #[test]
 fn ctrl_z_and_stop_suspend_to_shell_and_resume_with_resize() {
     let path = tmp_copy("suspend");
-    let mut pty =
-        Pty::spawn(Path::new("/bin/zsh"), &["-f", "-i", "-m"], (40, 8), &[]).expect("spawn zsh");
+    let mut pty = spawn_program(Path::new("/bin/zsh"), &["-f", "-i", "-m"], (40, 8), &[]);
     pty.read_until_quiet(QUIET).expect("read prompt");
 
     let launch = format!(

@@ -363,6 +363,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "tree-sitter-sqlite3"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "99626b12447a987a58ee138bd45e28103e21befe6424a6db68055dea0d41d310"
+dependencies = [
+ "cc",
+ "tree-sitter-language",
+]
+
+[[package]]
 name = "tree-sitter-toml-ng"
 version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -412,7 +422,7 @@ checksum = "ca718471876992059f251e33aafc334346ada08042b7661dd1fe313a9bced557"
 
 [[package]]
 name = "vibi"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "regex",
  "ropey",
@@ -431,6 +441,7 @@ dependencies = [
  "tree-sitter-python",
  "tree-sitter-ruby",
  "tree-sitter-rust",
+ "tree-sitter-sqlite3",
  "tree-sitter-toml-ng",
  "tree-sitter-typescript",
  "tree-sitter-yaml",

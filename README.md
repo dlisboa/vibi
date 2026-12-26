@@ -53,7 +53,7 @@ popup, multiple cursors, syntax-aware selection widening, and a good-looking def
 | **vi, for real** | Operators and motions, text objects, visual modes (`v`, `V`, `<C-v>`), registers, macros, dot repeat, marks, the jump list. |
 | **Windows** | `:sp`, `:vsp`, `<C-w>`, or `<Space>w`: several views of one buffer. |
 | **LSP built in** | Definition, references, hover, rename, code actions, completion, diagnostics, formatting. It starts the server if it is on your `PATH` (`rust-analyzer`, `gopls`, `typescript-language-server`, `pyright`, `clangd`, `ruby-lsp` and more). `vibi --health` lists them. |
-| **Syntax colors** | tree-sitter for Rust, TOML, Markdown, JSON, Python, JavaScript, TypeScript, Go, Bash, Fish, C, Lua, HTML, CSS, YAML, Ruby and Dockerfile. |
+| **Syntax colors** | tree-sitter for Rust, TOML, Markdown, JSON, Python, JavaScript, TypeScript, Go, Bash, Fish, C, Lua, HTML, CSS, YAML, Ruby, SQL and Dockerfile. Languages inside others too: CSS and JavaScript in HTML, fences in Markdown, SQL in Go strings. |
 | **Surround** | `ys`, `ds`, `cs` and visual `S`, without a plugin. |
 | **Multiple cursors** | `<C-n>` picks the next match, `<A-n>` picks them all, `<A-j>` adds a cursor below. |
 | **Widen the selection** | `<C-9>` (or `<A-o>`) grows the selection by syntax node, `<C-0>` (or `<A-i>`) shrinks it. |
@@ -123,7 +123,7 @@ cargo xtask check   # format check, clippy -D warnings, all tests, docs up to da
 
 ## Status
 
-**v1.0.0.** The full vi command set, ex commands and windows, surround, multiple cursors, the LSP
+**v1.1.0.** The full vi command set, ex commands and windows, surround, multiple cursors, the LSP
 client, tree-sitter highlighting, pickers, themes and the which-key popup are in. Known limits
 are in [docs/known-issues.md](docs/known-issues.md), and the numbers are in
 [docs/benchmarks.md](docs/benchmarks.md).

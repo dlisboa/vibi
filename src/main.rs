@@ -18,8 +18,10 @@
 //!
 //! `--headless` runs without a terminal and exits with status 1 if the
 //! final message is an error. Use it for quick checks by hand or by a
-//! script. `VIBI_DEBUG_PANIC=1` makes the terminal mode panic after the
-//! first frame, for the panic test.
+//! script. It has no crash recovery and does not use the saved list of
+//! recent files. `VIBI_DEBUG_PANIC=1` makes the terminal mode panic after the
+//! first frame, and `VIBI_DEBUG_PANIC='<C-y>'` when that key arrives, for
+//! the panic tests.
 //!
 //! The files become the argument list (`:args`). `Editor::open_args`
 //! opens them and makes the windows of `-O` and `-o`.
@@ -113,12 +115,10 @@ fn parse_files(args: &[String]) -> Result<Files, String> {
     Ok(files)
 }
 
-/// An editor with `files` open. An open error goes to the message line;
+/// Open `files` in `editor`. An open error goes to the message line;
 /// the other files open all the same. Without files, show the start
 /// screen.
-fn editor_with(files: &Files) -> Editor {
-    let mut editor = Editor::new(Config::load());
-    editor.recent_files = vibi::editor::recent::load();
+fn open_files(mut editor: Editor, files: &Files) -> Editor {
     if files.paths.is_empty() {
         editor.show_start_screen = true;
         return editor;
@@ -132,7 +132,11 @@ fn editor_with(files: &Files) -> Editor {
 
 /// Start the editor in the terminal.
 fn edit(files: &Files) -> Result<(), String> {
-    vibi::app::run_in_terminal(editor_with(files)).map_err(|e| e.to_string())
+    let mut editor = Editor::new(Config::load());
+    editor.recovery_dir = vibi::editor::recovery::default_dir();
+    editor.use_recent_store(vibi::editor::recent::default_store());
+    editor.registers.system_clipboard = true;
+    vibi::app::run_in_terminal(open_files(editor, files)).map_err(|e| e.to_string())
 }
 
 /// `vibi --health`: print the language servers, configured formatters and
@@ -171,7 +175,7 @@ struct Headless {
 /// `vibi --headless`. Return `Ok(false)` if the final message is an error.
 fn headless(args: &[String]) -> Result<bool, String> {
     let opts = parse_headless(args)?;
-    let editor = editor_with(&opts.files);
+    let editor = open_files(Editor::new(Config::load()), &opts.files);
     let app = vibi::app::run_headless(editor, opts.size.unwrap_or((80, 24)), &opts.keys)?;
     if opts.print_screen {
         println!("{}", app.backend().screen.to_text());

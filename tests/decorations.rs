@@ -11,6 +11,7 @@ fn p3_statusline_normal_snapshot() {
     {
         let doc = h.app.editor.current_mut().1;
         doc.path = Some("src/main.rs".into());
+        doc.set_language(Some("rust"));
         doc.git_branch = Some("main".to_string());
         doc.diagnostics.push(Diagnostic {
             range: (0, 2),
@@ -158,4 +159,23 @@ fn relative_numbers_whitespace_colorcolumn_and_diff_gutter() {
     assert_eq!(diff.get(&1), Some(&DiffKind::Added));
     assert_eq!(diff.get(&6), Some(&DiffKind::Changed));
     assert_eq!(diff.get(&10), Some(&DiffKind::Deleted));
+}
+
+#[test]
+fn a_cursor_after_a_full_wrapped_row_stays_on_the_screen() {
+    // The gutter has 4 cells, so 10 chars fill a row.
+    let mut h = Harness::with_size("|0123456789\nabc\n", 14, 6);
+    let mut cursor_after = |keys: &str| {
+        h.keys(keys);
+        h.app.backend().cursor.pos
+    };
+    let on_last_char = Some((13, 0));
+    assert_eq!(cursor_after(":set wrap<CR>$"), on_last_char);
+    assert_eq!(cursor_after("a"), on_last_char, "there is no cell after it");
+    assert_eq!(
+        cursor_after("x"),
+        Some((5, 1)),
+        "after `x`, on the next row"
+    );
+    assert_eq!(cursor_after("<Esc>j$"), Some((6, 2)));
 }

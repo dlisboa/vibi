@@ -19,6 +19,8 @@ good (|config|).
 |'autopairs'|       `ap`   insert closing brackets and quotes
 |'autoformat'|      `af`   format the buffer before saving
 |'mouse'|           `mouse` click, drag and wheel
+|'filetype'|        `ft`   the language of the buffer (buffer-local)
 |'editorconfig'|    `ec`   load and apply .editorconfig files
+|'inlayhints'|      `ih`   show LSP inlay hints inline
 
 `:set` alone lists the on/off options and whether each is on or off.

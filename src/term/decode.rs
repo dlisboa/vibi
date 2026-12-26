@@ -92,7 +92,7 @@ impl Decoder {
             return Vec::new();
         }
         self.buf.remove(0);
-        let mut out = vec![DecodedInput::Key(KeyEvent::new(KeyCode::Esc, Mods::NONE))];
+        let mut out = vec![key(KeyCode::Esc, Mods::NONE)];
         out.extend(self.drain());
         out
     }
@@ -207,10 +207,7 @@ fn parse_escape(buf: &[u8]) -> Parse {
         Some(b'[') => parse_csi(buf),
         Some(b']') => parse_osc(buf),
         Some(b'O') => parse_ss3(buf),
-        Some(0x1b) => Parse::Got(
-            1,
-            DecodedInput::Key(KeyEvent::new(KeyCode::Esc, Mods::NONE)),
-        ),
+        Some(0x1b) => Parse::Got(1, key(KeyCode::Esc, Mods::NONE)),
         Some(_) => match parse_plain(&buf[1..]) {
             Parse::Got(n, DecodedInput::Key(k)) => {
                 Parse::Got(n + 1, key(k.code, k.mods | Mods::ALT))
@@ -255,10 +252,7 @@ fn parse_ss3(buf: &[u8]) -> Parse {
     let Some(&b) = buf.get(2) else {
         return Parse::Incomplete;
     };
-    match final_key(b) {
-        Some(code) => Parse::Got(3, key(code, Mods::NONE)),
-        None => Parse::Skip(3),
-    }
+    key_or_skip(3, final_key(b), Mods::NONE)
 }
 
 /// `ESC [ params final`. See `docs/terminal.md` for the sequences.
@@ -275,28 +269,30 @@ fn parse_csi(buf: &[u8]) -> Parse {
             Parse::Incomplete
         };
     };
+    let n = fin + 1;
     if buf[fin] == b'n' && buf[2..fin].starts_with(b"?997;") {
-        return Parse::Got(fin + 1, DecodedInput::SchemeChanged);
+        return Parse::Got(n, DecodedInput::SchemeChanged);
     }
     if buf[2] == b'<' && matches!(buf[fin], b'M' | b'm') {
-        return parse_mouse(&buf[3..fin], buf[fin], fin + 1);
+        return parse_mouse(&buf[3..fin], buf[fin], n);
     }
     let params = csi_params(&buf[2..fin]);
     let mods = Mods::from_xterm_param(params.get(1).copied().unwrap_or(1));
-    let n = fin + 1;
     match (buf[fin], params.first().copied()) {
         (b'~', Some(200)) => Parse::PasteStart(n),
-        (b'~', Some(p)) => {
-            tilde_key(p).map_or(Parse::Skip(n), |code| Parse::Got(n, key(code, mods)))
-        }
-        (b'u', Some(p)) => {
-            kitty_key(p).map_or(Parse::Skip(n), |code| Parse::Got(n, key(code, mods)))
-        }
+        (b'~', Some(p)) => key_or_skip(n, tilde_key(p), mods),
+        (b'u', Some(p)) => key_or_skip(n, kitty_key(p), mods),
         (b'I', None) => Parse::Got(n, DecodedInput::FocusGained),
         (b'O', None) => Parse::Got(n, DecodedInput::FocusLost),
         (b'Z', _) => Parse::Got(n, key(KeyCode::BackTab, Mods::NONE)),
-        (b, _) => final_key(b).map_or(Parse::Skip(n), |code| Parse::Got(n, key(code, mods))),
+        (b, _) => key_or_skip(n, final_key(b), mods),
     }
+}
+
+/// The key of a sequence of `n` bytes. A sequence with no known key is
+/// skipped.
+fn key_or_skip(n: usize, code: Option<KeyCode>, mods: Mods) -> Parse {
+    code.map_or(Parse::Skip(n), |code| Parse::Got(n, key(code, mods)))
 }
 
 /// The numeric parameters of a CSI sequence. Kitty sub-parameters after

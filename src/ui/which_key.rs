@@ -30,20 +30,15 @@ pub struct WhichKey {
 }
 
 impl WhichKey {
+    /// The width of the key part of each entry.
+    fn key_width(&self) -> usize {
+        longest(self.entries.iter().map(|(key, _)| key))
+    }
+
     /// The column width, the number of columns and rows for a screen.
     fn grid(&self, screen: Rect) -> (usize, usize, usize) {
-        let key_w = self
-            .entries
-            .iter()
-            .map(|(k, _)| k.chars().count())
-            .max()
-            .unwrap_or(1);
-        let doc_w = self
-            .entries
-            .iter()
-            .map(|(_, d)| d.chars().count())
-            .max()
-            .unwrap_or(1);
+        let key_w = self.key_width();
+        let doc_w = longest(self.entries.iter().map(|(_, doc)| doc));
         let usable_w = usize::from(screen.w.saturating_sub(4)).max(1);
         let max_rows = usize::from(screen.h.saturating_sub(4)).max(1);
         let needed_cols = self.entries.len().div_ceil(max_rows).max(1);
@@ -60,6 +55,11 @@ impl WhichKey {
     }
 }
 
+/// The length of the longest text in chars. 1 if there are no texts.
+fn longest<'a>(texts: impl Iterator<Item = &'a String>) -> usize {
+    texts.map(|t| t.chars().count()).max().unwrap_or(1)
+}
+
 impl Component for WhichKey {
     fn render(&self, screen: Rect, surface: &mut Surface, editor: &Editor) {
         let theme = &editor.config.theme;
@@ -69,16 +69,16 @@ impl Component for WhichKey {
         let h = u16::try_from(rows + 2).unwrap_or(screen.h);
         let rect = place(Anchor::BottomRight, w, h, screen);
         let inner = draw_box(surface, rect, &self.title, theme.popup_border, theme.popup);
-        let key_w = self
-            .entries
-            .iter()
-            .map(|(k, _)| k.chars().count())
-            .max()
-            .unwrap_or(1);
+        let key_w = self.key_width();
         for (i, (key, doc)) in self.entries.iter().enumerate().take(cols * rows) {
             let (col, row) = (i / rows, i % rows);
             let x = inner.x + u16::try_from(col * (col_w + 2) + 1).unwrap_or(0);
             let y = inner.y + u16::try_from(row).unwrap_or(0);
+            // On a low screen, the box can have fewer rows than `grid` asks
+            // for, or only its border.
+            if y >= inner.bottom() {
+                continue;
+            }
             let end = x
                 .saturating_add(u16::try_from(col_w).unwrap_or(0))
                 .min(inner.right());

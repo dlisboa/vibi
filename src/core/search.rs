@@ -9,8 +9,12 @@
 //! around the end of the text if `wrap` is true. The result tells the
 //! caller if it wrapped, for the "search hit BOTTOM" message.
 
+use std::ops::Range;
+
 use regex::Regex;
 use ropey::Rope;
+
+use super::position::line_text;
 
 /// A compiled search pattern.
 #[derive(Debug, Clone)]
@@ -42,6 +46,24 @@ impl Pattern {
             .map_err(|_| format!("E383: Invalid search string: {source}"))
     }
 
+    /// A case-sensitive pattern for `text` itself: no char of it is special.
+    ///
+    /// # Errors
+    ///
+    /// Returns `E383` if `text` is too long for a regex.
+    pub fn literal(text: &str) -> Result<Pattern, String> {
+        Pattern::new(&format!("{}\\C", regex::escape(text)))
+    }
+
+    /// The same as `literal`, but `word` matches only as a whole word.
+    ///
+    /// # Errors
+    ///
+    /// Returns `E383` if `word` is too long for a regex.
+    pub fn whole_word(word: &str) -> Result<Pattern, String> {
+        Pattern::new(&format!("\\<{}\\>\\C", regex::escape(word)))
+    }
+
     /// The pattern as the user typed it.
     pub fn source(&self) -> &str {
         &self.source
@@ -60,17 +82,18 @@ fn strip_case_flags(source: &str) -> (String, Option<bool>) {
     let mut forced = None;
     let mut chars = source.chars();
     while let Some(c) = chars.next() {
-        match (c, c == '\\') {
-            ('\\', true) => match chars.next() {
-                Some('c') => forced = Some(true),
-                Some('C') => forced = Some(false),
-                Some(next) => {
-                    out.push('\\');
-                    out.push(next);
-                }
-                None => out.push('\\'),
-            },
-            (c, _) => out.push(c),
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('c') => forced = Some(true),
+            Some('C') => forced = Some(false),
+            Some(next) => {
+                out.push('\\');
+                out.push(next);
+            }
+            None => out.push('\\'),
         }
     }
     (out, forced)
@@ -129,12 +152,11 @@ pub fn matches_in_line(text: &Rope, line: usize, pattern: &Pattern) -> Vec<(usiz
         return Vec::new();
     }
     let line_start = text.line_to_char(line);
-    let content = text.line(line).to_string();
-    let content = content.strip_suffix('\n').unwrap_or(&content);
+    let content = line_text(text, line);
     let char_index = |byte: usize| line_start + content[..byte].chars().count();
     pattern
         .regex
-        .find_iter(content)
+        .find_iter(&content)
         .map(|m| (char_index(m.start()), char_index(m.end())))
         .collect()
 }
@@ -150,57 +172,56 @@ pub fn find(
 ) -> Option<Match> {
     let from = from.min(text.len_chars());
     let here = text.char_to_line(from);
-    let lines = text.len_lines();
-    if forward {
-        let ahead = (here..lines).find_map(|l| first_where(text, l, pattern, |s| s > from));
-        let around = || (0..=here).find_map(|l| first_where(text, l, pattern, |s| s <= from));
-        ahead
-            .map(|m| hit(m, false))
-            .or_else(|| wrap.then(around).flatten().map(|m| hit(m, true)))
+    // The line `here` is in both parts: `from` divides it.
+    let before = 0..here + 1;
+    let after = here..text.len_lines();
+    let hit = |wrapped| {
+        move |(start, end)| Match {
+            start,
+            end,
+            wrapped,
+        }
+    };
+    let near = if forward {
+        first_match(text, pattern, after.clone(), |start| start > from)
     } else {
-        let behind = (0..=here)
-            .rev()
-            .find_map(|l| last_where(text, l, pattern, |s| s < from));
-        let around = || {
-            (here..lines)
-                .rev()
-                .find_map(|l| last_where(text, l, pattern, |s| s >= from))
-        };
-        behind
-            .map(|m| hit(m, false))
-            .or_else(|| wrap.then(around).flatten().map(|m| hit(m, true)))
+        last_match(text, pattern, before.clone(), |start| start < from)
+    };
+    if near.is_some() || !wrap {
+        return near.map(hit(false));
     }
+    let around = if forward {
+        first_match(text, pattern, before, |start| start <= from)
+    } else {
+        last_match(text, pattern, after, |start| start >= from)
+    };
+    around.map(hit(true))
 }
 
-fn first_where(
+/// The first match in `lines` with a start that `accepts` is true for.
+fn first_match(
     text: &Rope,
-    line: usize,
     pattern: &Pattern,
-    ok: impl Fn(usize) -> bool,
+    mut lines: Range<usize>,
+    accepts: impl Fn(usize) -> bool,
 ) -> Option<(usize, usize)> {
-    matches_in_line(text, line, pattern)
-        .into_iter()
-        .find(|&(s, _)| ok(s))
+    lines.find_map(|line| {
+        let mut matches = matches_in_line(text, line, pattern).into_iter();
+        matches.find(|&(start, _)| accepts(start))
+    })
 }
 
-fn last_where(
+/// The last match in `lines` with a start that `accepts` is true for.
+fn last_match(
     text: &Rope,
-    line: usize,
     pattern: &Pattern,
-    ok: impl Fn(usize) -> bool,
+    lines: Range<usize>,
+    accepts: impl Fn(usize) -> bool,
 ) -> Option<(usize, usize)> {
-    matches_in_line(text, line, pattern)
-        .into_iter()
-        .rev()
-        .find(|&(s, _)| ok(s))
-}
-
-fn hit((start, end): (usize, usize), wrapped: bool) -> Match {
-    Match {
-        start,
-        end,
-        wrapped,
-    }
+    lines.rev().find_map(|line| {
+        let mut matches = matches_in_line(text, line, pattern).into_iter();
+        matches.rfind(|&(start, _)| accepts(start))
+    })
 }
 
 #[cfg(test)]
@@ -209,6 +230,21 @@ mod tests {
 
     fn p(s: &str) -> Pattern {
         Pattern::new(s).expect("valid pattern")
+    }
+
+    #[test]
+    fn a_literal_pattern_has_no_special_chars() {
+        let text = Rope::from_str(r"a.b\c A.B\C axb");
+        let literal = Pattern::literal(r"a.b\c").expect("valid pattern");
+        assert_eq!(matches_in_line(&text, 0, &literal), vec![(0, 5)]);
+    }
+
+    #[test]
+    fn a_whole_word_pattern_matches_no_part_of_a_word() {
+        let text = Rope::from_str("foo food Foo foo");
+        let word = Pattern::whole_word("foo").expect("valid pattern");
+        assert_eq!(word.source(), r"\<foo\>\C", "what * puts in the / register");
+        assert_eq!(matches_in_line(&text, 0, &word), vec![(0, 3), (13, 16)]);
     }
 
     #[test]

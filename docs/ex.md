@@ -154,7 +154,9 @@ current file, in single quotes, and `\%` is a literal `%`. `{filepath}` is the s
 `src/commands/ex/shell.rs` does this for `:!`, `:r !` and `:sh`, before the shell runs. A `{` that
 does not start one of these names stays (`{a,b}`, `${HOME}`), and `\{` is a literal `{`. With no
 file, `%` is empty and a named variable gives `E499`. A filter that exits with an error does
-not change the buffer; its stderr is the message (`E485`). A filter is one undo step.
+not change the buffer; its stderr is the message (`E485`). A filter is one undo step. Line N of the
+output replaces line N of the input (`filter_edits`), so a mark stays on its line number. The
+output always ends with a line break, also if `cmd` does not print one.
 
 `:!cmd` needs the terminal. The backend decides (`Backend::interactive`):
 
@@ -186,7 +188,8 @@ The popup is modal, like `less`: it follows the end of the output, `j` `k` `<C-d
 scroll, and `<Esc>` `q` `<CR>` `<C-c>` close it. Closing drops the `Job`, which kills the shell.
 A grandchild process that the shell started can survive the kill; vibi does not use process groups.
 `Options::shell_popup` puts the popup in the middle (`Center`) or above the command line
-(`AboveCmdline`, full width, at most a third of the screen high).
+(`AboveCmdline`, full width, at most a third of the screen high). On a screen of 3 rows, the popup is
+only a border with its title: there is no row for the output.
 
 ## `:set`
 
@@ -206,6 +209,45 @@ The same list, with the defaults, is in [reference/ex-commands.md](reference/ex-
 
 Several words can follow one `:set`. An unknown name gives `E518`; a bad number gives `E521`.
 
+`ft` and `filetype` are not in `OPTION_SPECS`. The table holds the global `Options`, and the
+filetype belongs to the buffer. `set` gives each word to `filetype::set_word` first:
+
+| Form | Action |
+|---|---|
+| `:set ft`, `:set ft?` | show `filetype=yaml` (`filetype=` for none) |
+| `:set ft=yaml`, `:set filetype=yaml` | the same as `:filetype yaml` |
+| `:set ft=` | `E474: Invalid argument: ft=` |
+
+The `:set` listing does not show the filetype.
+
+## `:filetype`
+
+Code: `src/commands/ex/filetype.rs` (the command), `src/editor/filetype.rs` (`Editor::set_filetype`,
+`Editor::detect_filetype`, `Editor::filetype_text`). Decision: ADR
+[0014](adr/0014-filetype-override.md). Abbreviation `:filet`, alias `:ft`.
+
+| Form | Action |
+|---|---|
+| `:filetype` | show `filetype=yaml` |
+| `:filetype yaml` | set the language of the buffer to `yaml` |
+| `:filetype detect` | remove the override: detect the language again with the rules of `Config::filetypes` |
+
+- `language::known_id` checks the id. An unknown id gives
+  `E474: Unknown filetype: x (known: c, cpp, css, …)`. `<Tab>` completes `detect` and the known ids.
+- `Document::set_language` stores the id and parses the text again. If the text is over
+  `syntax::MAX_BYTES`, the message ends with `(too large for syntax colors)`, as the open message
+  does. The id is stored all the same: the statusline and the LSP use it.
+- A change of language runs `Editor::language_changed`. It clears `View::widen` in each view of
+  the buffer, and on a buffer with a path it pushes `ExRequest::Lsp(LspAction::Reattach)`. `:e`
+  with a new detected language and a save that gives the buffer its first path run it too.
+- The override is per buffer: it is a field of one `Document`. Other buffers, open or opened
+  later, keep their detected language.
+- The indent defaults of the new language (`language_indent`) apply at once, unless the buffer has
+  a detected indent, a `:set` value or an `.editorconfig` value.
+- The override is not saved. It stays through edits, undo and `:w`. `:e` loads the file again and
+  detects the language again, so it removes the override. `:filetype detect` on a buffer with no
+  path gives no language.
+
 ## History and completion
 
 Code: `src/commands/cmdline.rs`.
@@ -221,9 +263,11 @@ Code: `src/commands/cmdline.rs`.
 | Word | Matches |
 |---|---|
 | the first word | command names and readable aliases (`:vert<Tab>` → `vertical-split`) |
-| after `:e`, `:w`, `:sp`, `:vs`, `:r`, `:cd` | files and directories (`~` is the home directory; directories end with `/`) |
+| after `:e`, `:w`, `:sp`, `:vs`, `:r`, `:cd`, `:args` | files and directories (`~` is the home directory; directories end with `/`) |
 | after `:b`, `:bd` | the paths of open buffers |
 | after `:set` | option names |
+| after `:help` | help tags |
+| after `:filetype` | filetypes |
 
 ### The completion grid
 
@@ -251,8 +295,8 @@ Code: `src/commands/cmdline.rs`.
   wrap). `<Right>` and `<Left>` go to the column on the right or on the left, in the same row (in
   the last column, to its last cell). Any other key closes the grid. Without a grid, `<Up>` and
   `<Down>` are the history again.
-- **Title.** `commands`, `files`, `buffers`, `help tags` or `options`, and the number of the
-  selected match.
+- **Title.** `commands`, `files`, `buffers`, `help tags`, `options` or `filetypes`, and the number
+  of the selected match.
 - **Capital aliases.** `:Files`, `:Buffers`, `:Grep` and `:bNext` are there for the habit of Vim
   users. They are not in the grid unless you type a capital.
 

@@ -47,7 +47,15 @@ y  s           Cancel
 ```
 
 In visual mode, `s` and `S` are `AwaitChar(Command(visual_surround))`. The command reads the
-selection ranges, ends visual mode, and adds the delimiters. It does not start insert mode.
+selection ranges, ends visual mode, and calls `run_operator` with the surround operator. It does not
+start insert mode.
+
+- `run_operator` drops ranges that overlap. With two cursors on one line, `V` selects the same line
+  twice, and `VS(` adds one pair.
+- A block gives one range per line, so `<C-v>jlS)` on two lines `abc` gives `(ab)c` on each. The
+  pairs are one changeset. One cursor stays one: it goes to the first pair.
+- A line that has no text in the block gets no pair. If no line has text (the block is right of the
+  text, or on an empty line), `s` and `S` change nothing, as `d` does.
 
 ## The which-key popup after `s`
 
@@ -63,12 +71,19 @@ Because the char is in the `Resolved` command, `.` repeats the surround with the
 
 ## Edits
 
-Each command builds one changeset for all cursors (`multi_ops::apply`), so it is one undo step.
-`ds` and `cs` look up the delimiters at each cursor, sort them and drop duplicates. If one cursor
-has no delimiters, nothing changes. The cursors go to the start of each open delimiter.
+All the commands replace delimiters (`surround::replace`). `ds` and `cs` look up the delimiters at
+each cursor, sort them and drop duplicates. If one cursor has no delimiters, nothing changes. `s`
+and `S` replace empty delimiters at the two ends of each range.
+
+With cursors in nested pairs, the two edits of the inner pair are between the two edits of the outer
+pair: `ds(` on `(|a (|b) c)` gives `a b c`. `replace` sorts the edits by position, because a
+changeset needs them in that order.
+
+The edits of all cursors are one changeset, so each command is one undo step. The cursors go to the
+start of each open delimiter.
 
 ## The tag prompt
 
-With `t`, the command stores its ranges in `Editor::surround_request` and opens the command line
-with the prefix `<`. `<CR>` calls `surround::submit_tag`; `<Esc>` drops the request. The prompt has
-no history. `.` does not repeat a tag surround (see [known-issues.md](known-issues.md)).
+With `t`, the command stores its delimiters in `Editor::surround_request` and opens the command
+line with the prefix `<`. `<CR>` calls `surround::submit_tag`; `<Esc>` drops the request. The prompt
+has no history. `.` does not repeat a tag surround (see [known-issues.md](known-issues.md)).

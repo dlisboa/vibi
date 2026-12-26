@@ -48,7 +48,7 @@ pub struct CmdLine {
 pub struct CompletionItem {
     /// The text inserted into the command line.
     pub text: String,
-    /// Optional documentation for the completion side panel.
+    /// Optional documentation, for the last row of the completion grid.
     pub doc: Option<String>,
 }
 

@@ -97,3 +97,19 @@ fn surround_screen() {
     h.tick(300);
     h.assert_screen("p3_which_key_surround");
 }
+
+#[test]
+fn a_box_without_a_row_for_the_keys_keeps_its_border() {
+    // The box has two rows above the status line: its two borders.
+    let mut h = Harness::with_size("|hello\n", 40, 4);
+    h.keys("g");
+    h.tick(300);
+    let screen = h.screen();
+    let bottom = screen.lines().nth(1).expect("a row");
+    let border = bottom.trim_start_matches(['~', ' ']);
+    assert!(border.starts_with('╰'), "{screen}");
+    assert!(
+        border.chars().all(|c| "╰─╯".contains(c)),
+        "keys on the border:\n{screen}"
+    );
+}

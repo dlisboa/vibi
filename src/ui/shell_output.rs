@@ -24,7 +24,7 @@ use std::time::Instant;
 use unicode_width::UnicodeWidthStr;
 
 use super::compositor::{Component, EventResult};
-use super::popup::{Anchor, draw_box, pad_x, place};
+use super::popup::{Anchor, draw_box, pad_x, percent_of, place};
 use super::surface::Surface;
 use crate::config::options::ShellPopup;
 use crate::core::rect::Rect;
@@ -68,7 +68,8 @@ pub struct ShellOutput {
     state: State,
     /// How many lines the view is above the end. 0 follows the output.
     back: usize,
-    /// The rows of the last frame, for the size of a page.
+    /// The rows of the last frame, for the size of a page. 0 if the screen
+    /// has room only for the border.
     rows: Cell<usize>,
 }
 
@@ -144,7 +145,11 @@ impl Component for ShellOutput {
         let theme = &editor.config.theme;
         let placement = editor.config.options.shell_popup;
         let (anchor, max_w, max_h) = match placement {
-            ShellPopup::Center => (Anchor::Center, screen.w * 9 / 10, screen.h * 3 / 4),
+            ShellPopup::Center => (
+                Anchor::Center,
+                percent_of(screen.w, 90),
+                percent_of(screen.h, 75),
+            ),
             ShellPopup::AboveCmdline => (Anchor::AboveCmdline, screen.w, screen.h / 3),
         };
         let title = self.title();
@@ -161,7 +166,7 @@ impl Component for ShellOutput {
         let rect = place(anchor, w, h, screen);
         let inner = draw_box(surface, rect, &title, theme.popup_border, theme.popup);
         let padded = pad_x(inner, 1);
-        let rows = usize::from(padded.h).max(1);
+        let rows = usize::from(padded.h);
         self.rows.set(rows);
         let end = self
             .lines

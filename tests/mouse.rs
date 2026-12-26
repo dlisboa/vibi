@@ -85,6 +85,16 @@ fn drag_selects_and_click_ends_visual_mode() {
 }
 
 #[test]
+fn drag_past_the_line_end_selects_the_line_break() {
+    let mut h = harness("|alpha\nbeta\n");
+    mouse(&mut h, MouseKind::Down, 1, 0);
+    mouse(&mut h, MouseKind::Drag, 20, 0);
+    mouse(&mut h, MouseKind::Up, 20, 0);
+    h.keys("d");
+    assert_eq!(h.text(), "abeta\n");
+}
+
+#[test]
 fn wheel_scrolls_without_moving_off_screen() {
     let text = "line\n".repeat(50);
     let mut h = harness(&format!("|{text}"));

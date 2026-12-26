@@ -20,6 +20,7 @@ use crate::config::formatter::FormatterSpec;
 /// cfg.options.cursorline = false;
 /// cfg.options.auto_format = true;
 /// cfg.formatters.push(FormatterSpec::new(&["rust"], &["rustfmt", "--edition", "2024"]));
+/// cfg.filetypes.add(".yaml.tpl", "yaml");
 /// ```
 pub fn user_config(cfg: &mut Config) {
     cfg.options.auto_format = true;

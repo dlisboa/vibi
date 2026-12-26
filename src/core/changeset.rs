@@ -50,6 +50,57 @@ pub struct Edit {
     pub text: Option<String>,
 }
 
+impl Edit {
+    /// Insert `text` at char index `at`.
+    pub fn insert(at: usize, text: impl Into<String>) -> Self {
+        Self::replace(at..at, text)
+    }
+
+    /// Delete the chars in `range`.
+    pub fn delete(range: Range<usize>) -> Self {
+        Self {
+            start: range.start,
+            end: range.end,
+            text: None,
+        }
+    }
+
+    /// Replace the chars in `range` with `text`.
+    pub fn replace(range: Range<usize>, text: impl Into<String>) -> Self {
+        Self {
+            start: range.start,
+            end: range.end,
+            text: Some(text.into()),
+        }
+    }
+
+    /// True if the edit changes `text`: the new chars differ from the old.
+    pub fn changes(&self, text: &Rope) -> bool {
+        text.slice(self.start..self.end) != self.text.as_deref().unwrap_or("")
+    }
+}
+
+/// Where each of `edits` starts in the new text. The edits must be sorted
+/// and must not overlap, as for `ChangeSet::from_edits`.
+///
+/// A `ChangeSet` cannot give this. Two edits that touch are one delete and
+/// one insert there, so `map_pos` puts their starts at the same place:
+///
+/// ```text
+/// aab    replace 0..1 with x, 1..2 with x    starts 0 and 1
+/// xxb    Delete 2, Insert "xx", Retain 1     map_pos: 0 and 0
+/// ```
+pub fn new_starts(edits: &[Edit]) -> Vec<usize> {
+    let (mut inserted, mut deleted) = (0, 0);
+    let new_start = |edit: &Edit| {
+        let start = edit.start + inserted - deleted;
+        inserted += edit.text.as_ref().map_or(0, |text| text.chars().count());
+        deleted += edit.end - edit.start;
+        start
+    };
+    edits.iter().map(new_start).collect()
+}
+
 /// Which side of an insert a position goes to, when the insert is at that
 /// exact position.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,6 +109,14 @@ pub enum Assoc {
     Before,
     /// Move after the inserted text.
     After,
+    /// The position is the start of a line. Move after the last line break
+    /// of the inserted text, or stay before a text without one. In a text
+    /// that is replaced, keep the distance from its start, but do not go
+    /// past the end of the new text.
+    LineStart,
+    /// The position is in a line, after its start. Stay before the inserted
+    /// text. In a text that is replaced, the rule of `LineStart`.
+    InLine,
 }
 
 /// A complete edit of a document. See the module doc.
@@ -115,27 +174,12 @@ impl ChangeSet {
 
     /// Delete the chars in `range`.
     pub fn delete(len: usize, range: Range<usize>) -> Self {
-        Self::from_edits(
-            len,
-            [Edit {
-                start: range.start,
-                end: range.end,
-                text: None,
-            }],
-        )
+        Self::from_edits(len, [Edit::delete(range)])
     }
 
     /// Replace the chars in `range` with `text`.
     pub fn replace(len: usize, range: Range<usize>, text: &str) -> Self {
-        let text = Some(text.to_string());
-        Self::from_edits(
-            len,
-            [Edit {
-                start: range.start,
-                end: range.end,
-                text,
-            }],
-        )
+        Self::from_edits(len, [Edit::replace(range, text)])
     }
 
     /// The ops, in canonical form.
@@ -273,8 +317,13 @@ impl ChangeSet {
     /// - A position in a deleted range moves to the end of that range. Then
     ///   it maps like a position at the gap.
     /// - At an insert, `assoc` selects the side.
+    /// - `Assoc::LineStart` and `Assoc::InLine` have a rule for a position
+    ///   in or after a replaced range also: it does not go to the gap.
     pub fn map_pos(&self, pos: usize, assoc: Assoc) -> usize {
         let mut pos = pos.min(self.len_before);
+        // The distance of `pos` from the start of the delete that holds it,
+        // or `usize::MAX` at the end of a delete.
+        let mut offset = None;
         let (mut old, mut new) = (0, 0);
         for op in &self.ops {
             match op {
@@ -286,20 +335,43 @@ impl ChangeSet {
                     new += n;
                 }
                 Op::Delete(n) => {
-                    if pos < old + n {
-                        pos = old + n;
+                    let end = old + n;
+                    if (old..end).contains(&pos) {
+                        offset = Some(pos - old);
+                        pos = end;
+                    } else if pos == end {
+                        offset = Some(usize::MAX);
                     }
-                    old += n;
+                    old = end;
                 }
                 Op::Insert(s) => {
-                    if pos == old && assoc == Assoc::Before {
-                        return new;
+                    let len = s.chars().count();
+                    if pos == old
+                        && let Some(place) = place_in(s, len, assoc, offset)
+                    {
+                        return new + place;
                     }
-                    new += s.chars().count();
+                    new += len;
                 }
             }
         }
         new
+    }
+}
+
+/// The place in `text`, an insert of `len` chars, of a position at that
+/// insert. `offset` is the distance of the position from the start of the
+/// text that the insert replaces, if there is one. `None` means after the
+/// insert.
+fn place_in(text: &str, len: usize, assoc: Assoc, offset: Option<usize>) -> Option<usize> {
+    match (assoc, offset) {
+        (Assoc::After, _) => None,
+        (Assoc::LineStart | Assoc::InLine, Some(offset)) => Some(offset.min(len)),
+        (Assoc::LineStart, None) => {
+            let line_start = text.rfind('\n').map_or(0, |byte| byte + 1);
+            Some(text[..line_start].chars().count())
+        }
+        (Assoc::Before | Assoc::InLine, _) => Some(0),
     }
 }
 
@@ -355,6 +427,20 @@ mod tests {
     }
 
     #[test]
+    fn new_starts_of_edits_that_touch() {
+        let same_len = [edit(0, 1, Some("x")), edit(1, 2, Some("x"))];
+        assert_eq!(new_starts(&same_len), vec![0, 1]);
+        let longer = [
+            edit(0, 1, Some("xé")),
+            edit(1, 1, Some("(")),
+            edit(1, 3, None),
+        ];
+        assert_eq!(new_starts(&longer), vec![0, 2, 3]);
+        let deletes = [edit(2, 4, None), edit(4, 5, None), edit(7, 7, Some("y"))];
+        assert_eq!(new_starts(&deletes), vec![2, 2, 4]);
+    }
+
+    #[test]
     fn invert_restores_original() {
         let original = "abcdef";
         let cases = [
@@ -398,6 +484,35 @@ mod tests {
         let cs = ChangeSet::replace(6, 1..3, "XYZ");
         assert_eq!(cs.map_pos(2, Assoc::Before), 1);
         assert_eq!(cs.map_pos(2, Assoc::After), 4);
+    }
+
+    #[test]
+    fn map_pos_of_a_line_start_at_an_insert() {
+        let map = |text| ChangeSet::insert(5, 2, text).map_pos(2, Assoc::LineStart);
+        assert_eq!(map("XY"), 2);
+        assert_eq!(map("X\n"), 4);
+        assert_eq!(map("é\nXY"), 4);
+    }
+
+    #[test]
+    fn map_pos_of_a_line_start_in_replaced_text() {
+        let cs = ChangeSet::replace(8, 1..5, "XYZ");
+        let map = |pos| cs.map_pos(pos, Assoc::LineStart);
+        assert_eq!([0, 1, 2, 3].map(map), [0, 1, 2, 3]);
+        assert_eq!([4, 5, 6].map(map), [4, 4, 5]);
+        let longer = ChangeSet::replace(8, 1..3, "UVWXYZ");
+        assert_eq!(longer.map_pos(3, Assoc::LineStart), 7);
+        let delete = ChangeSet::delete(6, 1..4);
+        assert_eq!(delete.map_pos(2, Assoc::LineStart), 1);
+    }
+
+    #[test]
+    fn map_pos_in_a_line_stays_before_an_insert_and_keeps_its_place() {
+        let insert = ChangeSet::insert(5, 2, "X\n");
+        assert_eq!(insert.map_pos(2, Assoc::InLine), 2);
+        let replace = ChangeSet::replace(8, 1..5, "XYZ");
+        let map = |pos| replace.map_pos(pos, Assoc::InLine);
+        assert_eq!([1, 2, 4, 5, 6].map(map), [1, 2, 4, 4, 5]);
     }
 
     #[test]

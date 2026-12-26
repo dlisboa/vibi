@@ -19,6 +19,13 @@ syntax objects. The user wanted to set the filetype of an open buffer, and to se
 - `:filetype <id>`, `:set ft=<id>` and `:set filetype=<id>` set the filetype of the current buffer.
   `:filetype detect` removes the override. The override is not saved: another vibi process detects
   the file again.
+- The override is per buffer. It changes one `Document`: each window of that buffer shows it, and no
+  other buffer changes, also not one with the same extension. To change all such files, use a user
+  rule.
+- Features that depend on the language (indent rules, `Options::language_indent`, `gcc`, reflow,
+  inlay hints) read `Document::language()`, so they follow the override. `language()` has no fallback
+  to the path or the first line: a fallback could not show "no language" after
+  `:filetype detect`, and it would skip the user rules.
 - A change of language on a buffer with a language server sends `didClose` and then `didOpen` with
   the new `languageId`.
 - We did not choose these options:
@@ -27,6 +34,8 @@ syntax objects. The user wanted to set the filetype of an open buffer, and to se
 
 ## Consequences
 
+- A buffer with no path has no language until `:filetype` or a first save, also when its first line
+  is a `#!` line. So `gcc` fails in it until then.
 - A file name that needs two languages (YAML with template strings) gets one grammar. There are no
   injections.
 - A user rule needs a rebuild, as all of `user_config.rs` does (ADR 0004).

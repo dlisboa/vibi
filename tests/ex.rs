@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use vibi::commands::ex::{find, parser::parse};
+use vibi::editor::{ExRequest, LspAction};
 use vibi::testing::harness::Harness;
 
 /// A new, empty directory for one test.
@@ -42,6 +43,12 @@ fn abbrev_matching() {
     assert_eq!(name("e"), Some("edit"));
     assert_eq!(name("open"), Some("edit"));
     assert_eq!(name(""), None);
+    for s in ["filet", "filetype", "ft"] {
+        assert_eq!(name(s), Some("filetype"), "{s}");
+    }
+    assert_eq!(name("fil"), None);
+    assert_eq!(name("filepath"), Some("filepath"));
+    assert_eq!(name("find-file"), Some("find-file"));
 }
 
 #[test]
@@ -240,6 +247,21 @@ fn edit_bang_reloads() {
 }
 
 #[test]
+fn edit_bang_keeps_the_selection_for_gv() {
+    let dir = tmp("reload_gv");
+    let path = dir.join("a.txt");
+    fs::write(&path, "foo\nbar\nbaz\nqux\n").expect("write");
+    let mut h = open(&path);
+    h.keys("jV<Esc>:e!<CR>ixx<Esc>ugvd");
+    assert_eq!(h.text(), "foo\nbaz\nqux\n");
+    h.keys("ggVj<Esc>ggdd:e!<CR>gvd");
+    assert_eq!(h.text(), "bar\nbaz\nqux\n");
+    // A block made with `$` still goes to the end of each line.
+    h.keys(":e!<CR>GAxyz<Esc>:w<CR>gg<C-v>j$<Esc>:e!<CR>gvjjd");
+    assert_eq!(h.text(), "\n\n\n\n");
+}
+
+#[test]
 fn edit_directory_and_bad_utf8_are_errors() {
     let dir = tmp("errors");
     let mut h = Harness::new("|keep");
@@ -401,4 +423,216 @@ fn set_alone_lists_the_on_off_options() {
     let row = |name: &str| *lines.iter().find(|l| l.contains(name)).expect("a row");
     assert!(row("autopairs").starts_with("off"));
     assert!(row("cursorline").starts_with("on "));
+}
+
+#[test]
+fn write_gives_a_buffer_with_no_path_its_language() {
+    let dir = tmp("write_language");
+    let mut h = Harness::new("|fn main() {}\n");
+    h.keys(&format!(":w {}<CR>", dir.join("x.rs").display()));
+    let doc = h.app.editor.current().1;
+    assert_eq!(doc.language(), Some("rust"));
+    assert!(doc.syntax.is_some());
+}
+
+#[test]
+fn write_keeps_a_language_that_the_buffer_has() {
+    let dir = tmp("write_keeps_language");
+    let mut h = Harness::new("|x = 1\n");
+    h.app.editor.current_mut().1.set_language(Some("python"));
+    h.keys(&format!(":w {}<CR>", dir.join("x.rs").display()));
+    assert_eq!(h.app.editor.current().1.language(), Some("python"));
+    h.keys(&format!(":w {}<CR>", dir.join("other.txt").display()));
+    assert_eq!(h.app.editor.current().1.language(), Some("python"));
+}
+
+#[test]
+fn reload_detects_the_language_again() {
+    let dir = tmp("reload_language");
+    let path = dir.join("run");
+    fs::write(&path, "echo hi\n").expect("write the test file");
+    let mut h = open(&path);
+    assert_eq!(h.app.editor.current().1.language(), None);
+    fs::write(&path, "#!/bin/sh\necho hi\n").expect("write the test file");
+    h.keys(":e<CR>");
+    let doc = h.app.editor.current().1;
+    assert_eq!(doc.language(), Some("shellscript"));
+    assert!(doc.syntax.is_some());
+}
+
+#[test]
+fn filetype_sets_language() {
+    let mut h = Harness::new("a: 1|");
+    h.keys(":filetype yaml<CR>");
+    let doc = h.app.editor.current().1;
+    assert_eq!(doc.language(), Some("yaml"));
+    assert!(doc.syntax.is_some());
+    assert_eq!(h.message().as_deref(), Some("filetype=yaml"));
+    h.keys(":filetype<CR>");
+    assert_eq!(h.message().as_deref(), Some("filetype=yaml"));
+}
+
+#[test]
+fn filetype_alone_shows_an_empty_value() {
+    let mut h = Harness::new("|a");
+    h.keys(":filetype<CR>");
+    assert_eq!(h.message().as_deref(), Some("filetype="));
+}
+
+#[test]
+fn filetype_unknown_is_error() {
+    let mut h = Harness::new("|a: 1");
+    h.keys(":filetype nonsense<CR>");
+    let message = h.message().expect("an error");
+    assert!(
+        message.starts_with("E474: Unknown filetype: nonsense (known: "),
+        "{message}"
+    );
+    assert!(message.contains("yaml"), "{message}");
+    assert_eq!(h.app.editor.current().1.language(), None);
+}
+
+#[test]
+fn set_ft_forms() {
+    let mut h = Harness::new("|{}");
+    h.keys(":set ft=json<CR>");
+    assert_eq!(h.app.editor.current().1.language(), Some("json"));
+    h.keys(":set filetype=yaml<CR>");
+    assert_eq!(h.app.editor.current().1.language(), Some("yaml"));
+    h.keys(":set ft?<CR>");
+    assert_eq!(h.message().as_deref(), Some("filetype=yaml"));
+    h.keys(":set filetype<CR>");
+    assert_eq!(h.message().as_deref(), Some("filetype=yaml"));
+    h.keys(":ft json<CR>");
+    assert_eq!(h.app.editor.current().1.language(), Some("json"));
+    h.keys(":set ft=<CR>");
+    let message = h.message().expect("an error");
+    assert!(message.starts_with("E474: Invalid argument"), "{message}");
+    h.keys(":set ft=nonsense<CR>");
+    let message = h.message().expect("an error");
+    assert!(message.starts_with("E474: Unknown filetype"), "{message}");
+    assert_eq!(h.app.editor.current().1.language(), Some("json"));
+    h.keys(":set ts=3 ft=yaml<CR>");
+    assert_eq!(h.app.editor.config.options.tab_width, 3);
+    assert_eq!(h.app.editor.current().1.language(), Some("yaml"));
+}
+
+#[test]
+fn filetype_detect_restores() {
+    let dir = tmp("filetype_detect");
+    let path = dir.join("deploy.yaml.tpl");
+    fs::write(&path, "a: 1\n").expect("write the test file");
+    let mut h = Harness::new("");
+    h.app.editor.config.filetypes.add(".yaml.tpl", "yaml");
+    h.keys(&format!(":e {}<CR>", path.display()));
+    assert_eq!(h.app.editor.current().1.language(), Some("yaml"));
+    h.keys(":filetype json<CR>");
+    assert_eq!(h.app.editor.current().1.language(), Some("json"));
+    h.keys(":filetype detect<CR>");
+    assert_eq!(h.app.editor.current().1.language(), Some("yaml"));
+    assert_eq!(h.message().as_deref(), Some("filetype=yaml"));
+}
+
+#[test]
+fn filetype_detect_without_a_path_gives_none() {
+    let mut h = Harness::new("|a: 1");
+    h.keys(":filetype yaml<CR>:filetype detect<CR>");
+    let doc = h.app.editor.current().1;
+    assert_eq!(doc.language(), None);
+    assert!(doc.syntax.is_none());
+    assert_eq!(h.message().as_deref(), Some("filetype="));
+}
+
+#[test]
+fn reload_drops_the_filetype_override() {
+    let dir = tmp("filetype_reload");
+    let path = dir.join("x.json");
+    fs::write(&path, "{}\n").expect("write the test file");
+    let mut h = open(&path);
+    h.keys(":filetype yaml<CR>:e<CR>");
+    assert_eq!(h.app.editor.current().1.language(), Some("json"));
+}
+
+/// The override belongs to one buffer. A buffer with the same extension
+/// keeps its language, its indent defaults and its comment tokens.
+#[test]
+fn filetype_override_is_per_buffer() {
+    let dir = tmp("filetype_per_buffer");
+    let (a, b) = (dir.join("a.js"), dir.join("b.js"));
+    fs::write(&a, "x\n").expect("write the test file");
+    fs::write(&b, "x\n").expect("write the test file");
+    let mut h = open(&a);
+    h.keys(&format!(":e {}<CR>:e {}<CR>", b.display(), a.display()));
+    h.keys(":set ft=ruby<CR>gcc");
+    let state = |h: &Harness| {
+        let editor = &h.app.editor;
+        let doc = editor.current().1;
+        (
+            doc.language(),
+            editor.doc_tab_width(doc),
+            editor.doc_expand_tab(doc),
+        )
+    };
+    assert_eq!(state(&h), (Some("ruby"), 2, true));
+    assert_eq!(h.text(), "# x\n");
+    h.keys(&format!(":e! {}<CR>gcc", b.display()));
+    assert_eq!(state(&h), (Some("javascript"), 4, false));
+    assert_eq!(h.text(), "// x\n");
+    h.keys(&format!(":e! {}<CR>", a.display()));
+    assert_eq!(state(&h), (Some("ruby"), 2, true), "the override stays");
+    let c = dir.join("c.js");
+    h.keys(&format!(":e! {}<CR>", c.display()));
+    assert_eq!(state(&h).0, Some("javascript"), "a buffer opened later");
+}
+
+#[test]
+fn filetype_too_large() {
+    let big = "a\n".repeat(vibi::syntax::MAX_BYTES / 2 + 1);
+    let mut h = Harness::new(&format!("|{big}"));
+    h.keys(":filetype json<CR>");
+    let doc = h.app.editor.current().1;
+    assert_eq!(doc.language(), Some("json"));
+    assert!(doc.syntax.is_none());
+    let message = h.message().expect("a message");
+    assert!(message.contains("too large for syntax colors"), "{message}");
+}
+
+#[test]
+fn filetype_survives_undo_and_edit() {
+    let mut h = Harness::new("{\"a\": |1}");
+    h.keys(":filetype json<CR>");
+    h.keys("ix<Esc>");
+    assert_eq!(h.text(), "{\"a\": x1}");
+    let doc = h.app.editor.current().1;
+    assert_eq!(doc.language(), Some("json"));
+    assert!(doc.syntax.is_some());
+    h.keys("u");
+    assert_eq!(h.text(), "{\"a\": 1}");
+    let doc = h.app.editor.current().1;
+    assert_eq!(doc.language(), Some("json"));
+    assert!(doc.syntax.is_some());
+}
+
+#[test]
+fn filetype_change_requests_lsp_reattach() {
+    let reattach = ExRequest::Lsp(LspAction::Reattach);
+    let mut h = Harness::new("|{}");
+    let editor = &mut h.app.editor;
+    editor.set_filetype("json").expect("a known id");
+    assert!(!editor.ex_requests.contains(&reattach), "no path");
+    editor.current_mut().1.path = Some(PathBuf::from("/tmp/vibi-x.txt"));
+    editor.set_filetype("json").expect("a known id");
+    assert!(!editor.ex_requests.contains(&reattach), "same language");
+    editor.set_filetype("yaml").expect("a known id");
+    assert_eq!(editor.ex_requests, std::slice::from_ref(&reattach));
+    editor.ex_requests.clear();
+    editor.detect_filetype();
+    assert_eq!(
+        editor.ex_requests,
+        std::slice::from_ref(&reattach),
+        "yaml to none"
+    );
+    editor.ex_requests.clear();
+    editor.detect_filetype();
+    assert!(editor.ex_requests.is_empty(), "none to none");
 }

@@ -5,37 +5,30 @@ use super::editor_view::severity_style;
 use super::style::Style;
 use super::surface::Surface;
 use super::theme::Theme;
+use crate::config::Config;
 use crate::config::options::{GutterKind, Options};
 use crate::core::rect::Rect;
 use crate::editor::document::Document;
 use crate::editor::git::DiffKind;
 use crate::editor::view::View;
 
-/// Draw one gutter row for `line` at screen row `y`.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "gutter rendering needs document, options, theme, rect and line indices"
-)]
+/// Draw the gutter of `line` in `row`, one row of cells.
 pub fn render(
     surface: &mut Surface,
     doc: &Document,
-    opts: &Options,
-    theme: &Theme,
-    gutter: Rect,
-    y: u16,
+    config: &Config,
+    row: Rect,
     line: usize,
     cursor_line: usize,
 ) {
-    if gutter.w == 0 {
-        return;
-    }
-    let mut x = gutter.x;
+    let (opts, theme) = (&config.options, &config.theme);
+    let mut x = row.x;
     for &kind in &opts.gutters {
         let w = View::gutter_col_width(kind, doc, opts);
-        if w == 0 || x >= gutter.right() {
+        if w == 0 || x >= row.right() {
             continue;
         }
-        let col = Rect::new(x, y, w.min(gutter.right() - x), 1);
+        let col = Rect::new(x, row.y, w.min(row.right() - x), 1);
         match kind {
             GutterKind::Diagnostics => draw_diagnostic(surface, doc, theme, col, line),
             GutterKind::LineNumbers => draw_number(surface, opts, theme, col, line, cursor_line),
@@ -48,14 +41,8 @@ pub fn render(
 
 /// Draw `●` in the severity color of the worst diagnostic starting on `line`.
 fn draw_diagnostic(surface: &mut Surface, doc: &Document, theme: &Theme, col: Rect, line: usize) {
-    let worst = doc
-        .diagnostics
-        .iter()
-        .filter(|d| doc.text.char_to_line(d.range.0.min(doc.text.len_chars())) == line)
-        .map(|d| d.severity)
-        .min();
-    if let Some(severity) = worst {
-        let style = severity_style(theme, severity);
+    if let Some(diag) = doc.worst_diagnostic(line) {
+        let style = severity_style(theme, diag.severity);
         surface.set_str(col.x, col.y, "●", style, col.right());
     }
 }

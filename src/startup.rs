@@ -1,11 +1,11 @@
 //! The startup log: `vibi --startuptime FILE`.
 //!
-//! Code calls [`mark`] after each step of the startup. While the log is
-//! off, `mark` does almost nothing. While it is on, each mark stores the
-//! time since [`start`] and the time since the previous mark. [`write`]
-//! saves the marks to the file. The app writes the file after the first
-//! frame, and again at exit, so the second file also has the later steps
-//! (for example the language server).
+//! Code calls [`mark`] after each step of the startup, or [`mark_with`] if
+//! the label takes work to build. While the log is off, they do almost
+//! nothing. While it is on, each mark stores the time since [`start`] and
+//! the time since the previous mark. [`write`] saves the marks to the file.
+//! The app writes the file after the first frame, and again at exit, so the
+//! second file also has the later steps (for example the language server).
 
 use std::fmt::Write as _;
 use std::path::PathBuf;
@@ -27,6 +27,15 @@ struct Log {
     marks: Vec<Mark>,
     /// Microseconds at the `ready` mark.
     ready: Option<u128>,
+}
+
+impl Log {
+    /// Add a mark with the current time. Return that time.
+    fn push(&mut self, what: String) -> u128 {
+        let at = self.began.elapsed().as_micros();
+        self.marks.push(Mark { at, what });
+        at
+    }
 }
 
 static LOG: Mutex<Option<Log>> = Mutex::new(None);
@@ -51,20 +60,14 @@ pub fn start(path: PathBuf) {
     }
 }
 
-/// True if the log is on. Use it to skip the work of building a label.
-pub fn is_on() -> bool {
-    with_log(|_| ()).is_some()
-}
-
 /// Record that `what` is done now. Does nothing if the log is off.
 pub fn mark(what: &str) {
-    with_log(|log| {
-        let at = log.began.elapsed().as_micros();
-        log.marks.push(Mark {
-            at,
-            what: what.to_string(),
-        });
-    });
+    mark_with(|| what.to_string());
+}
+
+/// As [`mark`]. The label is built only if the log is on.
+pub fn mark_with(what: impl FnOnce() -> String) {
+    with_log(|log| log.push(what()));
 }
 
 /// Record that vibi is loaded: the first frame is on the screen, with the
@@ -72,12 +75,8 @@ pub fn mark(what: &str) {
 /// shows this time. Only the first call counts.
 pub fn ready(what: &str) {
     with_log(|log| {
-        let at = log.began.elapsed().as_micros();
+        let at = log.push(what.to_string());
         log.ready.get_or_insert(at);
-        log.marks.push(Mark {
-            at,
-            what: what.to_string(),
-        });
     });
 }
 

@@ -7,9 +7,10 @@ use std::path::{Path, PathBuf};
 use ropey::Rope;
 
 use super::json::Json;
-use super::position::{Encoding, range_from_json, range_json};
+use super::position::{Encoding, position_from_json, range_from_json, range_json};
 use crate::core::changeset::{ChangeSet, Edit, Op};
-use crate::editor::lsp_state::{Diagnostic, Severity};
+use crate::core::position::{last_line, line_end_char};
+use crate::editor::lsp_state::{Diagnostic, InlayHint, InlayHintKind, Severity};
 use crate::obj;
 
 /// A request: `{"jsonrpc":"2.0","id":…,"method":…,"params":…}`.
@@ -67,6 +68,7 @@ pub fn initialize_params(root: &Path, init_options: Option<&Json>) -> Json {
         "hover" => obj! { "contentFormat" => vec!["plaintext", "markdown"] },
         "completion" => obj! { "completionItem" => obj! { "snippetSupport" => false } },
         "rename" => obj! { "prepareSupport" => false },
+        "inlayHint" => obj! { "dynamicRegistration" => false },
     };
     let capabilities = obj! {
         "general" => obj! { "positionEncodings" => vec!["utf-32", "utf-16"] },
@@ -127,11 +129,8 @@ pub fn changeset_to_lsp_edits(cs: &ChangeSet, old: &Rope, enc: Encoding) -> Vec<
 
 /// The diagnostics of a `publishDiagnostics`, with ranges in `text`.
 pub fn diagnostics_from(params: &Json, text: &Rope, enc: Encoding) -> Vec<Diagnostic> {
-    let items = params
-        .get("diagnostics")
-        .and_then(Json::as_arr)
-        .unwrap_or_default();
-    let mut out: Vec<Diagnostic> = items
+    let mut out: Vec<Diagnostic> = params
+        .get_items("diagnostics")
         .iter()
         .filter_map(|d| diagnostic(d, text, enc))
         .collect();
@@ -147,8 +146,8 @@ fn diagnostic(d: &Json, text: &Rope, enc: Encoding) -> Option<Diagnostic> {
     Some(Diagnostic {
         range,
         severity: Severity::from_lsp(d.get("severity").and_then(Json::as_i64)),
-        message: d.get("message")?.as_str()?.to_string(),
-        source: d.get("source").and_then(Json::as_str).map(str::to_string),
+        message: d.get_str("message")?.to_string(),
+        source: d.get_str("source").map(str::to_string),
         code,
     })
 }
@@ -165,12 +164,7 @@ pub fn text_edits(edits: &[Json], text: &Rope, enc: Encoding) -> Vec<Edit> {
         .iter()
         .filter_map(|e| {
             let (start, end) = range_from_json(text, e.get("range")?, enc)?;
-            let new_text = e.get("newText")?.as_str()?.to_string();
-            Some(Edit {
-                start,
-                end,
-                text: Some(new_text),
-            })
+            Some(Edit::replace(start..end, e.get_str("newText")?))
         })
         .collect();
     out.sort_by_key(|e| (e.start, e.end));
@@ -214,8 +208,8 @@ pub fn hover_text(result: &Json) -> String {
         if let Some(s) = c.as_str() {
             return s.to_string();
         }
-        let value = c.get("value").and_then(Json::as_str).unwrap_or("");
-        match c.get("language").and_then(Json::as_str) {
+        let value = c.get_str("value").unwrap_or("");
+        match c.get_str("language") {
             Some(lang) => format!("```{lang}\n{value}\n```"),
             None => value.to_string(),
         }
@@ -225,6 +219,69 @@ pub fn hover_text(result: &Json) -> String {
         other => part(other),
     };
     text.trim().to_string()
+}
+
+/// True if the `capabilities` from `initialize` advertise `provider`, for
+/// example `inlayHintProvider`.
+pub fn supports(caps: &Json, provider: &str) -> bool {
+    caps.get(provider)
+        .is_some_and(|v| !matches!(v, Json::Null | Json::Bool(false)))
+}
+
+/// The params of `textDocument/inlayHint` for the inclusive line range
+/// `start_line..=end_line` of `text`.
+pub fn inlay_hint_params(
+    uri: &str,
+    text: &Rope,
+    start_line: usize,
+    end_line: usize,
+    enc: Encoding,
+) -> Json {
+    let last = last_line(text);
+    let from = start_line.min(last);
+    let to = end_line.min(last).max(from);
+    let start = text.line_to_char(from);
+    let end = line_end_char(text, to);
+    obj! {
+        "textDocument" => doc_id(uri),
+        "range" => range_json(text, start, end, enc),
+    }
+}
+
+/// Parse a `textDocument/inlayHint` reply (`InlayHint[] | null`) into
+/// document char positions, sorted stably by position.
+pub fn inlay_hints_from(result: &Json, text: &Rope, enc: Encoding) -> Vec<InlayHint> {
+    let mut out: Vec<InlayHint> = result
+        .as_arr()
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|item| inlay_hint(item, text, enc))
+        .collect();
+    out.sort_by_key(|h| h.pos);
+    out
+}
+
+fn inlay_hint(item: &Json, text: &Rope, enc: Encoding) -> Option<InlayHint> {
+    let pos = position_from_json(text, item.get("position")?, enc)?;
+    let label = inlay_label(item.get("label")?)?;
+    if label.is_empty() {
+        return None;
+    }
+    Some(InlayHint {
+        pos,
+        label,
+        kind: InlayHintKind::from_lsp(item.get("kind").and_then(Json::as_i64)),
+        padding_left: item.get("paddingLeft") == Some(&Json::Bool(true)),
+        padding_right: item.get("paddingRight") == Some(&Json::Bool(true)),
+    })
+}
+
+fn inlay_label(val: &Json) -> Option<String> {
+    if let Some(s) = val.as_str() {
+        return Some(s.to_string());
+    }
+    let parts = val.as_arr()?;
+    Some(parts.iter().filter_map(|p| p.get_str("value")).collect())
 }
 
 #[cfg(test)]
@@ -282,5 +339,87 @@ mod tests {
         let item = obj! { "language" => "rust", "value" => "fn main()" };
         let reply = obj! { "contents" => Json::Arr(vec![item, Json::from("Docs.")]) };
         assert_eq!(hover_text(&reply), "```rust\nfn main()\n```\n\nDocs.");
+    }
+
+    #[test]
+    fn inlay_hint_capability_detection() {
+        let supports_hints = |caps: &Json| supports(caps, "inlayHintProvider");
+        assert!(!supports_hints(&Json::Null));
+        assert!(!supports_hints(&obj! {}));
+        assert!(!supports_hints(&obj! { "inlayHintProvider" => false }));
+        assert!(!supports_hints(&obj! { "inlayHintProvider" => Json::Null }));
+        assert!(supports_hints(&obj! { "inlayHintProvider" => true }));
+        assert!(supports_hints(
+            &obj! { "inlayHintProvider" => obj! { "resolveProvider" => false } }
+        ));
+    }
+
+    #[test]
+    fn inlay_hints_parse_string_and_parts_with_utf16_and_utf32() {
+        let text = Rope::from_str("let 😀 = add(1);\n");
+        let reply = Json::Arr(vec![
+            obj! {
+                "position" => obj! { "line" => 0, "character" => 13 },
+                "label" => vec![
+                    obj! { "value" => "x" },
+                    obj! { "value" => ":" },
+                ],
+                "kind" => 2,
+                "paddingRight" => true,
+            },
+            obj! {
+                "position" => obj! { "line" => 0, "character" => 6 },
+                "label" => ": i32",
+                "kind" => 1,
+                "paddingLeft" => false,
+                "paddingRight" => false,
+            },
+            obj! {
+                "position" => obj! { "line" => 0, "character" => 0 },
+                "label" => "",
+            },
+        ]);
+        // In UTF-16: "let 😀" is 4 + 2 = 6 code units -> char 5.
+        // "let 😀 = add(" is 4 + 2 + 7 = 13 code units -> char 12.
+        let utf16 = inlay_hints_from(&reply, &text, Encoding::Utf16);
+        assert_eq!(utf16.len(), 2, "empty label dropped and sorted by pos");
+        assert_eq!(utf16[0].pos, 5);
+        assert_eq!(utf16[0].label, ": i32");
+        assert_eq!(utf16[0].kind, Some(InlayHintKind::Type));
+        assert_eq!(utf16[0].display_text(), ": i32");
+        assert_eq!(utf16[1].pos, 12);
+        assert_eq!(utf16[1].label, "x:");
+        assert_eq!(utf16[1].kind, Some(InlayHintKind::Parameter));
+        assert!(utf16[1].padding_right);
+        assert_eq!(utf16[1].display_text(), "x: ");
+
+        // In UTF-32: character 6 is char index 6, character 13 is char index 13.
+        let utf32 = inlay_hints_from(&reply, &text, Encoding::Utf32);
+        assert_eq!(utf32[0].pos, 6);
+        assert_eq!(utf32[1].pos, 13);
+    }
+
+    #[test]
+    fn inlay_hint_params_cover_visible_lines() {
+        let text = Rope::from_str("a\nbb\nccc\n");
+        let params = inlay_hint_params("file:///a.rs", &text, 1, 2, Encoding::Utf32);
+        assert_eq!(
+            params
+                .path(&["range", "start", "line"])
+                .and_then(Json::as_i64),
+            Some(1)
+        );
+        assert_eq!(
+            params
+                .path(&["range", "end", "line"])
+                .and_then(Json::as_i64),
+            Some(2)
+        );
+        assert_eq!(
+            params
+                .path(&["range", "end", "character"])
+                .and_then(Json::as_i64),
+            Some(3)
+        );
     }
 }

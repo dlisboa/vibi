@@ -3,14 +3,16 @@
 //!
 //! `Menu<T>` renders a rounded popup with selection, scrolling, a `▐`
 //! scrollbar when items overflow, and an optional documentation side panel
-//! for the selected item. Command-line completion, LSP code actions and LSP
-//! completion all build on `Menu<T>`.
+//! for the selected item. LSP code actions and LSP completion build on it.
+//! The command-line completion does not: see `ui::completion_grid`.
 
 use super::compositor::{Component, EventResult};
-use super::popup::{Anchor, draw_box, pad_x, place};
+use super::list::VisibleRows;
+use super::popup::{Anchor, draw_box, pad_x, place, wrap_words};
 use super::style::Style;
 use super::surface::Surface;
 use super::theme::Theme;
+use crate::core::cycle;
 use crate::core::rect::Rect;
 use crate::core::width::char_width;
 use crate::editor::Editor;
@@ -103,8 +105,6 @@ pub trait MenuItem: std::fmt::Debug {
 pub struct Menu<T: MenuItem> {
     items: Vec<T>,
     selected: usize,
-    scroll: usize,
-    title: String,
     max_rows: usize,
 }
 
@@ -114,17 +114,8 @@ impl<T: MenuItem> Menu<T> {
         Self {
             items,
             selected: 0,
-            scroll: 0,
-            title: String::new(),
             max_rows: DEFAULT_MAX_ROWS,
         }
-    }
-
-    /// Set the title shown in the top border.
-    #[must_use]
-    pub fn with_title(mut self, title: impl Into<String>) -> Self {
-        self.title = title.into();
-        self
     }
 
     /// Set the maximum number of visible item rows.
@@ -134,49 +125,9 @@ impl<T: MenuItem> Menu<T> {
         self
     }
 
-    /// The index of the selected item.
-    pub fn selected(&self) -> usize {
-        self.selected
-    }
-
-    /// Set the selected item index and keep it inside the visible window.
+    /// Select the item at `index`, or the last item.
     pub fn set_selected(&mut self, index: usize) {
-        if self.items.is_empty() {
-            self.selected = 0;
-            self.scroll = 0;
-            return;
-        }
-        self.selected = index.min(self.items.len() - 1);
-        self.keep_selected_visible(self.max_rows);
-    }
-
-    /// Move selection to the next item, wrapping around.
-    pub fn select_next(&mut self) {
-        if !self.items.is_empty() {
-            self.set_selected((self.selected + 1) % self.items.len());
-        }
-    }
-
-    /// Move selection to the previous item, wrapping around.
-    pub fn select_prev(&mut self) {
-        if !self.items.is_empty() {
-            let n = self.items.len();
-            self.set_selected((self.selected + n - 1) % n);
-        }
-    }
-
-    /// The currently selected item, if any.
-    pub fn selected_item(&self) -> Option<&T> {
-        self.items.get(self.selected)
-    }
-
-    fn keep_selected_visible(&mut self, visible_rows: usize) {
-        let vis = visible_rows.max(1);
-        if self.selected < self.scroll {
-            self.scroll = self.selected;
-        } else if self.selected >= self.scroll + vis {
-            self.scroll = self.selected + 1 - vis;
-        }
+        self.selected = index.min(self.items.len().saturating_sub(1));
     }
 
     /// Draw the menu at `anchor` inside `screen`, plus the doc panel if present.
@@ -185,24 +136,21 @@ impl<T: MenuItem> Menu<T> {
             return;
         }
         let rect = self.box_rect(anchor, screen);
-        let inner = draw_box(surface, rect, &self.title, theme.popup_border, theme.popup);
+        let inner = draw_box(surface, rect, "", theme.popup_border, theme.popup);
         if inner.is_empty() {
             return;
         }
-        let vis = usize::from(inner.h);
-        let scroll = clamp_scroll(self.scroll, self.selected, self.items.len(), vis);
-        let has_bar = self.items.len() > vis && inner.w > 2;
-        let row_w = inner.w - u16::from(has_bar);
-        self.draw_rows(
-            surface,
-            Rect::new(inner.x, inner.y, row_w, inner.h),
-            scroll,
-            theme,
-        );
-        if has_bar {
-            draw_scrollbar(surface, inner, scroll, self.items.len(), theme.popup_border);
+        let rows = VisibleRows::new(inner, self.items.len(), 0, self.selected);
+        for (i, cells) in rows.iter() {
+            let style = theme.popup_row(i == self.selected);
+            surface.fill(cells, style);
+            let text = pad_x(cells, 1);
+            self.items[i]
+                .label()
+                .draw(surface, text.x, text.y, style, text.right());
         }
-        if let Some(doc) = self.selected_item().and_then(MenuItem::doc)
+        rows.draw_scrollbar(surface, theme);
+        if let Some(doc) = self.items[self.selected].doc()
             && !doc.trim().is_empty()
         {
             draw_doc_panel(surface, rect, screen, &doc, theme);
@@ -218,63 +166,10 @@ impl<T: MenuItem> Menu<T> {
             .map(|i| i.label().width())
             .max()
             .unwrap_or(1);
-        let title_w = if self.title.is_empty() {
-            0
-        } else {
-            self.title.chars().count() + 4
-        };
         let content_w = label_w + 2 + usize::from(needs_bar);
-        let w = u16::try_from(content_w.max(title_w) + 2).unwrap_or(u16::MAX);
+        let w = u16::try_from(content_w + 2).unwrap_or(u16::MAX);
         let h = u16::try_from(rows + 2).unwrap_or(u16::MAX);
         place(anchor, w, h, screen)
-    }
-
-    fn draw_rows(&self, surface: &mut Surface, area: Rect, scroll: usize, theme: &Theme) {
-        let padded = pad_x(area, 1);
-        for row in 0..usize::from(area.h) {
-            let idx = scroll + row;
-            let Some(item) = self.items.get(idx) else {
-                break;
-            };
-            let y = area.y + u16::try_from(row).unwrap_or(0);
-            let style = if idx == self.selected {
-                theme.popup_selected
-            } else {
-                theme.popup
-            };
-            surface.fill(Rect::new(area.x, y, area.w, 1), style);
-            item.label()
-                .draw(surface, padded.x, y, style, padded.right());
-        }
-    }
-}
-
-/// Keep `scroll` valid for the actual inner height (which may shrink on a tiny
-/// terminal).
-fn clamp_scroll(scroll: usize, selected: usize, total: usize, vis: usize) -> usize {
-    let vis = vis.max(1);
-    let mut s = scroll.min(total.saturating_sub(vis));
-    if selected < s {
-        s = selected;
-    } else if selected >= s + vis {
-        s = selected + 1 - vis;
-    }
-    s
-}
-
-/// Draw a `▐` scrollbar thumb on the last column of `inner`.
-fn draw_scrollbar(surface: &mut Surface, inner: Rect, scroll: usize, total: usize, style: Style) {
-    let vis = usize::from(inner.h);
-    if total <= vis || vis == 0 {
-        return;
-    }
-    let thumb_len = (vis * vis / total).max(1).min(vis);
-    let max_scroll = total - vis;
-    let thumb_top = scroll * (vis - thumb_len) / max_scroll;
-    let x = inner.right() - 1;
-    for row in thumb_top..thumb_top + thumb_len {
-        let y = inner.y + u16::try_from(row).unwrap_or(0);
-        surface.set_str(x, y, "▐", style, inner.right());
     }
 }
 
@@ -328,50 +223,17 @@ fn doc_panel_layout(menu_rect: Rect, usable: Rect, doc: &str) -> Option<(Rect, V
     Some((Rect::new(x, y, box_w, box_h), wrapped))
 }
 
-/// Word-wrap `text` to lines of at most `width` chars.
+/// Word-wrap `text` to lines of at most `width` chars. An empty line stays.
 fn wrap_doc(text: &str, width: usize) -> Vec<String> {
     let mut out = Vec::new();
-    for raw in text.lines() {
-        if raw.is_empty() {
+    for line in text.lines() {
+        if line.is_empty() {
             out.push(String::new());
-            continue;
-        }
-        let mut current = String::new();
-        for word in raw.split_whitespace() {
-            let cur_len = current.chars().count();
-            let word_len = word.chars().count();
-            if cur_len > 0 && cur_len + 1 + word_len > width {
-                out.push(std::mem::take(&mut current));
-            }
-            if !current.is_empty() {
-                current.push(' ');
-            }
-            current.push_str(word);
-        }
-        if !current.is_empty() {
-            out.push(current);
+        } else {
+            out.extend(wrap_words(line, width));
         }
     }
     out
-}
-
-/// A plain menu item with text and optional doc.
-#[derive(Debug, Clone)]
-pub struct SimpleItem {
-    /// Display text.
-    pub text: String,
-    /// Optional documentation.
-    pub doc: Option<String>,
-}
-
-impl MenuItem for SimpleItem {
-    fn label(&self) -> Line {
-        Line::plain(&self.text)
-    }
-
-    fn doc(&self) -> Option<String> {
-        self.doc.clone()
-    }
 }
 
 /// One LSP completion entry with optional kind badge, detail and documentation.
@@ -492,17 +354,6 @@ impl ActionMenu {
         (0..self.items.len()).filter(matches).collect()
     }
 
-    /// Move the selection by one step, with wrap-around.
-    fn step(&mut self, count: usize, forward: bool) {
-        if count > 0 {
-            self.selected = if forward {
-                (self.selected + 1) % count
-            } else {
-                (self.selected + count - 1) % count
-            };
-        }
-    }
-
     fn styled_item(&self, i: usize, row: usize, theme: &Theme) -> StyledItem {
         let entry = &self.items[i];
         match self.kind {
@@ -571,23 +422,19 @@ impl Component for ActionMenu {
                 None => EventResult::Close { pass_on: true },
             },
             (KeyCode::Down | KeyCode::Tab, _) | (KeyCode::Char('n'), Mods::CTRL) => {
-                self.step(visible.len(), true);
+                self.selected = cycle::step(self.selected, visible.len(), true);
                 EventResult::Consumed
             }
             (KeyCode::Up | KeyCode::BackTab, _) | (KeyCode::Char('p'), Mods::CTRL) => {
-                self.step(visible.len(), false);
+                self.selected = cycle::step(self.selected, visible.len(), false);
                 EventResult::Consumed
             }
             (KeyCode::Char(c @ ('j' | 'k')), Mods::NONE) if modal => {
-                self.step(visible.len(), c == 'j');
+                self.selected = cycle::step(self.selected, visible.len(), c == 'j');
                 EventResult::Consumed
             }
             (KeyCode::Char(c @ '1'..='9'), Mods::NONE) if modal => {
-                let row = c
-                    .to_digit(10)
-                    .and_then(|d| usize::try_from(d).ok())
-                    .unwrap_or(1)
-                    - 1;
+                let row = ('1'..c).count();
                 visible
                     .get(row)
                     .map_or(EventResult::Consumed, |&item| self.pick(editor, item))

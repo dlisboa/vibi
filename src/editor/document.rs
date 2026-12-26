@@ -16,18 +16,23 @@ use std::time::SystemTime;
 
 use ropey::Rope;
 
+use crate::config::filetypes::Filetypes;
 use crate::config::options::Options;
-use crate::core::changeset::{Assoc, ChangeSet};
+use crate::core::change::Change;
+use crate::core::changeset::{Assoc, ChangeSet, Edit, new_starts};
 use crate::core::cursor::Cursors;
 use crate::core::editorconfig::{self as core_ec, Charset, EditorConfig};
 use crate::core::history::History;
 use crate::core::indent::{self, DetectedIndent};
 use crate::core::line_ending::{self, LineEnding};
-use crate::core::position::clamp_normal;
 use crate::editor::editorconfig;
 use crate::editor::git::{self, DiffKind};
-use crate::editor::language::language_for;
-use crate::editor::lsp_state::{Diagnostic, DocLsp, LspChange};
+use crate::editor::inlay::VisualLine;
+use crate::editor::language;
+use crate::editor::last_visual::LastVisual;
+use crate::editor::lsp_state::{Diagnostic, DocLsp, InlayHint, LspChange};
+use crate::editor::marks::Marks;
+use crate::editor::recovery::Recovery;
 use crate::syntax::Syntax;
 
 /// A unique id for a document.
@@ -69,19 +74,24 @@ pub struct Document {
     pub had_final_newline: bool,
     /// The modification time of the file at the last read or save.
     pub mtime: Option<SystemTime>,
-    /// The marks of this document: `a`–`z`, `A`–`Z`, and the special marks
-    /// `'` (before the last jump) and `.` (the last change). Every edit
-    /// maps them, so they follow their text.
-    pub marks: BTreeMap<char, usize>,
+    /// The marks of this document. Every edit maps them.
+    pub marks: Marks,
+    /// The last visual selection, for `gv`. Every edit maps it.
+    pub last_visual: Option<LastVisual>,
     /// Positions that commands follow through edits, for example the lines
     /// that `:g` marks. Every edit maps them, as it maps the marks.
     pub tracked: Vec<usize>,
-    /// The changesets applied since the last `Editor::sync_views`. The
-    /// editor maps the cursors of the other views of this document through
-    /// them.
-    pub change_log: Vec<ChangeSet>,
+    /// The changes since the last `Editor::sync_views`. The editor maps the
+    /// jump list and the cursors of the other views of this document
+    /// through them.
+    pub change_log: Vec<Change>,
+    /// How many edits ran, also those that did not change the text. `.`
+    /// uses it to know that a command was an edit (`app::repeat`).
+    pub edits_run: usize,
     /// The diagnostics of the language server. Every edit maps them.
     pub diagnostics: Vec<Diagnostic>,
+    /// The inline LSP inlay hints of the document, sorted by `pos`.
+    pub inlay_hints: Vec<InlayHint>,
     /// The sync state, while a language server has the document open.
     pub lsp: Option<DocLsp>,
     /// Keep the sign column of the gutter, even without a diagnostic. True
@@ -91,8 +101,8 @@ pub struct Document {
     pub sign_column: bool,
     /// The syntax tree, for a language with a grammar (`crate::syntax`).
     pub syntax: Option<Syntax>,
-    /// The explicit LSP language id from `set_language`, if any.
-    language: Option<String>,
+    /// The language id (`language()`). Only `set_language` changes it.
+    language: Option<&'static str>,
     /// Buffer-local indentation overrides detected from the file.
     pub indent: IndentConfig,
     /// For a help document (`:help`): its title. A help document is never
@@ -113,6 +123,8 @@ pub struct Document {
     pub git_branch: Option<String>,
     /// Cached git diff marks per 0-based line, refreshed on save.
     pub diff_marks: BTreeMap<usize, DiffKind>,
+    /// The text of this file from a crash, if there is one (`recovery`).
+    pub recovery: Option<Recovery>,
     saved_revision: usize,
     save_count: u64,
 }
@@ -137,10 +149,13 @@ impl Document {
             history: History::default(),
             line_ending,
             mtime: None,
-            marks: BTreeMap::new(),
+            marks: Marks::default(),
+            last_visual: None,
             tracked: Vec::new(),
             change_log: Vec::new(),
+            edits_run: 0,
             diagnostics: Vec::new(),
+            inlay_hints: Vec::new(),
             lsp: None,
             sign_column: false,
             help: None,
@@ -153,6 +168,7 @@ impl Document {
             syntax: None,
             language: None,
             indent: IndentConfig::default(),
+            recovery: None,
             saved_revision: 0,
             save_count: 0,
         }
@@ -161,10 +177,24 @@ impl Document {
     /// Apply `cs` to the text, record it in the history and map `cursors`
     /// through it. If no history step is open, the change is its own step.
     pub fn apply(&mut self, cs: ChangeSet, cursors: &mut Cursors) {
+        self.apply_change(Change::new(cs, &self.text), cursors);
+    }
+
+    /// Apply `change`, as `apply` does.
+    ///
+    /// A change without an insert or a delete makes no undo step, so the
+    /// next `u` undoes a change that you can see.
+    pub fn apply_change(&mut self, change: Change, cursors: &mut Cursors) {
+        self.edits_run += 1;
+        if change.set().first_change().is_none() {
+            return;
+        }
         let own_step = !self.history.is_open();
         if own_step {
             self.history.begin_step(cursors);
         }
+        self.note_places();
+        let cs = change.set();
         let inverse = cs.invert(&self.text);
         if let Some(lsp) = &mut self.lsp {
             lsp.changes
@@ -173,31 +203,67 @@ impl Document {
         let old = self.syntax.is_some().then(|| self.text.clone());
         cs.apply(&mut self.text);
         if let (Some(syntax), Some(old)) = (&mut self.syntax, old) {
-            syntax.update(&cs, &old, &self.text);
+            syntax.update(cs, &old, &self.text);
         }
-        cursors.map(&cs);
-        self.map_positions(&cs);
+        cursors.map(cs);
+        self.map_positions(&change);
         if let Some(first) = cs.first_change() {
-            self.marks.insert('.', cs.map_pos(first, Assoc::Before));
+            self.marks.set('.', cs.map_pos(first, Assoc::Before));
         }
-        self.history.record(cs, inverse);
+        self.change_log.push(change.clone());
+        self.history.record(change.into_set(), inverse);
         if own_step {
             self.history.end_step(cursors);
         }
     }
 
-    /// Map the marks and tracked positions through `cs`, and log it for
-    /// the other views.
-    fn map_positions(&mut self, cs: &ChangeSet) {
-        for pos in self.marks.values_mut().chain(self.tracked.iter_mut()) {
-            *pos = cs.map_pos(*pos, Assoc::Before);
+    /// Apply `edits` as one change, as `apply` does. The edits must be
+    /// sorted and must not overlap (`ChangeSet::from_edits`). An edit that
+    /// puts the same text again is left out: if all are so, there is no undo
+    /// step.
+    ///
+    /// Return where each edit starts in the new text. Edits that touch keep
+    /// a start of their own (`changeset::new_starts`).
+    pub fn apply_edits(
+        &mut self,
+        edits: impl IntoIterator<Item = Edit>,
+        cursors: &mut Cursors,
+    ) -> Vec<usize> {
+        let mut edits: Vec<Edit> = edits.into_iter().collect();
+        let starts = new_starts(&edits);
+        edits.retain(|edit| edit.changes(&self.text));
+        self.apply(ChangeSet::from_edits(self.text.len_chars(), edits), cursors);
+        starts
+    }
+
+    /// Note the marks and the last selection at the current revision,
+    /// before the text changes (`editor::noted`).
+    fn note_places(&mut self) {
+        self.marks.note(&self.history);
+        if let Some(last) = &mut self.last_visual {
+            last.note(&self.history);
         }
+    }
+
+    /// Map the marks, the last selection, the tracked positions, the
+    /// diagnostics and the inlay hints through `change`.
+    fn map_positions(&mut self, change: &Change) {
+        self.marks.map(change);
+        for pos in &mut self.tracked {
+            *pos = change.map_mark(*pos);
+        }
+        if let Some(last) = &mut self.last_visual {
+            last.map(change);
+        }
+        let cs = change.set();
         for diag in &mut self.diagnostics {
             let start = cs.map_pos(diag.range.0, Assoc::After);
             let end = cs.map_pos(diag.range.1, Assoc::Before).max(start);
             diag.range = (start, end);
         }
-        self.change_log.push(cs.clone());
+        for hint in &mut self.inlay_hints {
+            hint.pos = cs.map_pos(hint.pos, Assoc::After);
+        }
     }
 
     /// Tell the language server to take the whole text at the next sync.
@@ -207,15 +273,46 @@ impl Document {
             lsp.changes.push(LspChange::Full);
         }
         if let Some(syntax) = &mut self.syntax {
-            syntax.reparse(&self.text, false);
+            syntax.reparse(&self.text);
         }
     }
 
-    /// Parse the text with the grammar of `language` (an LSP language id).
-    /// Return false if the language has a grammar but the text is too
-    /// large for it.
-    pub fn set_language(&mut self, language: Option<&str>) -> bool {
-        self.language = language.map(str::to_string);
+    /// Forget the language server and what it sent: the diagnostics and the
+    /// inlay hints.
+    pub fn detach_server(&mut self) {
+        self.lsp = None;
+        self.diagnostics.clear();
+        self.inlay_hints.clear();
+    }
+
+    /// The most severe diagnostic that starts on `line`.
+    pub fn worst_diagnostic(&self, line: usize) -> Option<&Diagnostic> {
+        let len = self.text.len_chars();
+        self.diagnostics
+            .iter()
+            .filter(|d| self.text.char_to_line(d.range.0.min(len)) == line)
+            .min_by_key(|d| d.severity)
+    }
+
+    /// The version of the text that the language server has. `None` if no
+    /// server has the document.
+    pub fn lsp_version(&self) -> Option<i64> {
+        self.lsp.as_ref().map(|l| l.version)
+    }
+
+    /// The language id of the document (an LSP language id), or `None`.
+    /// The statusline, the sign column, the LSP, the syntax tree, the indent
+    /// rules and the comment commands all use this id. It does not read the
+    /// path: `:filetype` can override the language of one buffer.
+    pub fn language(&self) -> Option<&'static str> {
+        self.language
+    }
+
+    /// Store `language` (an LSP language id) and parse the text with its
+    /// grammar. Return false if the language has a grammar but the text
+    /// is too large for it.
+    pub fn set_language(&mut self, language: Option<&'static str>) -> bool {
+        self.language = language;
         self.syntax = language.and_then(|l| Syntax::parse(&self.text, l));
         let has_grammar = language
             .and_then(crate::syntax::languages::for_id)
@@ -223,15 +320,14 @@ impl Document {
         self.syntax.is_some() || !has_grammar
     }
 
-    /// The LSP language id of the document, from `set_language` or from
-    /// the path and first line.
-    pub fn language(&self) -> Option<&str> {
-        if let Some(lang) = self.language.as_deref() {
-            return Some(lang);
+    /// The `.editorconfig` properties. None is set if `enabled` (the option
+    /// `editorconfig`) is false.
+    fn active_editorconfig(&self, enabled: bool) -> EditorConfig {
+        if enabled {
+            self.editorconfig.clone()
+        } else {
+            EditorConfig::default()
         }
-        let path = self.path.as_deref().unwrap_or(Path::new(""));
-        let first = self.text.line(0).to_string();
-        language_for(path, &first)
     }
 
     /// Effective tab width for this document: `.editorconfig`,
@@ -242,40 +338,52 @@ impl Document {
             .indent
             .tab_width
             .unwrap_or_else(|| options.tab_width_for(self.language()));
-        if options.editorconfig {
-            self.editorconfig.effective_tab_width(fallback)
+        self.active_editorconfig(options.editorconfig)
+            .effective_tab_width(fallback)
+    }
+
+    /// Line `line` as the screen shows it, with the inlay hints if
+    /// `show_hints` is true (`Editor::inlay_hints_active`).
+    pub fn visual_line(&self, line: usize, options: &Options, show_hints: bool) -> VisualLine<'_> {
+        let hints = if show_hints {
+            self.inlay_hints.as_slice()
         } else {
-            fallback.max(1)
-        }
+            &[]
+        };
+        VisualLine::new(&self.text, line, hints, self.effective_tab_width(options))
     }
 
     /// Effective indent width for this document (`indent_size` when set in
     /// `.editorconfig`, else [`Document::effective_tab_width`]).
     pub fn effective_indent_width(&self, options: &Options) -> usize {
+        self.effective_indent_width_for(options, self.language())
+    }
+
+    /// `effective_indent_width` for text of `language` inside the document.
+    pub fn effective_indent_width_for(&self, options: &Options, language: Option<&str>) -> usize {
         let fallback = self
             .indent
             .tab_width
-            .unwrap_or_else(|| options.tab_width_for(self.language()));
-        if options.editorconfig {
-            self.editorconfig.effective_indent_size(fallback)
-        } else {
-            fallback.max(1)
-        }
+            .unwrap_or_else(|| options.tab_width_for(language));
+        self.active_editorconfig(options.editorconfig)
+            .effective_indent_size(fallback)
     }
 
     /// Effective `expand_tab` for this document: `.editorconfig`,
     /// buffer-local override (`:set` or detected), per-language default,
     /// then `options.expand_tab`.
     pub fn effective_expand_tab(&self, options: &Options) -> bool {
+        self.effective_expand_tab_for(options, self.language())
+    }
+
+    /// `effective_expand_tab` for text of `language` inside the document.
+    pub fn effective_expand_tab_for(&self, options: &Options, language: Option<&str>) -> bool {
         let fallback = self
             .indent
             .expand_tab
-            .unwrap_or_else(|| options.expand_tab_for(self.language()));
-        if options.editorconfig {
-            self.editorconfig.effective_expand_tab(fallback)
-        } else {
-            fallback
-        }
+            .unwrap_or_else(|| options.expand_tab_for(language));
+        self.active_editorconfig(options.editorconfig)
+            .effective_expand_tab(fallback)
     }
 
     /// True if char position `pos` sits inside a parsed string literal.
@@ -317,9 +425,18 @@ impl Document {
         &mut self,
         go: impl FnOnce(&mut History, &mut Rope) -> Option<(Cursors, Vec<ChangeSet>)>,
     ) -> Option<Cursors> {
+        self.note_places();
+        let mut old = self.text.clone();
         let (cursors, applied) = go(&mut self.history, &mut self.text)?;
-        for cs in &applied {
-            self.map_positions(cs);
+        for cs in applied {
+            let change = Change::new(cs, &old);
+            change.set().apply(&mut old);
+            self.map_positions(&change);
+            self.change_log.push(change);
+        }
+        self.marks.restore(&self.history);
+        if let Some(last) = &mut self.last_visual {
+            last.restore(&self.history);
         }
         self.note_full_change();
         Some(cursors)
@@ -340,6 +457,12 @@ impl Document {
         self.help.is_none() && self.history.revision() != self.saved_revision
     }
 
+    /// True if a crash now would lose text. `is_modified` is false until
+    /// the first insert session ends; this also sees its open changes.
+    pub fn has_unsaved_text(&self) -> bool {
+        self.is_modified() || (self.help.is_none() && self.history.has_open_changes())
+    }
+
     /// Mark the current text as saved.
     pub fn mark_saved(&mut self) {
         self.saved_revision = self.history.revision();
@@ -347,16 +470,14 @@ impl Document {
 
     /// Effective line ending written on save and shown in the status line.
     pub fn effective_line_ending(&self, use_editorconfig: bool) -> LineEnding {
-        if use_editorconfig {
-            self.editorconfig.end_of_line.unwrap_or(self.line_ending)
-        } else {
-            self.line_ending
-        }
+        self.active_editorconfig(use_editorconfig)
+            .end_of_line
+            .unwrap_or(self.line_ending)
     }
 
     /// Effective charset declared by `.editorconfig`, if enabled.
     pub fn effective_charset(&self, use_editorconfig: bool) -> Option<Charset> {
-        use_editorconfig.then_some(self.editorconfig.charset)?
+        self.active_editorconfig(use_editorconfig).charset
     }
 
     /// Reload `.editorconfig` properties from the document's path.
@@ -368,14 +489,16 @@ impl Document {
     }
 
     /// Read the file at `path`. Return the document and the message for the
-    /// user. A missing file gives an empty document with that path.
+    /// user. A missing file gives an empty document with that path. The
+    /// language comes from `language::detect`: a rule of `rules` first,
+    /// then the built-in detection.
     ///
     /// # Errors
     ///
     /// Returns a message if the path is a directory, cannot be read, or is
     /// not valid UTF-8.
-    pub fn open(id: DocId, path: &Path) -> Result<(Document, String), String> {
-        Self::open_with_editorconfig(id, path, true)
+    pub fn open(id: DocId, path: &Path, rules: &Filetypes) -> Result<(Document, String), String> {
+        Self::open_with_editorconfig(id, path, rules, true)
     }
 
     /// As [`Document::open`], controlling whether `.editorconfig` is loaded.
@@ -387,6 +510,7 @@ impl Document {
     pub fn open_with_editorconfig(
         id: DocId,
         path: &Path,
+        rules: &Filetypes,
         use_editorconfig: bool,
     ) -> Result<(Document, String), String> {
         let shown = path.display();
@@ -401,16 +525,14 @@ impl Document {
         let bytes = match fs::read(path) {
             Ok(bytes) => bytes,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(open_new_doc(id, path, ec));
+                return Ok(open_new_doc(id, path, rules, ec));
             }
             Err(e) => return Err(format!("\"{shown}\" {e}")),
         };
-        if crate::startup::is_on() {
-            crate::startup::mark(&format!("file: read {shown}"));
-        }
+        crate::startup::mark_with(|| format!("file: read {shown}"));
         let text =
             String::from_utf8(bytes).map_err(|_| format!("\"{shown}\" is not valid UTF-8"))?;
-        Ok(finish_open_doc(id, path, &text, ec))
+        Ok(finish_open_doc(id, path, rules, &text, ec))
     }
 
     /// The LSP language id using `path` if given, else the document's language.
@@ -424,7 +546,7 @@ impl Document {
             .lines()
             .next()
             .map_or_else(String::new, |l| l.to_string());
-        language_for(path, &first)
+        crate::editor::language::language_for(path, &first)
     }
 
     /// Validate that saving to `path` (or the document's own path) is
@@ -478,8 +600,12 @@ impl Document {
         cursors: Option<&mut Cursors>,
     ) -> Result<String, String> {
         let target = self.check_save(path, force)?;
-        let own_file = self.path.as_deref() == Some(target.as_path());
-        let ec = self.editorconfig_for_save(&target, own_file, use_editorconfig);
+        let own_file = self.is_own_file(&target);
+        let ec = if use_editorconfig && !own_file {
+            editorconfig::load(&target)
+        } else {
+            self.active_editorconfig(use_editorconfig)
+        };
         let le = ec.end_of_line.unwrap_or(self.line_ending);
         let content = self.disk_text_with(&ec);
         write_atomic(&target, content.as_bytes()).map_err(|e| {
@@ -493,21 +619,6 @@ impl Document {
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
         Ok(format!("\"{name}\" {} written", count_label(&content, le)))
-    }
-
-    fn editorconfig_for_save(
-        &self,
-        target: &Path,
-        own_file: bool,
-        use_editorconfig: bool,
-    ) -> EditorConfig {
-        if !use_editorconfig {
-            EditorConfig::default()
-        } else if own_file {
-            self.editorconfig.clone()
-        } else {
-            editorconfig::load(target)
-        }
     }
 
     fn finish_save(
@@ -527,12 +638,15 @@ impl Document {
                 self.editorconfig = ec.clone();
             }
         }
-        if self.path.as_deref() == Some(target) {
+        if self.is_own_file(target) {
             if ec.trim_trailing_whitespace == Some(true) {
                 self.trim_trailing_in_place(cursors);
             }
             self.mark_saved();
             self.save_count += 1;
+            if let Some(recovery) = self.recovery.take_if(|r| r.loaded) {
+                let _ = fs::remove_file(recovery.file);
+            }
             if let Some(lsp) = &mut self.lsp {
                 lsp.saved = true;
             }
@@ -542,20 +656,22 @@ impl Document {
         }
     }
 
+    /// True if `path` names the file of this buffer, relative or not.
+    fn is_own_file(&self, path: &Path) -> bool {
+        let own = self.path.as_deref();
+        own.is_some_and(|own| super::arglist::same_file(own, path))
+    }
+
     fn trim_trailing_in_place(&mut self, cursors: Option<&mut Cursors>) {
         let edits = core_ec::trim_trailing_edits(&self.text);
         if edits.is_empty() {
             return;
         }
-        let cs = ChangeSet::from_edits(self.text.len_chars(), edits);
         if let Some(cursors) = cursors {
-            self.apply(cs, cursors);
-            for cursor in cursors.iter_mut() {
-                cursor.pos = clamp_normal(&self.text, cursor.pos);
-            }
+            self.apply_edits(edits, cursors);
+            cursors.clamp_normal(&self.text);
         } else {
-            let mut dummy = Cursors::single(0);
-            self.apply(cs, &mut dummy);
+            self.apply_edits(edits, &mut Cursors::single(0));
         }
     }
 
@@ -634,55 +750,65 @@ fn detected_indent_config(text: &Rope) -> IndentConfig {
 }
 
 /// Build a new (not yet on disk) document with resolved `.editorconfig`.
-fn open_new_doc(id: DocId, path: &Path, ec: EditorConfig) -> (Document, String) {
+fn open_new_doc(id: DocId, path: &Path, rules: &Filetypes, ec: EditorConfig) -> (Document, String) {
     let mut doc = Document::scratch(id);
     doc.path = Some(path.to_path_buf());
-    doc.set_language(language_for(path, ""));
-    let charset_note = charset_warning(&ec);
+    doc.set_language(language::detect(rules, path, ""));
     doc.editorconfig = ec;
+    let charset_note = charset_warning(&doc.editorconfig);
     let message = format!("\"{}\" [New]{charset_note}", doc.display_name());
     (doc, message)
 }
 
+/// A document with the text `raw` of a file. If `ec` declares a UTF-8
+/// charset, a byte order mark is not part of the text. If `ec` declares
+/// `end_of_line = cr` and the text has CR and no LF, each CR is a line
+/// break.
+fn doc_from_file_text(id: DocId, raw: &str, ec: &EditorConfig) -> Document {
+    let mut text = raw;
+    if ec.charset.is_some_and(Charset::is_utf8) {
+        text = raw.strip_prefix('\u{feff}').unwrap_or(raw);
+    }
+    let cr_breaks =
+        ec.end_of_line == Some(LineEnding::Cr) && !text.contains('\n') && text.contains('\r');
+    if !cr_breaks {
+        return Document::from_str(id, text);
+    }
+    let normalized = line_ending::normalize_cr_to_lf(text.to_string());
+    let mut doc = Document::from_str(id, &normalized);
+    doc.line_ending = LineEnding::Cr;
+    doc
+}
+
 /// Populate a loaded document from UTF-8 file text and `.editorconfig`.
-fn finish_open_doc(id: DocId, path: &Path, raw: &str, ec: EditorConfig) -> (Document, String) {
-    let stripped = if ec.charset.is_some_and(Charset::is_utf8) {
-        raw.strip_prefix('\u{feff}').unwrap_or(raw)
-    } else {
-        raw
-    };
-    let (mut doc, count_le) = if ec.end_of_line == Some(LineEnding::Cr)
-        && !stripped.contains('\n')
-        && stripped.contains('\r')
-    {
-        let had_final = stripped.ends_with('\r');
-        let normalized = line_ending::normalize_cr_to_lf(stripped.to_string());
-        let mut d = Document::from_str(id, &normalized);
-        d.line_ending = LineEnding::Cr;
-        d.had_final_newline = had_final;
-        (d, LineEnding::Cr)
-    } else {
-        (Document::from_str(id, stripped), LineEnding::Lf)
-    };
+fn finish_open_doc(
+    id: DocId,
+    path: &Path,
+    rules: &Filetypes,
+    raw: &str,
+    ec: EditorConfig,
+) -> (Document, String) {
+    let mut doc = doc_from_file_text(id, raw, &ec);
     doc.path = Some(path.to_path_buf());
     doc.mtime = modified_time(path);
     doc.read_only = !writable(path);
     doc.modifiable = !doc.read_only;
     doc.indent = detected_indent_config(&doc.text);
-    let charset_note = charset_warning(&ec);
     doc.editorconfig = ec;
     doc.refresh_git_branch();
     crate::startup::mark("file: git branch read");
-    let language = language_for(path, doc.text.line(0).to_string().trim_end_matches('\n'));
-    let note = if doc.set_language(language) {
+    let first_line = doc.text.line(0).to_string();
+    let language = language::detect(rules, path, first_line.trim_end_matches('\n'));
+    let size_note = if doc.set_language(language) {
         ""
     } else {
         " (too large for syntax colors)"
     };
     let message = format!(
-        "\"{}\" {}{note}{charset_note}",
+        "\"{}\" {}{size_note}{}",
         doc.display_name(),
-        count_label(raw, count_le)
+        count_label(raw, doc.line_ending),
+        charset_warning(&doc.editorconfig)
     );
     (doc, message)
 }
@@ -757,6 +883,35 @@ mod tests {
         assert!(doc.is_modified());
         doc.mark_saved();
         assert!(!doc.is_modified());
+    }
+
+    #[test]
+    fn edits_apply_as_one_step() {
+        let mut doc = Document::from_str(DocId(1), "abc\n");
+        let mut cursors = Cursors::single(2);
+        doc.apply_edits([Edit::insert(0, "x"), Edit::delete(1..2)], &mut cursors);
+        assert_eq!(doc.text, "xac\n");
+        assert_eq!(cursors.primary().pos, 2);
+        doc.undo();
+        assert_eq!(doc.text, "abc\n");
+    }
+
+    #[test]
+    fn an_edit_that_puts_the_same_text_makes_no_step() {
+        let mut doc = Document::from_str(DocId(1), "abc\n");
+        let mut cursors = Cursors::single(2);
+        let same = || [Edit::replace(0..1, "a"), Edit::delete(1..1)];
+        assert_eq!(doc.apply_edits(same(), &mut cursors), [0, 1]);
+        assert!(!doc.is_modified());
+        let one = [Edit::replace(0..1, "xy"), Edit::replace(1..2, "b")];
+        assert_eq!(doc.apply_edits(one, &mut cursors), [0, 2]);
+        assert_eq!(doc.text, "xybc\n");
+        doc.undo();
+        assert_eq!(
+            (doc.text.to_string().as_str(), doc.is_modified()),
+            ("abc\n", false)
+        );
+        assert_eq!(doc.edits_run, 2);
     }
 
     #[test]

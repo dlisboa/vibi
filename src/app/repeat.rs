@@ -1,8 +1,10 @@
 //! Dot repeat (`.`) and macros (`q`, `@`).
 //!
 //! **Dot repeat.** After each command, `run_resolved` checks whether the
-//! command changed the text (the history revision moved) or started
-//! insert mode. If so, it keeps the `Resolved` command. If insert mode
+//! command edited the text (`Document::edits_run` moved) or started
+//! insert mode. If so, it keeps the `Resolved` command. The history
+//! revision cannot tell this: `rx` on an `x` makes no revision, but `.`
+//! must repeat it. `u` and `<C-r>` are not edits. If insert mode
 //! started, it also keeps every key of the insert session up to `<Esc>`.
 //! `.` runs the kept command again, with the new count if one is typed,
 //! then types the kept insert keys. Storing the resolved command, not the
@@ -17,7 +19,8 @@
 //! runs the last ex command again.
 
 use super::App;
-use crate::commands::{self, edit, normal};
+use crate::commands::{self, normal};
+use crate::editor::document::DocId;
 use crate::editor::mode::Mode;
 use crate::editor::register::Yank;
 use crate::input::key::KeyEvent;
@@ -53,20 +56,14 @@ impl<B: Backend> App<B> {
             return false;
         }
         if let Some((register, keys)) = self.editor.recording.take() {
-            self.editor.registers.set_named(
-                register,
-                Yank {
-                    parts: Vec::new(),
-                    text: keys,
-                    linewise: false,
-                },
-            );
+            let macro_keys = Yank::new(keys, false);
+            self.editor.registers.set_named(register, macro_keys);
         }
         true
     }
 
     /// Run a resolved normal-mode command, and keep it for `.` if it
-    /// changes the text. `.`, `q` and `@` run here.
+    /// edits the text. `.`, `q` and `@` run here.
     pub(super) fn run_resolved(&mut self, resolved: Resolved) {
         if let Resolution::Command(command) = resolved.what {
             if *command == normal::dot_repeat {
@@ -84,9 +81,9 @@ impl<B: Backend> App<B> {
             }
         }
         let from_visual = matches!(self.editor.mode, Mode::Visual(_));
-        let before = self.revision();
+        let before = self.edits_run();
         commands::execute(&mut self.editor, resolved);
-        if self.replaying || from_visual || is_history_command(&resolved) {
+        if self.replaying || from_visual {
             return;
         }
         let repeat = Repeat {
@@ -95,7 +92,7 @@ impl<B: Backend> App<B> {
         };
         if matches!(self.editor.mode, Mode::Insert | Mode::Replace) {
             self.change_in_progress = Some(repeat);
-        } else if self.revision() != before {
+        } else if self.edited_since(before) {
             self.last_change = Some(repeat);
         }
     }
@@ -116,8 +113,17 @@ impl<B: Backend> App<B> {
         }
     }
 
-    fn revision(&self) -> usize {
-        self.editor.current().1.history.revision()
+    /// The current buffer and its count of edits.
+    fn edits_run(&self) -> (DocId, usize) {
+        let doc = self.editor.current().1;
+        (doc.id, doc.edits_run)
+    }
+
+    /// True if the current buffer is the one of `before` and was edited.
+    /// A command that only goes to another buffer (`<C-^>`) edits nothing.
+    fn edited_since(&self, (doc, edits): (DocId, usize)) -> bool {
+        let now = self.edits_run();
+        now.0 == doc && now.1 != edits
     }
 
     /// `.`: run the last change again, with `count` if given.
@@ -180,10 +186,4 @@ impl<B: Backend> App<B> {
         }
         self.macro_depth -= 1;
     }
-}
-
-/// `u` and `<C-r>` change the text but are not changes that `.` repeats.
-fn is_history_command(resolved: &Resolved) -> bool {
-    let history = [&edit::undo, &edit::redo, &edit::earlier, &edit::later];
-    matches!(resolved.what, Resolution::Command(c) if history.iter().any(|h| *c == **h))
 }

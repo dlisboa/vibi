@@ -12,6 +12,7 @@ use crate::core::cursor::Cursor;
 use crate::core::motion::Motion;
 use crate::core::position::clamp_normal;
 use crate::core::search::{Pattern, find};
+use crate::core::textobject::word_at;
 use crate::editor::{Editor, SearchState};
 
 command!(
@@ -102,40 +103,12 @@ fn search_word(editor: &mut Editor, forward: bool, count: usize) {
     let Some(word) = word_at(&doc.text, view.cursors.primary().pos) else {
         return editor.set_error("E348: No string under cursor");
     };
-    let source = format!("\\<{word}\\>\\C");
-    if let Ok(pattern) = Pattern::new(&source) {
-        editor.registers.last_search.clone_from(&source);
+    if let Ok(pattern) = Pattern::whole_word(&doc.text.slice(word).to_string()) {
+        editor.registers.last_search = pattern.source().to_string();
         editor.search = Some(SearchState { pattern, forward });
         editor.hlsearch = true;
         jump(editor, false, count);
     }
-}
-
-/// The word under the cursor, or the first word after it on the line.
-fn word_at(text: &ropey::Rope, pos: usize) -> Option<String> {
-    let line = text.char_to_line(pos.min(text.len_chars()));
-    let end = crate::core::position::line_end_char(text, line);
-    let is_word = |c: char| c.is_alphanumeric() || c == '_';
-    let mut start = (pos..end).find(|&i| is_word(text.char(i)))?;
-    while start > text.line_to_char(line) && is_word(text.char(start - 1)) {
-        start -= 1;
-    }
-    let stop = (start..end)
-        .find(|&i| !is_word(text.char(i)))
-        .unwrap_or(end);
-    Some(regex_escape(&text.slice(start..stop).to_string()))
-}
-
-/// Escape regex meta chars. A word has none, but a word with Unicode
-/// letters stays as it is.
-fn regex_escape(s: &str) -> String {
-    s.chars().fold(String::new(), |mut out, c| {
-        if "\\.+*?()|[]{}^$".contains(c) {
-            out.push('\\');
-        }
-        out.push(c);
-        out
-    })
 }
 
 /// True if the last search matches anywhere. Else show E486 or E35.

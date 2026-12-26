@@ -5,22 +5,26 @@
 //! spaces up to the next tab stop (or `→` with `show_whitespace`), and a control
 //! char becomes `^X`, matching `core::width`.
 
+use std::ops::Range;
+
 use ropey::Rope;
 use unicode_segmentation::UnicodeSegmentation;
 
+use super::highlight::{StyledRange, styled_ranges};
 use super::style::{Modifiers, Style};
 use super::surface::Surface;
 use super::{gutter, statusline};
 use crate::config::options::InlineDiagnostics;
 use crate::core::grapheme::grapheme_width;
 use crate::core::motion::bracket_match;
-use crate::core::position::{last_line, line_end_char, line_len_no_eol};
+use crate::core::position::{last_line, line_bounds, line_len_no_eol};
 use crate::core::rect::Rect;
 use crate::core::search::matches_in_line;
-use crate::core::selection::{Span, selection_spans};
-use crate::core::width::{char_width, display_col};
+use crate::core::selection::{Span, VisualKind, selection_spans};
+use crate::core::width::char_width;
 use crate::editor::Editor;
 use crate::editor::document::Document;
+use crate::editor::inlay::{LinePiece, VisualLine};
 use crate::editor::lsp_state::Severity;
 use crate::editor::mode::Mode;
 use crate::editor::view::View;
@@ -54,17 +58,16 @@ pub fn render(
         bracket_pair,
         focused,
     };
-    let cursor = if opts.soft_wrap && body.w > 0 {
-        render_wrapped(&ctx, surface, primary)
+    if opts.soft_wrap && body.w > 0 {
+        render_wrapped(&ctx, surface);
     } else {
-        for row in 0..text_area.h {
-            let line = view.top_line + usize::from(row);
-            draw_screen_row(&ctx, surface, row, line, view.left_col, true);
+        for y in 0..text_area.h {
+            let row = ctx.row(y, view.top_line + usize::from(y), view.left_col);
+            draw_row(&ctx, surface, row, true);
         }
-        cursor_cell(&doc.text, view, body, doc.effective_tab_width(opts))
-    };
+    }
     statusline::render(editor, view, doc, surface, focused);
-    cursor
+    view.cursor_cell(doc, opts, editor.inlay_hints_active())
 }
 
 /// The inputs that each row of a view needs.
@@ -73,7 +76,7 @@ struct ViewCtx<'a> {
     doc: &'a Document,
     view: &'a View,
     /// The syntax spans on the screen, in paint order, with their styles.
-    highlights: Vec<(usize, usize, Style)>,
+    highlights: Vec<StyledRange>,
     text: &'a Rope,
     text_area: Rect,
     gutter: Rect,
@@ -84,237 +87,203 @@ struct ViewCtx<'a> {
     focused: bool,
 }
 
-/// Draw lines with `soft_wrap` on and return the primary cursor screen cell.
-fn render_wrapped(ctx: &ViewCtx<'_>, surface: &mut Surface, primary: usize) -> Option<(u16, u16)> {
-    let tab = ctx.doc.effective_tab_width(&ctx.editor.config.options);
-    let body_w = usize::from(ctx.body.w).max(1);
-    let last = last_line(ctx.text);
-    let p_line = ctx.text.char_to_line(primary);
-    let p_col = display_col(
-        ctx.text,
-        p_line,
-        primary - ctx.text.line_to_char(p_line),
-        tab,
-    );
-    let (mut screen_row, mut line, mut cursor) = (0u16, ctx.view.top_line, None);
-    while screen_row < ctx.text_area.h {
-        if line > last {
-            let y = ctx.text_area.y + screen_row;
-            surface.set_str(
-                ctx.gutter.x,
-                y,
-                "~",
-                ctx.editor.config.theme.tilde,
-                ctx.body.right(),
-            );
-            screen_row += 1;
-            continue;
-        }
-        let line_w = display_col(ctx.text, line, line_len_no_eol(ctx.text, line), tab);
-        for sub in 0..line_w.max(1).div_ceil(body_w) {
-            if screen_row >= ctx.text_area.h {
-                break;
-            }
-            let start_col = sub * body_w;
-            draw_screen_row(ctx, surface, screen_row, line, start_col, sub == 0);
-            if line == p_line && p_col >= start_col && p_col < start_col + body_w {
-                let x = ctx.body.x + u16::try_from(p_col - start_col).unwrap_or(0);
-                cursor = Some((x, ctx.text_area.y + screen_row));
-            }
-            screen_row += 1;
-        }
-        line += 1;
+impl<'a> ViewCtx<'a> {
+    fn visual_line(&self, line: usize) -> VisualLine<'a> {
+        self.editor.visual_line(self.doc, line)
     }
-    cursor
+
+    /// The screen row `y` of the text area, which shows `line` from display
+    /// column `left`.
+    fn row(&self, y: u16, line: usize, left: usize) -> Row {
+        Row {
+            cells: Rect::new(self.body.x, self.body.y + y, self.body.w, 1),
+            line,
+            left,
+        }
+    }
+
+    /// True if `line` has the background of the cursor line.
+    fn has_cursorline(&self, line: usize) -> bool {
+        self.focused && self.editor.config.options.cursorline && line == self.cursor_line
+    }
 }
 
-/// Draw one screen row for `line`, starting at display column `start_col`.
-fn draw_screen_row(
-    ctx: &ViewCtx<'_>,
-    surface: &mut Surface,
-    row: u16,
+/// One screen row, and the part of the text that it shows.
+#[derive(Debug, Clone, Copy)]
+struct Row {
+    /// The cells for the text, without the gutter.
+    cells: Rect,
+    /// The line of the text.
     line: usize,
-    start_col: usize,
-    first_subrow: bool,
-) {
-    let theme = &ctx.editor.config.theme;
-    let opts = &ctx.editor.config.options;
-    let y = ctx.text_area.y + row;
-    let body_row = Rect::new(ctx.body.x, y, ctx.body.w, 1);
-    if line > last_line(ctx.text) {
+    /// The display column of the line in the first cell.
+    left: usize,
+}
+
+impl Row {
+    /// The screen column of the display column `col`, if the row shows it.
+    fn x_of(self, col: usize) -> Option<u16> {
+        let dx = u16::try_from(col.checked_sub(self.left)?).ok()?;
+        (dx < self.cells.w).then(|| self.cells.x + dx)
+    }
+}
+
+/// One styled text run fed to `draw_segments`.
+struct Segment {
+    text: String,
+    style: Style,
+    is_virtual: bool,
+}
+
+impl Segment {
+    fn real(text: String, style: Style) -> Self {
+        Self {
+            text,
+            style,
+            is_virtual: false,
+        }
+    }
+
+    /// The chars `range` of the document, with no style yet.
+    fn plain(text: &Rope, range: Range<usize>) -> Self {
+        Self::real(text.slice(range).to_string(), Style::new())
+    }
+}
+
+/// Draw lines with `soft_wrap` on.
+fn render_wrapped(ctx: &ViewCtx<'_>, surface: &mut Surface) {
+    let width = usize::from(ctx.body.w);
+    let last = last_line(ctx.text);
+    // The line and the left column of each screen row. An empty line and a
+    // `~` have one row.
+    let starts = (ctx.view.top_line..).flat_map(|line| {
+        let rows = if line > last {
+            1
+        } else {
+            ctx.visual_line(line).rows(width)
+        };
+        (0..rows).map(move |row| (line, row * width))
+    });
+    for (y, (line, left)) in (0..ctx.body.h).zip(starts) {
+        draw_row(ctx, surface, ctx.row(y, line, left), left == 0);
+    }
+}
+
+/// Draw one screen row. Only the first row of a line has the gutter.
+fn draw_row(ctx: &ViewCtx<'_>, surface: &mut Surface, row: Row, is_first: bool) {
+    let config = &ctx.editor.config;
+    let (y, right) = (row.cells.y, row.cells.right());
+    if row.line > last_line(ctx.text) {
         // The `~` is in the first column of the window, as in Vim.
-        surface.set_str(ctx.gutter.x, y, "~", theme.tilde, ctx.body.right());
+        surface.set_str(ctx.gutter.x, y, "~", config.theme.tilde, right);
         return;
     }
-    if first_subrow {
-        gutter::render(
-            surface,
-            ctx.doc,
-            opts,
-            theme,
-            ctx.gutter,
-            y,
-            line,
-            ctx.cursor_line,
-        );
+    if is_first {
+        let gutter = Rect::new(ctx.gutter.x, y, ctx.gutter.w, 1);
+        gutter::render(surface, ctx.doc, config, gutter, row.line, ctx.cursor_line);
     }
-    let has_sub = draw_line(ctx, surface, line, body_row, start_col);
+    let has_sub = draw_line(ctx, surface, row);
     // Windows without the focus are not dimmed: the status line shows the focus.
     if !has_sub {
-        draw_syntax(ctx, surface, body_row, line, start_col);
+        draw_syntax(ctx, surface, row);
     }
-    draw_decorations(ctx, surface, body_row, y, line, start_col);
+    draw_decorations(ctx, surface, row);
 }
 
 /// Apply cursorline, colorcolumn, indent guides, brackets, selections and search.
-fn draw_decorations(
-    ctx: &ViewCtx<'_>,
-    surface: &mut Surface,
-    body_row: Rect,
-    y: u16,
-    line: usize,
-    start_col: usize,
-) {
+fn draw_decorations(ctx: &ViewCtx<'_>, surface: &mut Surface, row: Row) {
     let theme = &ctx.editor.config.theme;
     let opts = &ctx.editor.config.options;
+    let y = row.cells.y;
     if opts.indent_guides {
-        draw_indent_guides(ctx, surface, body_row, line, start_col);
+        draw_indent_guides(ctx, surface, row);
     }
-    if let Some(cc) = opts.colorcolumn
-        && cc > 0
-        && let Some(dx) = (cc - 1).checked_sub(start_col)
-        && dx < usize::from(body_row.w)
+    if let Some(x) = opts
+        .colorcolumn
+        .and_then(|column| row.x_of(column.checked_sub(1)?))
     {
-        let x = body_row.x + u16::try_from(dx).unwrap_or(0);
         surface.set_style(Rect::new(x, y, 1, 1), theme.colorcolumn);
     }
-    if ctx.focused && opts.cursorline && line == ctx.cursor_line {
-        surface.set_style(
-            Rect::new(ctx.text_area.x, y, ctx.text_area.w, 1),
-            theme.cursorline,
-        );
+    if ctx.has_cursorline(row.line) {
+        let window_row = Rect::new(ctx.text_area.x, y, ctx.text_area.w, 1);
+        surface.set_style(window_row, theme.cursorline);
     }
-    draw_bracket_pair(ctx, surface, body_row, line, start_col);
+    draw_bracket_pair(ctx, surface, row);
     if ctx.focused {
-        draw_selections(ctx, surface, body_row, line, start_col);
-        draw_secondary_cursors(ctx, surface, body_row, line, start_col);
+        draw_selections(ctx, surface, row);
+        draw_secondary_cursors(ctx, surface, row);
     }
-    draw_search_matches(ctx, surface, body_row, line, start_col);
-    draw_diagnostic_undercurl(ctx, surface, body_row, line, start_col);
-    draw_inline_diagnostic(ctx, surface, body_row, line, start_col);
+    draw_search_matches(ctx, surface, row);
+    draw_diagnostic_undercurl(ctx, surface, row);
+    draw_inline_diagnostic(ctx, surface, row);
 }
 
-/// Apply `UNDERCURL` with severity underline color to diagnostics on `line`.
-fn draw_diagnostic_undercurl(
-    ctx: &ViewCtx<'_>,
-    surface: &mut Surface,
-    row: Rect,
-    line: usize,
-    start_col: usize,
-) {
-    let line_start = ctx.text.line_to_char(line);
-    let line_end = line_end_char(ctx.text, line);
+/// Apply `UNDERCURL` with severity underline color to the diagnostics on the row.
+fn draw_diagnostic_undercurl(ctx: &ViewCtx<'_>, surface: &mut Surface, row: Row) {
+    let line = line_bounds(ctx.text, row.line);
     let theme = &ctx.editor.config.theme;
     for diag in &ctx.doc.diagnostics {
-        let (s, e) = (diag.range.0.max(line_start), diag.range.1.min(line_end));
-        if s >= line_end || diag.range.1 <= line_start {
+        let (s, e) = (diag.range.0.max(line.start), diag.range.1.min(line.end));
+        if s >= line.end || diag.range.1 <= line.start {
             continue;
         }
-        let end = e.max(s + 1).min(line_end);
-        if s < end {
-            let mut style = Style::new().add(Modifiers::UNDERCURL);
-            style.underline_color = severity_style(theme, diag.severity).fg;
-            style_span(ctx, surface, row, (s, end), start_col, style);
-        }
+        // An empty range covers the char at its start.
+        let end = e.max(s + 1);
+        let mut style = Style::new().add(Modifiers::UNDERCURL);
+        style.underline_color = severity_style(theme, diag.severity).fg;
+        style_span(ctx, surface, row, (s, end), style);
     }
 }
 
-/// Draw truncated `■ message` at the end of `line` according to `inline_diagnostics`.
-fn draw_inline_diagnostic(
-    ctx: &ViewCtx<'_>,
-    surface: &mut Surface,
-    row: Rect,
-    line: usize,
-    start_col: usize,
-) {
-    let show = match ctx.editor.config.options.inline_diagnostics {
+/// Draw truncated `■ message` at the end of the line according to `inline_diagnostics`.
+fn draw_inline_diagnostic(ctx: &ViewCtx<'_>, surface: &mut Surface, row: Row) {
+    let config = &ctx.editor.config;
+    let show = match config.options.inline_diagnostics {
         InlineDiagnostics::Off => false,
-        InlineDiagnostics::CursorLine => ctx.focused && line == ctx.cursor_line,
+        InlineDiagnostics::CursorLine => ctx.focused && row.line == ctx.cursor_line,
         InlineDiagnostics::All => true,
     };
     if !show {
         return;
     }
-    let worst = ctx
-        .doc
-        .diagnostics
-        .iter()
-        .filter(|d| ctx.text.char_to_line(d.range.0.min(ctx.text.len_chars())) == line)
-        .min_by_key(|d| d.severity);
-    let Some(diag) = worst else {
+    let Some(diag) = ctx.doc.worst_diagnostic(row.line) else {
         return;
     };
-    let tab = ctx.doc.effective_tab_width(&ctx.editor.config.options);
-    let end_col = display_col(ctx.text, line, line_len_no_eol(ctx.text, line), tab) + 2;
-    let Some(dx) = end_col.checked_sub(start_col) else {
+    let right = row.cells.right();
+    let end_col = ctx.visual_line(row.line).width() + 2;
+    let Some(x) = row.x_of(end_col).filter(|x| x + 3 < right) else {
         return;
     };
-    let x = row.x.saturating_add(u16::try_from(dx).unwrap_or(u16::MAX));
-    if x + 3 >= row.right() {
-        return;
+    let mut style = severity_style(&config.theme, diag.severity);
+    if ctx.has_cursorline(row.line) {
+        style = style.patch(config.theme.cursorline);
     }
-    let msg = diag.message.lines().next().unwrap_or("");
-    let text = format!("■ {msg}");
-    let style = severity_style(&ctx.editor.config.theme, diag.severity);
-    let bg_style = if ctx.focused && ctx.editor.config.options.cursorline && line == ctx.cursor_line
-    {
-        style.patch(ctx.editor.config.theme.cursorline)
-    } else {
-        style
-    };
-    surface.set_str(x, row.y, &text, bg_style, row.right());
+    let text = format!("■ {}", diag.message.lines().next().unwrap_or(""));
+    surface.set_str(x, row.cells.y, &text, style, right);
 }
 
-/// Highlight the cursor's bracket and its match when either falls on `line`.
-fn draw_bracket_pair(
-    ctx: &ViewCtx<'_>,
-    surface: &mut Surface,
-    body_row: Rect,
-    line: usize,
-    start_col: usize,
-) {
+/// Highlight the cursor's bracket and its match if they are on the row.
+fn draw_bracket_pair(ctx: &ViewCtx<'_>, surface: &mut Surface, row: Row) {
     let Some((a, b)) = ctx.bracket_pair else {
         return;
     };
     let style = ctx.editor.config.theme.match_bracket;
     for pos in [a, b] {
-        if ctx.text.char_to_line(pos) == line {
-            style_span(ctx, surface, body_row, (pos, pos + 1), start_col, style);
+        if ctx.text.char_to_line(pos) == row.line {
+            style_span(ctx, surface, row, (pos, pos + 1), style);
         }
     }
 }
 
 /// Draw `│` indent guides inside leading whitespace at multiples of the
 /// document's indent width.
-fn draw_indent_guides(
-    ctx: &ViewCtx<'_>,
-    surface: &mut Surface,
-    row: Rect,
-    line: usize,
-    start_col: usize,
-) {
+fn draw_indent_guides(ctx: &ViewCtx<'_>, surface: &mut Surface, row: Row) {
     let opts = &ctx.editor.config.options;
     let tab = ctx.doc.effective_tab_width(opts);
     let step = ctx.doc.effective_indent_width(opts);
-    let indent = leading_indent(ctx.text, line, tab);
+    let indent = leading_indent(ctx.text, row.line, tab);
     let style = ctx.editor.config.theme.indent_guide;
-    let mut col = 0;
-    while col < indent {
-        if col >= start_col && col - start_col < usize::from(row.w) {
-            let x = row.x + u16::try_from(col - start_col).unwrap_or(0);
-            surface.set_str(x, row.y, "│", style, row.right());
-        }
-        col += step;
+    for x in (0..indent).step_by(step).filter_map(|col| row.x_of(col)) {
+        surface.set_str(x, row.cells.y, "│", style, row.cells.right());
     }
 }
 
@@ -344,103 +313,81 @@ fn raw_indent(text: &Rope, line: usize, tab: usize) -> Option<usize> {
     None
 }
 
-/// In a visual mode: the selection of each cursor on `line`.
-fn draw_selections(
-    ctx: &ViewCtx<'_>,
-    surface: &mut Surface,
-    row: Rect,
-    line: usize,
-    start_col: usize,
-) {
+/// In a visual mode: the selection of each cursor on the row.
+fn draw_selections(ctx: &ViewCtx<'_>, surface: &mut Surface, row: Row) {
     let Mode::Visual(kind) = ctx.editor.mode else {
         return;
     };
     let tab = ctx.doc.effective_tab_width(&ctx.editor.config.options);
     for cursor in ctx.view.cursors.iter() {
         for span in selection_spans(ctx.text, cursor, kind, tab) {
-            style_line_part(
-                ctx,
-                surface,
-                row,
-                line,
-                span,
-                start_col,
-                ctx.editor.config.theme.selection,
-            );
+            draw_selection(ctx, surface, row, span, kind);
         }
     }
 }
 
-/// The matches of the search preview, or of the last search while `hlsearch` is on.
-fn draw_search_matches(
+/// Style the part of `span` that is on the row.
+///
+/// A line break has no char on the screen. It gets the cell after the text
+/// if it is all that the span has on the line, so the selection of an empty
+/// line shows. It also gets the cell at the end of a charwise selection:
+/// there, `v$` and `v$h` select different text.
+fn draw_selection(
     ctx: &ViewCtx<'_>,
     surface: &mut Surface,
-    row: Rect,
-    line: usize,
-    start_col: usize,
+    row: Row,
+    span: Span,
+    kind: VisualKind,
 ) {
-    let editor = ctx.editor;
-    let last = editor
-        .search
-        .as_ref()
-        .filter(|_| editor.hlsearch)
-        .map(|s| &s.pattern);
-    if let Some(pattern) = editor.search_preview.as_ref().or(last) {
-        for (start, end) in matches_in_line(ctx.text, line, pattern) {
-            style_span(
-                ctx,
-                surface,
-                row,
-                (start, end),
-                start_col,
-                editor.config.theme.search_match,
-            );
-        }
+    let style = ctx.editor.config.theme.selection;
+    let line = line_bounds(ctx.text, row.line);
+    let (start, end) = (span.start.max(line.start), span.end.min(line.end));
+    if start < end {
+        style_span(ctx, surface, row, (start, end), style);
+    }
+    let takes_break = span.start <= line.end && span.end > line.end;
+    let ends_here = kind == VisualKind::Char && span.end == line.end + 1;
+    if takes_break && (start >= end || ends_here) {
+        style_line_break(ctx, surface, row, style);
     }
 }
 
-/// Draw the cursors other than the primary one that are on `line`.
-fn draw_secondary_cursors(
-    ctx: &ViewCtx<'_>,
-    surface: &mut Surface,
-    row: Rect,
-    line: usize,
-    start_col: usize,
-) {
+/// Give the cell after the text of the row's line the style `style`, if
+/// visible. A line break has no char on the screen.
+fn style_line_break(ctx: &ViewCtx<'_>, surface: &mut Surface, row: Row, style: Style) {
+    let len = line_len_no_eol(ctx.text, row.line);
+    let col = ctx.visual_line(row.line).col_of(len);
+    if let Some(x) = row.x_of(col) {
+        surface.set_style(Rect::new(x, row.cells.y, 1, 1), style);
+    }
+}
+
+/// Highlight the matches of the search that the screen shows.
+fn draw_search_matches(ctx: &ViewCtx<'_>, surface: &mut Surface, row: Row) {
+    let Some(pattern) = ctx.editor.shown_search() else {
+        return;
+    };
+    let style = ctx.editor.config.theme.search_match;
+    for span in matches_in_line(ctx.text, row.line, pattern) {
+        style_span(ctx, surface, row, span, style);
+    }
+}
+
+/// Draw the cursors other than the primary one that are on the row.
+fn draw_secondary_cursors(ctx: &ViewCtx<'_>, surface: &mut Surface, row: Row) {
     let primary = ctx.view.cursors.primary_index();
+    let style = ctx.editor.config.theme.secondary_cursor;
     for (i, cursor) in ctx.view.cursors.iter().enumerate() {
         let pos = cursor.pos.min(ctx.text.len_chars());
-        if i != primary && ctx.text.char_to_line(pos) == line {
-            style_span(
-                ctx,
-                surface,
-                row,
-                (pos, pos + 1),
-                start_col,
-                ctx.editor.config.theme.secondary_cursor,
-            );
+        if i == primary || ctx.text.char_to_line(pos) != row.line {
+            continue;
         }
-    }
-}
-
-/// Style the part of `span` that is on `line`. An empty line inside the
-/// span gets one styled cell, so a linewise selection shows on it.
-fn style_line_part(
-    ctx: &ViewCtx<'_>,
-    surface: &mut Surface,
-    row: Rect,
-    line: usize,
-    span: Span,
-    start_col: usize,
-    style: Style,
-) {
-    let line_start = ctx.text.line_to_char(line);
-    let line_end = line_end_char(ctx.text, line);
-    let (start, end) = (span.start.max(line_start), span.end.min(line_end));
-    if start < end {
-        style_span(ctx, surface, row, (start, end), start_col, style);
-    } else if span.start <= line_start && span.end > line_end && start_col == 0 {
-        surface.set_style(Rect::new(row.x, row.y, 1.min(row.w), 1), style);
+        let line = line_bounds(ctx.text, row.line);
+        if pos < line.end {
+            style_span(ctx, surface, row, (pos, pos + 1), style);
+        } else {
+            style_line_break(ctx, surface, row, style);
+        }
     }
 }
 
@@ -448,46 +395,34 @@ fn style_line_part(
 fn style_span(
     ctx: &ViewCtx<'_>,
     surface: &mut Surface,
-    row: Rect,
+    row: Row,
     (start, end): (usize, usize),
-    left: usize,
     style: Style,
 ) {
-    let tab = ctx.doc.effective_tab_width(&ctx.editor.config.options);
-    let line = ctx.text.char_to_line(start);
-    let line_start = ctx.text.line_to_char(line);
-    let from = display_col(ctx.text, line, start - line_start, tab).max(left) - left;
-    let to = display_col(ctx.text, line, end - line_start, tab)
-        .saturating_sub(left)
-        .min(usize::from(row.w));
-    if to > from {
-        let (x, w) = (
-            u16::try_from(from).unwrap_or(0),
-            u16::try_from(to - from).unwrap_or(0),
-        );
-        surface.set_style(Rect::new(row.x + x, row.y, w, 1), style);
+    let line_start = ctx.text.line_to_char(row.line);
+    let line_len = line_len_no_eol(ctx.text, row.line);
+    let s = (start - line_start).min(line_len);
+    let e = (end - line_start).min(line_len);
+    for (vis_from, vis_to) in ctx.visual_line(row.line).spans(s, e) {
+        let from = vis_from.max(row.left) - row.left;
+        let to = vis_to
+            .saturating_sub(row.left)
+            .min(usize::from(row.cells.w));
+        if to > from {
+            let (x, w) = (
+                u16::try_from(from).unwrap_or(0),
+                u16::try_from(to - from).unwrap_or(0),
+            );
+            surface.set_style(Rect::new(row.cells.x + x, row.cells.y, w, 1), style);
+        }
     }
 }
 
 /// The syntax highlights of `lines`, with the theme style of each scope.
 /// A help document gets the `|tag|` links on top.
-fn syntax_styles(
-    editor: &Editor,
-    doc: &Document,
-    lines: std::ops::Range<usize>,
-) -> Vec<(usize, usize, Style)> {
+fn syntax_styles(editor: &Editor, doc: &Document, lines: Range<usize>) -> Vec<StyledRange> {
     let theme = &editor.config.theme;
-    let mut out = Vec::new();
-    if let Some(syntax) = &doc.syntax {
-        let style =
-            |h: crate::syntax::Highlight| (h.start, h.end, theme.get(syntax.scope(h.capture)));
-        out.extend(
-            syntax
-                .highlights(&doc.text, lines.clone())
-                .into_iter()
-                .map(style),
-        );
-    }
+    let mut out = styled_ranges(doc.syntax.as_ref(), &doc.text, lines.clone(), theme);
     if doc.help.is_some() {
         out.extend(help_links(
             &doc.text,
@@ -499,11 +434,7 @@ fn syntax_styles(
 }
 
 /// The `|tag|` links on `lines` of a help document, with `style`.
-fn help_links(
-    text: &Rope,
-    lines: std::ops::Range<usize>,
-    style: Style,
-) -> Vec<(usize, usize, Style)> {
+fn help_links(text: &Rope, lines: Range<usize>, style: Style) -> Vec<StyledRange> {
     let end = lines.end.min(text.len_lines());
     (lines.start..end)
         .flat_map(|line| {
@@ -516,19 +447,13 @@ fn help_links(
         .collect()
 }
 
-/// Paint the syntax spans that touch `line`, each clipped to the line.
-fn draw_syntax(ctx: &ViewCtx<'_>, surface: &mut Surface, row: Rect, line: usize, start_col: usize) {
-    let (start, end) = (ctx.text.line_to_char(line), line_end_char(ctx.text, line));
+/// Paint the syntax spans that touch the row, each clipped to the line.
+fn draw_syntax(ctx: &ViewCtx<'_>, surface: &mut Surface, row: Row) {
+    let line = line_bounds(ctx.text, row.line);
     for &(s, e, style) in &ctx.highlights {
-        if s < end && e > start && style != Style::new() {
-            style_span(
-                ctx,
-                surface,
-                row,
-                (s.max(start), e.min(end)),
-                start_col,
-                style,
-            );
+        if s < line.end && e > line.start && style != Style::new() {
+            let span = (s.max(line.start), e.min(line.end));
+            style_span(ctx, surface, row, span, style);
         }
     }
 }
@@ -542,47 +467,56 @@ pub fn severity_style(theme: &crate::ui::theme::Theme, severity: Severity) -> St
     }
 }
 
-/// Draw the text of `line` into the one-row rect `row`, from display column
-/// `left_col`. Return true if live `:s` preview edits were drawn on this line.
-fn draw_line(
-    ctx: &ViewCtx<'_>,
-    surface: &mut Surface,
-    line: usize,
-    row: Rect,
-    left_col: usize,
-) -> bool {
+/// Draw the text of the row. Return true if live `:s` preview edits were
+/// drawn on its line.
+fn draw_line(ctx: &ViewCtx<'_>, surface: &mut Surface, row: Row) -> bool {
     if ctx.focused
         && !ctx.editor.sub_preview.is_empty()
-        && let Some(segments) = preview_segments(ctx, line)
+        && let Some(segments) = preview_segments(ctx, row.line)
     {
-        draw_segments(ctx, surface, &segments, row, left_col);
+        draw_segments(ctx, surface, &segments, row);
         return true;
     }
-    let line_start = ctx.text.line_to_char(line);
-    let len = line_len_no_eol(ctx.text, line);
-    let content = ctx.text.slice(line_start..line_start + len).to_string();
-    let segs = [(content, Style::new())];
-    let col = draw_segments(ctx, surface, &segs, row, left_col);
-    let opts = &ctx.editor.config.options;
-    if opts.show_whitespace && col >= left_col && ctx.text.line(line).chars().last() == Some('\n') {
-        let dx = u16::try_from(col - left_col).unwrap_or(u16::MAX);
-        if row.x.saturating_add(dx) < row.right() {
-            surface.set_str(
-                row.x + dx,
-                row.y,
-                "⏎",
-                ctx.editor.config.theme.whitespace,
-                row.right(),
-            );
-        }
+    let end_col = draw_segments(ctx, surface, &line_segments(ctx, row.line), row);
+    if ctx.editor.config.options.show_whitespace
+        && ctx.text.line(row.line).chars().last() == Some('\n')
+        && let Some(x) = row.x_of(end_col)
+    {
+        let style = ctx.editor.config.theme.whitespace;
+        surface.set_str(x, row.cells.y, "⏎", style, row.cells.right());
     }
     false
 }
 
+/// Build real-text and virtual inlay-hint segments for `line`.
+fn line_segments(ctx: &ViewCtx<'_>, line: usize) -> Vec<Segment> {
+    let line_start = ctx.text.line_to_char(line);
+    let visual = ctx.visual_line(line);
+    if !visual.has_hints() {
+        return vec![Segment::plain(ctx.text, line_bounds(ctx.text, line))];
+    }
+    let hint_style = ctx.editor.config.theme.inlay_hint;
+    visual
+        .pieces()
+        .into_iter()
+        .map(|piece| match piece {
+            LinePiece::Text {
+                char_start,
+                char_end,
+                ..
+            } => Segment::plain(ctx.text, line_start + char_start..line_start + char_end),
+            LinePiece::Hint { text, .. } => Segment {
+                text,
+                style: hint_style,
+                is_virtual: true,
+            },
+        })
+        .collect()
+}
+
 /// Build `(text, style)` pieces for `line` with planned `:s` edits applied in memory.
-fn preview_segments(ctx: &ViewCtx<'_>, line: usize) -> Option<Vec<(String, Style)>> {
-    let start = ctx.text.line_to_char(line);
-    let end = line_end_char(ctx.text, line);
+fn preview_segments(ctx: &ViewCtx<'_>, line: usize) -> Option<Vec<Segment>> {
+    let Range { start, end } = line_bounds(ctx.text, line);
     let line_edits: Vec<_> = ctx
         .editor
         .sub_preview
@@ -596,54 +530,55 @@ fn preview_segments(ctx: &ViewCtx<'_>, line: usize) -> Option<Vec<(String, Style
     let mut at = start;
     let style = ctx.editor.config.theme.preview;
     for edit in line_edits {
-        let s = edit.start.max(at).min(end);
-        let e = edit.end.min(end);
+        let (s, e) = (edit.start.max(at).min(end), edit.end.min(end));
         if s > at {
-            out.push((ctx.text.slice(at..s).to_string(), Style::new()));
+            out.push(Segment::plain(ctx.text, at..s));
         }
         let rep = edit.text.as_deref().unwrap_or("").replace('\n', "⏎");
         if !rep.is_empty() {
-            out.push((rep, style));
+            out.push(Segment::real(rep, style));
         }
         at = e;
     }
     if at < end {
-        out.push((ctx.text.slice(at..end).to_string(), Style::new()));
+        out.push(Segment::plain(ctx.text, at..end));
     }
     Some(out)
 }
 
-/// Draw styled text segments by extended grapheme cluster starting at `left_col`.
+/// Draw styled text segments by extended grapheme cluster. Return the
+/// display column after the last cluster drawn.
 fn draw_segments(
     ctx: &ViewCtx<'_>,
     surface: &mut Surface,
-    segments: &[(String, Style)],
-    row: Rect,
-    left_col: usize,
+    segments: &[Segment],
+    row: Row,
 ) -> usize {
     let opts = &ctx.editor.config.options;
     let tab = ctx.doc.effective_tab_width(opts);
     let ws_style = ctx.editor.config.theme.whitespace;
+    let (y, right) = (row.cells.y, row.cells.right());
     let mut col = 0usize;
-    let mut x = row.x;
-    for (text, base_style) in segments {
-        for g in text.graphemes(true) {
+    let mut x = row.cells.x;
+    for seg in segments {
+        let show_ws = opts.show_whitespace && !seg.is_virtual;
+        for g in seg.text.graphemes(true) {
             let w = grapheme_width(g, tab, col);
-            if col + w > left_col {
-                if col < left_col {
-                    let pad = " ".repeat(col + w - left_col);
-                    x = surface.set_str(x, row.y, &pad, *base_style, row.right());
+            if col + w > row.left {
+                if col < row.left {
+                    let pad = " ".repeat(col + w - row.left);
+                    x = surface.set_str(x, y, &pad, seg.style, right);
                 } else if g.chars().count() == 1 {
                     let c = g.chars().next().unwrap_or(' ');
-                    let (shown, st) = cell_text(c, w, opts.show_whitespace, ws_style);
-                    x = surface.set_str(x, row.y, &shown, base_style.patch(st), row.right());
+                    let (shown, st) = cell_text(c, w, show_ws, ws_style);
+                    x = surface.set_str(x, y, &shown, seg.style.patch(st), right);
                 } else {
                     let wu = u16::try_from(w).unwrap_or(1);
-                    x = surface.set_grapheme(x, row.y, g, wu, *base_style, row.right());
+                    x = surface.set_grapheme(x, y, g, wu, seg.style, right);
                 }
             }
             col += w;
-            if x >= row.right() {
+            if x >= right {
                 return col;
             }
         }
@@ -665,20 +600,4 @@ fn cell_text(c: char, w: usize, show_ws: bool, ws_style: Style) -> (String, Styl
         c if c.is_control() => ("^?".to_string(), Style::new()),
         c => (c.to_string(), Style::new()),
     }
-}
-
-/// The screen cell of the primary cursor, if it is inside `body`.
-fn cursor_cell(text: &Rope, view: &View, body: Rect, tab: usize) -> Option<(u16, u16)> {
-    let pos = view.cursors.primary().pos.min(text.len_chars());
-    let line = text.char_to_line(pos);
-    let col = display_col(text, line, pos - text.line_to_char(line), tab);
-    let row = line.checked_sub(view.top_line)?;
-    let x = col.checked_sub(view.left_col)?;
-    if row >= usize::from(body.h) || x >= usize::from(body.w) {
-        return None;
-    }
-    Some((
-        body.x + u16::try_from(x).ok()?,
-        body.y + u16::try_from(row).ok()?,
-    ))
 }

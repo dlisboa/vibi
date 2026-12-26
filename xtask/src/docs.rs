@@ -9,7 +9,7 @@
 use std::fs;
 
 use vibi::commands::ex::set::{OPTION_SPECS, OptionKind};
-use vibi::commands::ex::{EX_COMMANDS, hidden_commands};
+use vibi::commands::ex::{EX_COMMANDS, ExCommand, hidden_commands};
 use vibi::config::options::Options;
 use vibi::input::default_keys::default_keymaps;
 use vibi::input::keymap::Keymap;
@@ -53,13 +53,12 @@ fn ex_commands() -> String {
     out.push_str("A command matches its full name, any prefix of the name that starts with the abbreviation, or an alias (ADR 0005).\n\n");
     out.push_str("| Name | Shortest form | Aliases | `!` | Description |\n|---|---|---|---|---|\n");
     for c in EX_COMMANDS.iter() {
-        let aliases: Vec<String> = c.aliases.iter().map(|a| format!("`:{a}`")).collect();
         let bang = if c.bang { "yes" } else { "" };
         out.push_str(&format!(
             "| `:{}` | `:{}` | {} | {bang} | {} |\n",
             c.name,
             c.abbrev,
-            aliases.join(", "),
+            aliases(c),
             c.doc
         ));
     }
@@ -69,18 +68,22 @@ fn ex_commands() -> String {
     out
 }
 
+fn aliases(c: &ExCommand) -> String {
+    let aliases: Vec<String> = c.aliases.iter().map(|a| format!("`:{a}`")).collect();
+    aliases.join(", ")
+}
+
 /// The hidden commands: their code stays, but they do not run.
 fn hidden_table() -> String {
     let mut out = String::from("\n## Hidden commands\n\n");
     out.push_str("These commands are in the code, but they are hidden: they do not run, and they are not in the list above, in the completion or in `:help`. See `commands::ex::HIDDEN`.\n\n");
     out.push_str("| Name | Shortest form | Aliases | Description |\n|---|---|---|---|\n");
     for c in hidden_commands() {
-        let aliases: Vec<String> = c.aliases.iter().map(|a| format!("`:{a}`")).collect();
         out.push_str(&format!(
             "| `:{}` | `:{}` | {} | {} |\n",
             c.name,
             c.abbrev,
-            aliases.join(", "),
+            aliases(c),
             c.doc
         ));
     }

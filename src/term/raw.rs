@@ -5,7 +5,8 @@
 //! terminal, or the user's shell stays in raw mode on the alternate
 //! screen. With `panic = "abort"` there is no unwinding and `Drop` does
 //! not run, so `install_panic_hook` restores the terminal before the
-//! panic message is printed.
+//! panic message is printed. The hook first saves the unsaved text
+//! (`editor::recovery`).
 
 use std::io::{self, Write};
 use std::sync::OnceLock;
@@ -62,6 +63,27 @@ fn restore_sequence() -> String {
     .concat()
 }
 
+/// Enter the alternate screen, and turn on bracketed paste and the reports
+/// that vibi reads: keys, focus and color scheme. `restore_terminal` undoes
+/// this.
+///
+/// # Errors
+///
+/// Returns the error of the write.
+pub fn enter_screen() -> io::Result<()> {
+    let sequence = [
+        escape::ENTER_ALT_SCREEN,
+        escape::ENABLE_BRACKETED_PASTE,
+        escape::ENABLE_KEY_REPORTING,
+        escape::ENABLE_FOCUS_EVENTS,
+        escape::ENABLE_SCHEME_EVENTS,
+    ]
+    .concat();
+    let mut out = io::stdout();
+    out.write_all(sequence.as_bytes())?;
+    out.flush()
+}
+
 /// Restore the screen and the terminal settings. Safe to call more than
 /// once. Errors are ignored: this runs on the way out.
 pub fn restore_terminal() {
@@ -73,29 +95,26 @@ pub fn restore_terminal() {
     }
 }
 
-/// Install a panic hook that restores the terminal, then runs the previous
-/// hook (which prints the panic message).
-pub fn install_panic_hook() {
+/// Install a panic hook. It runs `rescue`, restores the terminal, runs the
+/// previous hook (which prints the panic message), then prints the text
+/// that `rescue` returned.
+///
+/// `rescue` saves the user's text, so it runs first: a terminal that is
+/// gone or blocked cannot stop it. It must not panic, because a panic in
+/// the hook aborts at once.
+pub fn install_panic_hook(rescue: impl Fn() -> String + Send + Sync + 'static) {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
+        let report = rescue();
         restore_terminal();
         previous(info);
+        // Not `eprint!`: it panics if stderr is closed.
+        let _ = io::stderr().write_all(report.as_bytes());
     }));
 }
 
-/// Give the terminal back to the shell: restore the screen and the saved
-/// settings. `resume` undoes this.
-///
-/// # Errors
-///
-/// Never in this version; the signature leaves room for a failed write.
-pub fn suspend() -> io::Result<()> {
-    restore_terminal();
-    Ok(())
-}
-
-/// Take the terminal again after `suspend`: raw mode, the alternate screen
-/// and bracketed paste.
+/// Take the terminal again after `restore_terminal` gave it to the shell:
+/// raw mode, the alternate screen and bracketed paste.
 ///
 /// # Errors
 ///
@@ -104,15 +123,5 @@ pub fn resume() -> io::Result<()> {
     if let Some(original) = ORIGINAL.get() {
         sys::set_termios(STDIN, &sys::make_raw(original))?;
     }
-    let mut out = io::stdout();
-    write!(
-        out,
-        "{}{}{}{}{}",
-        escape::ENTER_ALT_SCREEN,
-        escape::ENABLE_BRACKETED_PASTE,
-        escape::ENABLE_KEY_REPORTING,
-        escape::ENABLE_FOCUS_EVENTS,
-        escape::ENABLE_SCHEME_EVENTS
-    )?;
-    out.flush()
+    enter_screen()
 }

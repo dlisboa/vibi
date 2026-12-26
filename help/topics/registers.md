@@ -16,6 +16,9 @@ command: `"ayy` yanks the line into register `a`, `"ap` pastes it.
 | `":` | the last ex command (read only) |
 | `".` | the last inserted text (read only) |
 
+With `--headless` (|cli|), `"+` and `"*` are a private clipboard of that
+run. The macOS clipboard does not change.
+
 A yank at several cursors keeps one part per cursor; a paste with the same
 number of cursors gives each cursor its part (|multicursor|).
 

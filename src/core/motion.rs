@@ -11,8 +11,9 @@
 //! | `Linewise` | all the lines from the cursor line to the `pos` line | `j k G gg` |
 //!
 //! Motions return raw positions. `l` and `w` can return the position of a
-//! line ending, because `dl` and `dw` need it. The normal-mode command
-//! clamps the result with `position::clamp_normal`.
+//! line ending, because `dl` and `dw` need it. The command that moves the
+//! cursor clamps the result with `MotionCtx::clamp`: to the last char in
+//! normal mode, and to the line ending in a visual mode.
 //!
 //! A motion that cannot move returns `None`. Vi then does nothing, and an
 //! operator is cancelled. With a count, a motion goes as far as it can.
@@ -31,6 +32,7 @@ pub use find::bracket_match;
 use ropey::Rope;
 
 use crate::core::cursor::Cursor;
+use crate::core::position::{clamp_normal, clamp_visual};
 use crate::core::search::{self, Pattern};
 
 /// How an operator uses the text between the cursor and a motion result.
@@ -154,7 +156,7 @@ pub enum Motion {
 }
 
 /// The view that `H`, `M`, `L`, `gj` and `gk` need.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ViewInfo {
     /// The first line on the screen.
     pub top: usize,
@@ -240,10 +242,12 @@ pub struct MotionCtx<'a> {
     pub last_find: Option<CharSearch>,
     /// The last `/` or `?` search: the pattern, and true for forward.
     pub search: Option<(&'a Pattern, bool)>,
-    /// The view, for `H`, `M` and `L`.
+    /// The view, for `H`, `M`, `L`, `gj` and `gk`.
     pub view: Option<ViewInfo>,
     /// The marks of the document, for `'x` and `` `x ``.
     pub marks: &'a [(char, usize)],
+    /// True in a visual mode: the cursor can be on a line ending.
+    pub visual: bool,
 }
 
 impl Default for MotionCtx<'_> {
@@ -254,6 +258,26 @@ impl Default for MotionCtx<'_> {
             search: None,
             view: None,
             marks: &[],
+            visual: false,
+        }
+    }
+}
+
+impl MotionCtx<'_> {
+    /// The context for a motion that needs only the tab width: `j` and `k`.
+    pub fn with_tab_width(tab_width: usize) -> Self {
+        Self {
+            tab_width,
+            ..Self::default()
+        }
+    }
+
+    /// Clamp `pos` to a place that the cursor can have.
+    pub fn clamp(&self, text: &Rope, pos: usize) -> usize {
+        if self.visual {
+            clamp_visual(text, pos)
+        } else {
+            clamp_normal(text, pos)
         }
     }
 }
@@ -271,90 +295,68 @@ pub fn apply_motion(
 ) -> Option<MotionResult> {
     let n = count.unwrap_or(1).max(1);
     let pos = cursor.pos.min(text.len_chars());
-    let tab = ctx.tab_width;
+    // Many motions are one step that repeats `n` times.
+    let steps = |step: fn(&Rope, usize) -> Option<usize>| repeat(n, pos, |p| step(text, p));
+    let words = |step: fn(&Rope, usize, bool) -> Option<usize>, big: bool| {
+        repeat(n, pos, |p| step(text, p, big))
+    };
     match motion {
-        Motion::Left => line::left(text, pos, n).map(exclusive),
-        Motion::Right => line::right(text, pos, n).map(exclusive),
-        Motion::Up => line::vertical(text, cursor, n, false, tab),
-        Motion::Down => line::vertical(text, cursor, n, true, tab),
-        Motion::ScreenUp => line::vertical_screen(
-            text,
-            cursor,
-            n,
-            false,
-            tab,
-            ctx.view.unwrap_or(ViewInfo {
-                top: 0,
-                height: 0,
-                scrolloff: 0,
-                body_width: 0,
-                soft_wrap: false,
-            }),
-        ),
-        Motion::ScreenDown => line::vertical_screen(
-            text,
-            cursor,
-            n,
-            true,
-            tab,
-            ctx.view.unwrap_or(ViewInfo {
-                top: 0,
-                height: 0,
-                scrolloff: 0,
-                body_width: 0,
-                soft_wrap: false,
-            }),
-        ),
-        Motion::WordStart { big } => repeat(n, pos, |p| word::start(text, p, big)).map(exclusive),
-        Motion::WordEnd { big } => repeat(n, pos, |p| word::end(text, p, big)).map(inclusive),
-        Motion::WordBack { big } => repeat(n, pos, |p| word::back(text, p, big)).map(exclusive),
+        Motion::Left => steps(line::left).map(exclusive),
+        Motion::Right => steps(line::right).map(exclusive),
+        Motion::Up => line::vertical(text, cursor, n, false, ctx),
+        Motion::Down => line::vertical(text, cursor, n, true, ctx),
+        Motion::ScreenUp => line::vertical_screen(text, cursor, n, false, ctx),
+        Motion::ScreenDown => line::vertical_screen(text, cursor, n, true, ctx),
+        Motion::WordStart { big } => words(word::start, big).map(exclusive),
+        Motion::WordEnd { big } => words(word::end, big).map(inclusive),
+        Motion::WordBack { big } => words(word::back, big).map(exclusive),
         Motion::LineStart => Some(exclusive(line::line_start(text, pos))),
         Motion::FirstNonBlank => Some(exclusive(line::first_non_blank_of(text, pos))),
-        Motion::LineEnd => Some(line::line_end(text, pos, n)),
+        Motion::LineEnd => Some(line::line_end(text, pos, n, ctx)),
         Motion::FileStart => Some(line::goto_line(text, count.unwrap_or(1))),
         Motion::FileEnd => Some(line::goto_line(text, count.unwrap_or(usize::MAX))),
         Motion::FindChar(search) => find::find_char(text, pos, search, n, false),
         Motion::RepeatFind { reverse } => find::repeat_find(text, pos, ctx.last_find?, reverse, n),
         Motion::MatchPair => find::match_pair(text, pos, count),
-        Motion::SearchNext { reverse } => {
-            let (pattern, forward) = ctx.search?;
-            let step =
-                |p| search::find(text, pattern, p, forward != reverse, true).map(|m| m.start);
-            repeat(n, pos, step).map(exclusive)
-        }
-        Motion::ParagraphForward => {
-            repeat(n, pos, |p| text_obj::paragraph_forward(text, p)).map(exclusive)
-        }
-        Motion::ParagraphBack => {
-            repeat(n, pos, |p| text_obj::paragraph_back(text, p)).map(exclusive)
-        }
-        Motion::SentenceForward => {
-            repeat(n, pos, |p| text_obj::sentence_forward(text, p)).map(exclusive)
-        }
-        Motion::SentenceBack => repeat(n, pos, |p| text_obj::sentence_back(text, p)).map(exclusive),
+        Motion::SearchNext { reverse } => search_next(text, pos, n, reverse, ctx),
+        Motion::ParagraphForward => steps(text_obj::paragraph_forward).map(exclusive),
+        Motion::ParagraphBack => steps(text_obj::paragraph_back).map(exclusive),
+        Motion::SentenceForward => steps(text_obj::sentence_forward).map(exclusive),
+        Motion::SentenceBack => steps(text_obj::sentence_back).map(exclusive),
         Motion::ScreenTop | Motion::ScreenMiddle | Motion::ScreenBottom => {
             Some(line::screen(text, motion, n, ctx.view?))
         }
-        Motion::WordEndBack { big } => {
-            repeat(n, pos, |p| word::end_back(text, p, big)).map(inclusive)
-        }
+        Motion::WordEndBack { big } => words(word::end_back, big).map(inclusive),
         Motion::LastNonBlank => Some(inclusive(line::last_non_blank(text, pos, n))),
         Motion::Column => Some(exclusive(line::column(text, pos, n))),
         Motion::Mark { name, exact } => mark(text, ctx, name, exact),
     }
 }
 
-/// Run `step` `n` times from `pos`. Fail if the first step fails. Stop
-/// early, with the last good position, if a later step fails.
-fn repeat(n: usize, pos: usize, step: impl Fn(usize) -> Option<usize>) -> Option<usize> {
-    let mut pos = step(pos)?;
+/// Run `step` `n` times from `start`. Fail if the first step fails. Stop
+/// early, at the last good place, if a later step fails.
+fn repeat<T: Copy>(n: usize, start: T, step: impl Fn(T) -> Option<T>) -> Option<T> {
+    let mut at = step(start)?;
     for _ in 1..n {
-        match step(pos) {
-            Some(next) => pos = next,
+        match step(at) {
+            Some(next) => at = next,
             None => break,
         }
     }
-    Some(pos)
+    Some(at)
+}
+
+/// `n` and `N` after an operator: the `n`-th match of the last search.
+fn search_next(
+    text: &Rope,
+    pos: usize,
+    n: usize,
+    reverse: bool,
+    ctx: &MotionCtx<'_>,
+) -> Option<MotionResult> {
+    let (pattern, forward) = ctx.search?;
+    let next = |p| search::find(text, pattern, p, forward != reverse, true).map(|m| m.start);
+    repeat(n, pos, next).map(exclusive)
 }
 
 /// `'x` and `` `x ``: the mark's line (linewise, first non-blank) or its

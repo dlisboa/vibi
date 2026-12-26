@@ -71,6 +71,8 @@ pub enum Incoming {
         /// The params.
         params: Json,
     },
+    /// The server requested `workspace/inlayHint/refresh`.
+    InlayHintRefresh,
 }
 
 /// All running servers.
@@ -145,9 +147,7 @@ impl Registry {
     fn start(&mut self, spec: usize, root: &Path) -> Option<ServerId> {
         let server_spec = &self.config.servers[spec];
         let conn = (self.spawner)(server_spec, root).ok()?;
-        if crate::startup::is_on() {
-            crate::startup::mark(&format!("lsp: spawned {}", server_spec.command.join(" ")));
-        }
+        crate::startup::mark_with(|| format!("lsp: spawned {}", server_spec.command.join(" ")));
         let id = ServerId(self.next_id);
         self.next_id += 1;
         let mut client = Client::start(id, conn, self.events.clone());
@@ -178,6 +178,11 @@ impl Registry {
         self.servers.iter_mut().find(|s| s.id == id)
     }
 
+    /// The position encoding of server `id`.
+    pub fn encoding(&self, id: ServerId) -> Encoding {
+        self.server(id).map_or_default(|s| s.encoding)
+    }
+
     /// All servers, also the stopped ones.
     pub fn servers(&self) -> &[Server] {
         &self.servers
@@ -202,12 +207,12 @@ impl Registry {
     /// requests of the server, and return the rest.
     pub fn on_message(&mut self, id: ServerId, msg: &Json) -> Option<Incoming> {
         let server = self.server_mut(id)?;
-        let method = msg.get("method").and_then(Json::as_str).map(str::to_string);
+        let method = msg.get_str("method").map(str::to_string);
         match (msg.get("id"), method) {
             (Some(req_id), Some(method)) => {
                 let result = server_request_result(&method, msg.get("params"));
                 server.client.send(response(req_id, result));
-                None
+                (method == "workspace/inlayHint/refresh").then_some(Incoming::InlayHintRefresh)
             }
             (None, Some(method)) => {
                 let params = msg.get("params").cloned().unwrap_or(Json::Null);
@@ -262,10 +267,7 @@ impl Server {
         }
         let result = result.ok()?;
         self.capabilities = result.get("capabilities").cloned().unwrap_or(Json::Null);
-        let name = self
-            .capabilities
-            .get("positionEncoding")
-            .and_then(Json::as_str);
+        let name = self.capabilities.get_str("positionEncoding");
         self.encoding = Encoding::from_name(name);
         self.ready = true;
         crate::startup::mark("lsp: server initialized");
@@ -282,8 +284,8 @@ impl Server {
 fn server_request_result(method: &str, params: Option<&Json>) -> Json {
     match method {
         "workspace/configuration" => {
-            let items = params.and_then(|p| p.get("items")).and_then(Json::as_arr);
-            Json::Arr(vec![Json::Null; items.map_or(0, <[Json]>::len)])
+            let items = params.map_or(0, |p| p.get_items("items").len());
+            Json::Arr(vec![Json::Null; items])
         }
         _ => Json::Null,
     }

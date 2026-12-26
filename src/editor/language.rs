@@ -1,10 +1,65 @@
-//! The language of a document, by file extension or shebang. The name is
-//! the LSP `languageId`.
+//! The language of a document: by a user rule, then by file extension,
+//! file name or shebang. The name is the LSP `languageId`.
 
 use std::path::Path;
 
+use crate::config::filetypes::Filetypes;
 use crate::core::comment::CommentSyntax;
 use crate::core::indent::{IndentRules, KeywordBlocks};
+use crate::syntax::languages;
+
+/// The ids that `language_for` can return. Keep this list in step with
+/// `by_extension`, `by_file_name` and `by_shebang`.
+const DETECTED: &[&str] = &[
+    "c",
+    "cpp",
+    "css",
+    "dockerfile",
+    "fish",
+    "go",
+    "html",
+    "javascript",
+    "javascriptreact",
+    "json",
+    "lua",
+    "markdown",
+    "python",
+    "ruby",
+    "rust",
+    "shellscript",
+    "sql",
+    "toml",
+    "typescript",
+    "typescriptreact",
+    "yaml",
+];
+
+/// The language of the file at `path`: the id of the user rule that
+/// matches the file name, if `known_id` accepts it. Else `language_for`.
+pub fn detect(rules: &Filetypes, path: &Path, first_line: &str) -> Option<&'static str> {
+    let by_rule = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .and_then(|name| rules.find(name))
+        .and_then(known_id);
+    by_rule.or_else(|| language_for(path, first_line))
+}
+
+/// The canonical id for `id`, if a grammar has it or `language_for` can
+/// return it.
+pub fn known_id(id: &str) -> Option<&'static str> {
+    languages::ids()
+        .chain(DETECTED.iter().copied())
+        .find(|&known| known == id)
+}
+
+/// All ids that `known_id` accepts, sorted, without duplicates.
+pub fn known_ids() -> Vec<&'static str> {
+    let mut ids: Vec<_> = languages::ids().chain(DETECTED.iter().copied()).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    ids
+}
 
 /// Comment delimiters for the LSP language id `language`.
 pub fn comment_syntax(language: Option<&str>) -> CommentSyntax {
@@ -18,6 +73,10 @@ pub fn comment_syntax(language: Option<&str>) -> CommentSyntax {
             | "go",
         ) => CommentSyntax {
             line: &["///", "//"],
+            c_block: true,
+        },
+        Some("sql") => CommentSyntax {
+            line: &["--"],
             c_block: true,
         },
         Some("css") => CommentSyntax {
@@ -40,58 +99,26 @@ pub fn comment_syntax(language: Option<&str>) -> CommentSyntax {
 
 /// Auto-indent and `=` reindent rules for the LSP language id `language`.
 pub fn indent_rules(language: Option<&str>) -> IndentRules {
-    let comments = comment_syntax(language);
-    match language {
-        Some("python" | "yaml") => IndentRules {
-            comments,
-            colon_opens: true,
-            single_quote_strings: true,
-            ..IndentRules::default()
-        },
-        Some("c" | "cpp" | "go") => IndentRules {
-            comments,
-            switch_case: true,
-            ..IndentRules::default()
-        },
-        Some("javascript" | "javascriptreact" | "typescript" | "typescriptreact") => IndentRules {
-            comments,
-            switch_case: true,
-            single_quote_strings: true,
-            ..IndentRules::default()
-        },
-        Some("ruby") => IndentRules {
-            comments,
-            single_quote_strings: true,
-            keyword_blocks: KeywordBlocks::Ruby,
-            ..IndentRules::default()
-        },
-        Some("lua") => IndentRules {
-            comments,
-            single_quote_strings: true,
-            keyword_blocks: KeywordBlocks::Lua,
-            ..IndentRules::default()
-        },
-        Some("shellscript") => IndentRules {
-            comments,
-            single_quote_strings: true,
-            keyword_blocks: KeywordBlocks::Shell,
-            ..IndentRules::default()
-        },
-        Some("fish") => IndentRules {
-            comments,
-            single_quote_strings: true,
-            keyword_blocks: KeywordBlocks::Fish,
-            ..IndentRules::default()
-        },
-        Some("css") => IndentRules {
-            comments,
-            single_quote_strings: true,
-            ..IndentRules::default()
-        },
-        _ => IndentRules {
-            comments,
-            ..IndentRules::default()
-        },
+    let id = language.unwrap_or_default();
+    let is_javascript = matches!(
+        id,
+        "javascript" | "javascriptreact" | "typescript" | "typescriptreact"
+    );
+    let keyword_blocks = match id {
+        "ruby" => KeywordBlocks::Ruby,
+        "lua" => KeywordBlocks::Lua,
+        "shellscript" => KeywordBlocks::Shell,
+        "fish" => KeywordBlocks::Fish,
+        _ => KeywordBlocks::None,
+    };
+    IndentRules {
+        comments: comment_syntax(language),
+        colon_opens: matches!(id, "python" | "yaml"),
+        switch_case: is_javascript || matches!(id, "c" | "cpp" | "go"),
+        single_quote_strings: is_javascript
+            || keyword_blocks != KeywordBlocks::None
+            || matches!(id, "python" | "yaml" | "css" | "sql"),
+        keyword_blocks,
     }
 }
 
@@ -133,6 +160,7 @@ fn by_extension(ext: &str) -> Option<&'static str> {
         "lua" => "lua",
         "md" | "markdown" => "markdown",
         "toml" => "toml",
+        "sql" => "sql",
         "json" | "jsonc" => "json",
         "css" | "scss" => "css",
         "html" | "htm" => "html",
@@ -169,6 +197,77 @@ fn by_shebang(first_line: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn rule(suffix: &'static str, id: &'static str) -> Filetypes {
+        let mut rules = Filetypes::default();
+        rules.add(suffix, id);
+        rules
+    }
+
+    #[test]
+    fn detect_uses_a_rule_first() {
+        let rules = rule(".yaml.tpl", "yaml");
+        assert_eq!(
+            detect(&rules, Path::new("k8s/deploy.yaml.tpl"), ""),
+            Some("yaml")
+        );
+        let rules = rule(".json", "yaml");
+        assert_eq!(detect(&rules, Path::new("a.json"), ""), Some("yaml"));
+    }
+
+    #[test]
+    fn detect_skips_a_rule_with_an_unknown_id() {
+        let rules = rule(".foo", "nonsense");
+        assert_eq!(detect(&rules, Path::new("a.foo"), ""), None);
+        assert_eq!(
+            detect(&rules, Path::new("a.foo"), "#!/bin/bash"),
+            Some("shellscript")
+        );
+    }
+
+    #[test]
+    fn detect_without_rules_is_language_for() {
+        let rules = Filetypes::default();
+        let path = Path::new("src/main.rs");
+        assert_eq!(detect(&rules, path, ""), language_for(path, ""));
+        assert_eq!(detect(&rules, path, ""), Some("rust"));
+    }
+
+    #[test]
+    fn known_ids_are_grammars_and_detected_ids() {
+        assert_eq!(known_id("yaml"), Some("yaml"));
+        assert_eq!(known_id("cpp"), Some("cpp"));
+        assert_eq!(known_id("javascriptreact"), Some("javascriptreact"));
+        assert_eq!(known_id("nonsense"), None);
+        assert_eq!(known_id(""), None);
+    }
+
+    #[test]
+    fn each_detected_language_is_known() {
+        let exts = "rs ts tsx js jsx go py c cc lua md toml json css html sh yaml fish rb";
+        for ext in exts.split(' ') {
+            let path = format!("a.{ext}");
+            let id = language_for(Path::new(&path), "").expect("a known extension");
+            assert_eq!(known_id(id), Some(id), "{path}");
+        }
+        for line in ["#!/bin/sh", "#!/usr/bin/env node", "#!/usr/bin/python3"] {
+            let id = language_for(Path::new("run"), line).expect("a known shebang");
+            assert_eq!(known_id(id), Some(id), "{line}");
+        }
+        assert_eq!(known_id("dockerfile"), Some("dockerfile"));
+    }
+
+    #[test]
+    fn known_ids_are_sorted_and_unique() {
+        let ids = known_ids();
+        let mut sorted = ids.clone();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(ids, sorted);
+        for id in ["rust", "yaml", "cpp", "shellscript", "dockerfile"] {
+            assert!(ids.contains(&id), "{id}");
+        }
+    }
 
     #[test]
     fn extension_then_shebang() {

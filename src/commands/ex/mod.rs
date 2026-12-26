@@ -19,9 +19,15 @@
 //! So `:w`, `:wri`, `:write` all match `write`, and `:write-quit` matches
 //! `wq`. Errors are messages for the user.
 
+#![expect(
+    clippy::unnecessary_wraps,
+    reason = "every ex command has the ExFn signature"
+)]
+
 pub mod args;
 pub mod buffers;
 pub mod files;
+pub mod filetype;
 pub mod help;
 pub mod lines;
 pub mod lsp;
@@ -34,10 +40,9 @@ pub mod windows;
 
 use std::sync::LazyLock;
 
-use crate::commands::first_non_blank_at;
-use crate::core::cursor::Cursor;
+use crate::commands::{cursor_line, cursor_to_line};
+use crate::core::search::Pattern;
 use crate::editor::Editor;
-use parser::parse_command;
 use range::{LineRange, RangeCtx};
 
 /// The arguments of one ex command.
@@ -54,13 +59,8 @@ pub struct ExArgs {
 impl ExArgs {
     /// The range, or the cursor line if there is none.
     pub fn lines(&self, editor: &Editor) -> LineRange {
-        self.range.unwrap_or_else(|| {
-            let line = cursor_line(editor);
-            LineRange {
-                start: line,
-                end: line,
-            }
-        })
+        self.range
+            .unwrap_or_else(|| LineRange::single(cursor_line(editor)))
     }
 }
 
@@ -86,6 +86,50 @@ pub struct ExCommand {
     pub run: ExFn,
 }
 
+impl ExCommand {
+    /// A command without a doc and aliases, that accepts no `!` and no
+    /// arguments. The methods below add them.
+    pub const fn new(name: &'static str, abbrev: &'static str, run: ExFn) -> Self {
+        Self {
+            name,
+            abbrev,
+            aliases: &[],
+            doc: "",
+            bang: false,
+            takes_args: false,
+            run,
+        }
+    }
+
+    /// The same command with a one-line description.
+    #[must_use]
+    pub const fn with_doc(mut self, doc: &'static str) -> Self {
+        self.doc = doc;
+        self
+    }
+
+    /// The same command with readable names.
+    #[must_use]
+    pub const fn with_aliases(mut self, aliases: &'static [&'static str]) -> Self {
+        self.aliases = aliases;
+        self
+    }
+
+    /// The same command, which accepts `!`.
+    #[must_use]
+    pub const fn with_bang(mut self) -> Self {
+        self.bang = true;
+        self
+    }
+
+    /// The same command, which accepts arguments.
+    #[must_use]
+    pub const fn with_args(mut self) -> Self {
+        self.takes_args = true;
+        self
+    }
+}
+
 /// The commands that are hidden. The code of each one stays where it is,
 /// but nothing can run it, and it is not in `EX_COMMANDS`: `find`, the
 /// completion, the command picker, `:help` and the generated reference
@@ -97,28 +141,22 @@ pub const HIDDEN: [&str; 3] = ["copen", "cnext", "cprevious"];
 /// All ex commands, hidden or not, in match order. Only the code that
 /// lists the hidden commands should use this: use `EX_COMMANDS`.
 pub static ALL_COMMANDS: LazyLock<Vec<ExCommand>> = LazyLock::new(|| {
-    let misc = [ExCommand {
-        name: "nohlsearch",
-        abbrev: "noh",
-        aliases: &["clear", "clear-search-highlight"],
-        doc: "Hide the search highlight until the next search",
-        bang: false,
-        takes_args: false,
-        run: nohlsearch,
-    }];
+    let nohlsearch = ExCommand::new("nohlsearch", "noh", nohlsearch)
+        .with_doc("Hide the search highlight until the next search")
+        .with_aliases(&["clear", "clear-search-highlight"]);
     [
-        files::COMMANDS.as_slice(),
-        lines::COMMANDS.as_slice(),
-        shell::COMMANDS.as_slice(),
-        windows::COMMANDS.as_slice(),
-        buffers::COMMANDS.as_slice(),
-        args::COMMANDS.as_slice(),
-        set::COMMANDS.as_slice(),
-        lsp::COMMANDS.as_slice(),
-        lsp::FEATURE_COMMANDS.as_slice(),
-        help::COMMANDS.as_slice(),
-        crate::commands::pickers::EX_PICKER_COMMANDS.as_slice(),
-        misc.as_slice(),
+        files::COMMANDS,
+        lines::COMMANDS,
+        shell::COMMANDS,
+        windows::COMMANDS,
+        buffers::COMMANDS,
+        args::COMMANDS,
+        set::COMMANDS,
+        filetype::COMMANDS,
+        lsp::COMMANDS,
+        help::COMMANDS,
+        crate::commands::pickers::EX_PICKER_COMMANDS,
+        &[nohlsearch],
     ]
     .concat()
 });
@@ -159,10 +197,8 @@ pub fn execute(editor: &mut Editor, line: &str) {
 }
 
 fn run(editor: &mut Editor, line: &str) -> Result<(), String> {
-    let line = line.trim_start().trim_start_matches(':');
-    let (range_text, rest) = range::split(line);
-    let range = evaluate_range(editor, range_text)?;
-    let parsed = parse_command(rest);
+    let parsed = parser::parse(line);
+    let range = evaluate_range(editor, &parsed.range_text)?;
     if parsed.name.is_empty() {
         if let Some(range) = range {
             goto_line(editor, range.end);
@@ -193,37 +229,51 @@ fn run(editor: &mut Editor, line: &str) -> Result<(), String> {
     )
 }
 
-pub(super) fn evaluate_range(editor: &Editor, text: &str) -> Result<Option<LineRange>, String> {
-    let (_, doc) = editor.current();
-    let ctx = RangeCtx {
-        text: &doc.text,
-        line: cursor_line(editor),
-        marks: &doc.marks,
-        last_search: editor.search.as_ref().map(|s| &s.pattern),
-    };
-    range::evaluate(text, &ctx)
+/// The lines that the range `text` selects. `None` if it is empty.
+fn evaluate_range(editor: &Editor, text: &str) -> Result<Option<LineRange>, String> {
+    range::evaluate(text, &range_ctx(editor, cursor_line(editor)))
 }
 
-pub(super) fn cursor_line(editor: &Editor) -> usize {
-    let (view, doc) = editor.current();
-    doc.text
-        .char_to_line(view.cursors.primary().pos.min(doc.text.len_chars()))
-        .min(crate::core::position::last_line(&doc.text))
+/// What a range needs from the editor. `line` is the line of `.`.
+fn range_ctx(editor: &Editor, line: usize) -> RangeCtx<'_> {
+    let doc = editor.current().1;
+    RangeCtx {
+        text: &doc.text,
+        line,
+        marks: &doc.marks,
+        last_search: editor.search.as_ref().map(|s| &s.pattern),
+    }
+}
+
+/// The pattern of the last search, for a command with an empty pattern.
+fn last_search(editor: &Editor) -> Result<&Pattern, String> {
+    let search = editor.search.as_ref();
+    search
+        .map(|s| &s.pattern)
+        .ok_or_else(|| "E35: No previous regular expression".to_string())
 }
 
 /// `:N`: go to line `line` (counted from 0), on its first non-blank char.
 fn goto_line(editor: &mut Editor, line: usize) {
     editor.push_jump();
     let (view, doc) = editor.current_mut();
-    let pos = first_non_blank_at(&doc.text, doc.text.line_to_char(line));
-    *view.cursors.primary_mut() = Cursor::at(pos);
+    cursor_to_line(view, &doc.text, line);
 }
 
-#[expect(
-    clippy::unnecessary_wraps,
-    reason = "every ex command has the ExFn signature"
-)]
 fn nohlsearch(editor: &mut Editor, _args: &ExArgs) -> Result<(), String> {
     editor.hlsearch = false;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_command_has_a_doc_and_a_matching_abbreviation() {
+        for command in ALL_COMMANDS.iter() {
+            assert!(!command.doc.is_empty(), "{} has no doc", command.name);
+            assert!(command.name.starts_with(command.abbrev), "{}", command.name);
+        }
+    }
 }

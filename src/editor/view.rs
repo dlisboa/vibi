@@ -4,14 +4,11 @@
 //! The view area includes the status line in its last row. Phase 2 adds
 //! more views (splits). Several views can show the same document.
 
-use ropey::Rope;
-
 use super::document::{DocId, Document};
 use crate::config::options::{GutterKind, Options};
 use crate::core::cursor::Cursors;
-use crate::core::position::last_line;
+use crate::core::position::{char_to_pos, last_line, visible_line};
 use crate::core::rect::Rect;
-use crate::core::width::display_col;
 
 /// A unique id for a view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -90,60 +87,98 @@ impl View {
             .fold(0u16, u16::saturating_add)
     }
 
-    /// The width of the gutter using default gutter layout and `number`.
-    pub fn gutter_width(doc: &Document, number: bool) -> u16 {
-        let signs = u16::from(!doc.diagnostics.is_empty() || doc.sign_column);
-        if !number {
-            return signs;
-        }
-        let digits = (last_line(&doc.text) + 1).to_string().len().max(3);
-        u16::try_from(digits + 1).unwrap_or(u16::MAX) + signs
-    }
-
-    /// Scroll so that the primary cursor is visible, with `scrolloff`
-    /// lines above and below it where the file allows.
-    pub fn scroll_to_cursor(
-        &mut self,
-        text: &Rope,
-        scrolloff: usize,
-        tab_width: usize,
-        gutter: u16,
-    ) {
-        self.scroll_to_cursor_opts(text, scrolloff, tab_width, gutter, false);
-    }
-
-    /// Scroll so that the primary cursor is visible, respecting `soft_wrap`.
-    pub fn scroll_to_cursor_opts(
-        &mut self,
-        text: &Rope,
-        scrolloff: usize,
-        tab_width: usize,
-        gutter: u16,
-        soft_wrap: bool,
-    ) {
+    /// Scroll so that the primary cursor is visible, with `scrolloff` lines
+    /// above and below it where the file allows. `doc` is the document of
+    /// this view. With `show_hints`, its inlay hints move the cursor column.
+    pub fn scroll_to_cursor(&mut self, doc: &Document, opts: &Options, show_hints: bool) {
+        let text = &doc.text;
         let area = self.text_area();
         let pos = self.cursors.primary().pos.min(text.len_chars());
-        let line = text.char_to_line(pos).min(last_line(text));
-        self.scroll_vertical(line, usize::from(area.h), scrolloff, last_line(text));
-        if soft_wrap {
+        let line = visible_line(text, pos);
+        self.scroll_vertical(line, usize::from(area.h), opts.scrolloff, last_line(text));
+        if opts.soft_wrap {
             self.left_col = 0;
+            self.scroll_wrapped(doc, opts, show_hints);
         } else {
-            let col = display_col(text, line, pos - text.line_to_char(line), tab_width);
+            let col = doc
+                .visual_line(line, opts, show_hints)
+                .col_of(pos - text.line_to_char(line));
+            let gutter = Self::gutter_width_for(doc, opts);
             self.scroll_horizontal(col, usize::from(area.w.saturating_sub(gutter)));
         }
+    }
+
+    /// The screen cell of the primary cursor, or `None` if the view does not
+    /// show it. `doc` is the document of this view. With `show_hints`, its
+    /// inlay hints move the cursor to the right.
+    ///
+    /// With soft wrap, row `n` of a line starts at display column `n * w`
+    /// (ADR 0016). After the last char of a line that fills its last row,
+    /// there is no cell for the cursor. Then it is on that last char.
+    pub fn cursor_cell(
+        &self,
+        doc: &Document,
+        opts: &Options,
+        show_hints: bool,
+    ) -> Option<(u16, u16)> {
+        let gutter = Self::gutter_width_for(doc, opts);
+        let body = self.text_area().split_left(gutter).1;
+        let at = char_to_pos(&doc.text, self.cursors.primary().pos);
+        let lines_above = at.line.checked_sub(self.top_line)?;
+        if body.w == 0 || lines_above >= usize::from(body.h) {
+            return None;
+        }
+        let line = |n| doc.visual_line(n, opts, show_hints);
+        let col = line(at.line).col_of(at.col);
+        let (row, x) = if opts.soft_wrap {
+            let w = usize::from(body.w);
+            let above: usize = (self.top_line..at.line).map(|n| line(n).rows(w)).sum();
+            let row = (col / w).min(line(at.line).rows(w) - 1);
+            (above + row, (col - row * w).min(w - 1))
+        } else {
+            (lines_above, col.checked_sub(self.left_col)?)
+        };
+        let (dx, dy) = (u16::try_from(x).ok()?, u16::try_from(row).ok()?);
+        (dx < body.w && dy < body.h).then(|| (body.x + dx, body.y + dy))
     }
 
     fn scroll_vertical(&mut self, line: usize, height: usize, scrolloff: usize, last: usize) {
         if height == 0 {
             return;
         }
-        let so = scrolloff.min((height - 1) / 2);
+        let so = limit_scrolloff(scrolloff, height);
         if line < self.top_line + so {
             self.top_line = line.saturating_sub(so);
         } else if line + so >= self.top_line + height {
             self.top_line = line + so + 1 - height;
         }
         self.top_line = self.top_line.min(last);
+    }
+
+    /// With soft wrap, a line can use several rows. Scroll down until the
+    /// row of the cursor is in the view, with `scrolloff` rows below it
+    /// where the file has them. A cursor past the last row of a line that
+    /// is taller than the view stays off the screen.
+    fn scroll_wrapped(&mut self, doc: &Document, opts: &Options, show_hints: bool) {
+        let area = self.text_area();
+        let gutter = Self::gutter_width_for(doc, opts);
+        let (width, height) = (area.w.saturating_sub(gutter), usize::from(area.h));
+        if width == 0 || height == 0 {
+            return;
+        }
+        let width = usize::from(width);
+        let at = char_to_pos(&doc.text, self.cursors.primary().pos);
+        let visual = |line| doc.visual_line(line, opts, show_hints);
+        let rows = |line| visual(line).rows(width);
+        let row = (visual(at.line).col_of(at.col) / width).min(rows(at.line) - 1);
+        let so = limit_scrolloff(opts.scrolloff, height);
+        let after = at.line + 1..=(at.line + so).min(last_line(&doc.text));
+        let below = (rows(at.line) - 1 - row + after.map(rows).sum::<usize>()).min(so);
+        let mut above: usize = (self.top_line..at.line).map(rows).sum();
+        while self.top_line < at.line && above + row + 1 + below > height {
+            above -= rows(self.top_line);
+            self.top_line += 1;
+        }
     }
 
     fn scroll_horizontal(&mut self, col: usize, width: usize) {
@@ -156,4 +191,9 @@ impl View {
             self.left_col = col + 1 - width;
         }
     }
+}
+
+/// `scrolloff` for a view of `height` rows: never more than half of them.
+pub fn limit_scrolloff(scrolloff: usize, height: usize) -> usize {
+    scrolloff.min(height.saturating_sub(1) / 2)
 }

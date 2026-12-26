@@ -3,6 +3,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use vibi::config::filetypes::Filetypes;
+use vibi::config::options::Options;
 use vibi::core::editorconfig::Charset;
 use vibi::core::line_ending::LineEnding;
 use vibi::editor::document::{DocId, Document};
@@ -54,7 +56,7 @@ fn document_open_and_save_apply_trim_eol_final_newline_and_bom() {
 
     let crlf_path = dir.join("a.crlf");
     fs::write(&crlf_path, "one   \ntwo\t\t").expect("write");
-    let (mut doc, _) = Document::open(DocId(1), &crlf_path).expect("open");
+    let (mut doc, _) = Document::open(DocId(1), &crlf_path, &Filetypes::default()).expect("open");
     assert_eq!(doc.editorconfig.max_line_length, Some(80));
     doc.save(None, false).expect("save");
     assert_eq!(
@@ -66,7 +68,8 @@ fn document_open_and_save_apply_trim_eol_final_newline_and_bom() {
 
     let nofinal_path = dir.join("b.nofinal");
     fs::write(&nofinal_path, "alpha\nbeta\n").expect("write");
-    let (mut doc, _) = Document::open(DocId(2), &nofinal_path).expect("open");
+    let (mut doc, _) =
+        Document::open(DocId(2), &nofinal_path, &Filetypes::default()).expect("open");
     doc.save(None, false).expect("save");
     assert_eq!(
         fs::read_to_string(&nofinal_path).expect("read"),
@@ -75,7 +78,7 @@ fn document_open_and_save_apply_trim_eol_final_newline_and_bom() {
 
     let cr_path = dir.join("c.cr");
     fs::write(&cr_path, "first\rsecond\r").expect("write");
-    let (mut doc, _) = Document::open(DocId(3), &cr_path).expect("open");
+    let (mut doc, _) = Document::open(DocId(3), &cr_path, &Filetypes::default()).expect("open");
     assert_eq!(doc.line_ending, LineEnding::Cr);
     assert_eq!(doc.text.to_string(), "first\nsecond\n");
     doc.save(None, false).expect("save");
@@ -86,7 +89,7 @@ fn document_open_and_save_apply_trim_eol_final_newline_and_bom() {
 
     let bom_path = dir.join("d.bom");
     fs::write(&bom_path, "\u{feff}hi\n").expect("write");
-    let (mut doc, _) = Document::open(DocId(4), &bom_path).expect("open");
+    let (mut doc, _) = Document::open(DocId(4), &bom_path, &Filetypes::default()).expect("open");
     assert_eq!(doc.editorconfig.charset, Some(Charset::Utf8Bom));
     assert_eq!(doc.text.to_string(), "hi\n");
     doc.save(None, false).expect("save");
@@ -94,7 +97,7 @@ fn document_open_and_save_apply_trim_eol_final_newline_and_bom() {
 
     let lat_path = dir.join("e.lat");
     fs::write(&lat_path, "ascii\n").expect("write");
-    let (doc, msg) = Document::open(DocId(5), &lat_path).expect("open");
+    let (doc, msg) = Document::open(DocId(5), &lat_path, &Filetypes::default()).expect("open");
     assert_eq!(doc.editorconfig.charset, Some(Charset::Latin1));
     assert!(msg.contains("charset=latin1"), "{msg}");
 }
@@ -311,4 +314,34 @@ fn editorconfig_beats_auto_detected_and_language_default_indent() {
     let mut h = open(&path);
     h.keys(">>");
     assert_eq!(h.text(), "\tdef f\n  x\n  y\nend\n");
+}
+
+#[test]
+fn the_option_off_ignores_every_property() {
+    let dir = tmp("option_off");
+    fs::write(
+        dir.join(".editorconfig"),
+        "root = true\n[*]\nindent_style = space\nindent_size = 3\ntab_width = 7\n\
+         end_of_line = cr\ncharset = utf-8-bom\n",
+    )
+    .expect("write");
+    let path = dir.join("a.txt");
+    fs::write(&path, "hi\n").expect("write");
+    let (doc, _) = Document::open(DocId(1), &path, &Filetypes::default()).expect("open");
+    let mut options = Options::default();
+    let read = |options: &Options| {
+        (
+            doc.effective_tab_width(options),
+            doc.effective_indent_width(options),
+            doc.effective_expand_tab(options),
+            doc.effective_line_ending(options.editorconfig),
+            doc.effective_charset(options.editorconfig),
+        )
+    };
+    let on = (7, 3, true, LineEnding::Cr, Some(Charset::Utf8Bom));
+    assert_eq!(read(&options), on);
+    options.editorconfig = false;
+    let width = options.tab_width;
+    let off = (width, width, options.expand_tab, LineEnding::Lf, None);
+    assert_eq!(read(&options), off);
 }

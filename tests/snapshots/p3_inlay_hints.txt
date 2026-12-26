@@ -1,0 +1,11 @@
+cursor: Some((29, 1)) Block
+   1 fn main() {
+   2     let x: i32 = add(a: 1, b: 2);
+   3 }
+~
+~
+~
+~
+~
+ NOR  main.rs                                 rust LSP 2:17 66%
+Inlay hints shown (Esc or <Space>i to hide)

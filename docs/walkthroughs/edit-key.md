@@ -33,7 +33,7 @@ sequenceDiagram
   O->>O: motion_range → OpRange 2..3
   O->>R: run_operator(Delete, 2..3)
   R->>R: yank "c" → registers
-  R->>Doc: apply(ChangeSet::delete(4, 2..3))
+  R->>Doc: apply(ChangeSet::from_edits(Edit::delete(2..3)))
   Doc->>H: begin_step (none open)
   Doc->>Doc: invert, apply to rope, map cursors
   Doc->>H: record(forward, inverse), end_step
@@ -53,15 +53,17 @@ sequenceDiagram
    `command!` in `src/commands/edit.rs`. It is the vi short form `dl`: it calls
    `src/commands/operators.rs:operate` with `Operator::Delete` and `Motion::Right`.
 4. **Compute the range.** `operate` runs `src/core/motion.rs:apply_motion` from the primary cursor.
-   `l` from position 2 gives position 3, `Exclusive`. `src/commands/operators.rs:motion_range` turns
-   it into `OpRange { start: 2, end: 3, linewise: false }`. On the last char of a line, `l` returns
-   the position of the line ending, so `x` there still deletes the char. On an empty line, `l`
+   `l` from position 2 gives position 3, `Exclusive`. `src/core/op_range.rs:motion_range` turns it
+   into `OpRange { start: 2, end: 3, linewise: false }`. On the last char of a line, `l` returns the
+   position of the line ending, so `x` there still deletes the char. On an empty line, `l`
    fails, `operate` returns false, and nothing changes.
-5. **Store the text.** `src/commands/operators.rs:run_operator` calls `yank_text` and stores
+5. **Store the text.** `src/commands/operators.rs:run_operator` calls `yank_ranges` and stores
    `Yank { text: "c", linewise: false }` in `Editor::registers`.
-6. **Build the changeset.** `delete_range` builds `ChangeSet::delete(4, 2..3)`: the ops
-   `Retain 2 · Delete 1 · Retain 1`.
-7. **Apply it.** `src/editor/document.rs:apply` is the only function that changes text:
+6. **Build the changeset.** `src/commands/operators.rs:delete` gives `Edit::delete(2..3)` to
+   `src/core/changeset.rs:from_edits`. That builds the changeset for the whole text: the ops
+   `Retain 2 · Delete 1 · Retain 1`. `map_pos` gives the new start of each range, for the cursors.
+7. **Apply it.** `src/editor/document.rs:apply_change` is the only function that changes text. It
+   returns at once if the changeset has no insert and no delete:
    1. No history step is open, so it opens one for this change (`begin_step`).
    2. `src/core/changeset.rs:invert` computes the inverse from the old rope:
       `Retain 2 · Insert "c" · Retain 1`. The inverse needs the old rope, because it holds the
@@ -72,8 +74,8 @@ sequenceDiagram
    5. `src/core/history.rs:record` stores the pair, and `end_step` closes the step. The step
       becomes a new revision in the undo tree: a child of the current revision (see
       [rope.md](../rope.md) §7.1).
-8. **Place the cursor.** `delete_range` sets the cursor to `clamp_normal(2)`: position 2, now the
-   `d`. After `x` on the last char of a line, the clamp moves the cursor one char left.
+8. **Place the cursor.** `delete` sets the cursor to `clamp_normal(2)`: position 2, now the `d`.
+   After `x` on the last char of a line, the clamp moves the cursor one char left.
 8. **Draw.** The next frame differs in the text row and the status line (`[+]`). The backend
    writes those cells only.
 
@@ -81,8 +83,9 @@ sequenceDiagram
 
 `edit::undo` calls `src/core/history.rs:undo`. It goes to the parent revision: it applies the
 inverses of the step in reverse order (`Insert "c"` at 2), sets the `last_child` of the parent to
-the revision of `x` (for `<C-r>`), and returns the cursors from before the step. `history_steps` clamps them and puts them in the view. `revision()` is again the
-revision of the last save, so `[+]` goes away.
+the revision of `x` (for `<C-r>`), and returns the cursors from before the step.
+`set_history_cursors` clamps them and puts them in the view. `revision()` is again the revision of
+the last save, so `[+]` goes away.
 
 ## 2. `cwfoo<Esc>`
 
@@ -90,11 +93,11 @@ revision of the last save, so `[+]` goes away.
 sequenceDiagram
   participant P as Pending
   participant O as operate
-  participant C as change_range
+  participant C as change
   participant H as History
   participant A as App
   P-->>O: Run(OperatorMotion(Change, WordStart))
-  O->>O: is_change_word → change_word_range (ce)
+  O->>O: on_word → change_word_range (ce)
   O->>C: run_operator(Change, range)
   C->>H: begin_session (stays open)
   C->>C: Document::apply(delete) — joins the open step
@@ -105,10 +108,11 @@ sequenceDiagram
 
 1. **Resolve.** `c` is `Action::Operator(Change)`, so `Pending` stores it and waits. `w` is found
    in the operator-pending map. The result is `Resolution::OperatorMotion(Change, WordStart)`.
-2. **The `cw` rule.** `operate` calls `is_change_word`: the char under the cursor is not blank, so
-   `cw` acts like `ce`. `change_word_range` computes the range to the end of the word. On the last
-   char of a word, the range is only that char, because `ce` from there would go to the next word.
-3. **Open the step.** `change_range` calls `begin_session` **before** the delete. A session keeps
+2. **The `cw` rule.** `range_for` calls `on_word`: the char under the cursor is not white space, so
+   `cw` acts like `ce`. `src/core/op_range.rs:change_word_range` computes the range to the end of the
+   word. On the last char of a word, the range is only that char, because `ce` from there would go to
+   the next word.
+3. **Open the step.** `change` calls `begin_session` **before** the delete. A session keeps
    the step open until `<Esc>` (see [rope.md](../rope.md) §7). The delete then joins the open step
    (`Document::apply` opens its own step only when none is open).
 4. **Delete and enter insert mode.** The range is deleted, the cursor goes to the start of the
@@ -116,7 +120,7 @@ sequenceDiagram
 5. **Type.** In insert mode, `src/app.rs:insert_key` looks up the key in the insert keymap. `f`,
    `o` and `o` are not bound there, so each one goes to `src/commands/insert.rs:insert_text`. It
    calls `edit_each`, which builds one `Edit` at each cursor and applies them as one changeset with
-   `ChangeSet::from_edits`. Each cursor maps with `Assoc::After`, so it ends after the typed char.
+   `Document::apply_edits`. Each cursor maps with `Assoc::After`, so it ends after the typed char.
    The changeset joins the open step. `edit_each` also appends the text to the `InsertSession`, for
    a count such as `3ihi<Esc>`.
 6. **`<Esc>`.** `src/app.rs:insert_key` calls `src/commands/insert.rs:finish_insert` (it repeats
@@ -129,7 +133,7 @@ sequenceDiagram
 | Step | Code |
 |---|---|
 | the command | `src/commands/edit.rs` (`delete_char` and the other short forms) |
-| range | `src/commands/operators.rs:operate`, `src/commands/operators.rs:motion_range` |
+| range | `src/commands/operators.rs:operate`, `src/core/op_range.rs:motion_range` |
 | action | `src/commands/operators.rs:run_operator` |
 | the only text change | `src/editor/document.rs:apply` |
 | changesets | `src/core/changeset.rs:apply`, `src/core/changeset.rs:invert` |

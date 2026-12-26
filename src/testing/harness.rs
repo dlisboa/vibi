@@ -21,6 +21,7 @@ use crate::input::notation::parse_keys;
 use crate::lsp::client::Spawner;
 use crate::term::backend::TestBackend;
 use std::sync::mpsc::{self, Receiver};
+use std::time::{Duration, Instant};
 
 /// A headless editor for tests.
 #[derive(Debug)]
@@ -75,8 +76,7 @@ impl Harness {
                 self.app.handle_event(event);
             }
         }
-        self.app.render().expect("the test backend does not fail");
-        self
+        self.draw()
     }
 
     /// Handle LSP events until `done` is true, then draw a frame.
@@ -86,19 +86,15 @@ impl Harness {
     /// Panics if `done` is still false after 5 seconds, or without
     /// `with_lsp`.
     pub fn wait_until(&mut self, done: impl Fn(&Harness) -> bool) -> &mut Self {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(5);
         while !done(self) {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "wait_until: timed out"
-            );
+            assert!(Instant::now() < deadline, "wait_until: timed out");
             let events = self.events.as_ref().expect("wait_until needs with_lsp");
-            if let Ok(event) = events.recv_timeout(std::time::Duration::from_millis(10)) {
+            if let Ok(event) = events.recv_timeout(Duration::from_millis(10)) {
                 self.app.handle_event(event);
             }
         }
-        self.app.render().expect("the test backend does not fail");
-        self
+        self.draw()
     }
 
     /// Send the keys in `notation`, then draw a frame. After each key,
@@ -116,8 +112,7 @@ impl Harness {
             self.settle();
         }
         self.settle();
-        self.app.render().expect("the test backend does not fail");
-        self
+        self.draw()
     }
 
     /// As `keys`, but do not wait for the jobs of the pickers. The layers
@@ -131,12 +126,16 @@ impl Harness {
             self.app.handle_event(Event::Key(key));
         }
         self.app.layers.poll(self.app.clock.now());
+        self.draw()
+    }
+
+    fn draw(&mut self) -> &mut Self {
         self.app.render().expect("the test backend does not fail");
         self
     }
 
     fn settle(&mut self) {
-        let settled = self.app.settle(std::time::Duration::from_secs(5));
+        let settled = self.app.settle(Duration::from_secs(5));
         assert!(settled, "a picker job still runs after 5 s");
     }
 
@@ -147,10 +146,9 @@ impl Harness {
     ///
     /// Never: the test backend does not fail.
     pub fn tick(&mut self, ms: u64) -> &mut Self {
-        self.app.clock.advance(std::time::Duration::from_millis(ms));
+        self.app.clock.advance(Duration::from_millis(ms));
         self.app.tick();
-        self.app.render().expect("the test backend does not fail");
-        self
+        self.draw()
     }
 
     /// The text of the focused document.

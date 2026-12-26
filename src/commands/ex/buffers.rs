@@ -7,130 +7,67 @@
 
 use std::path::PathBuf;
 
+use super::files::quit_editor;
 use super::{ExArgs, ExCommand};
+use crate::core::cycle::step;
 use crate::editor::Editor;
 use crate::editor::document::DocId;
 use crate::editor::root::absolute;
 
 /// The commands of this module, in match order.
-pub static COMMANDS: [ExCommand; 12] = [
-    ExCommand {
-        name: "ls",
-        abbrev: "ls",
-        aliases: &["buffers", "buffer-list", "files"],
-        doc: "List the buffers",
-        bang: true,
-        takes_args: false,
-        run: list,
-    },
-    ExCommand {
-        name: "bnext",
-        abbrev: "bn",
-        aliases: &["buffer-next"],
-        doc: "Show the next buffer",
-        bang: true,
-        takes_args: false,
-        run: next,
-    },
-    ExCommand {
-        name: "bprevious",
-        abbrev: "bp",
-        aliases: &["bNext", "buffer-previous"],
-        doc: "Show the previous buffer",
-        bang: true,
-        takes_args: false,
-        run: previous,
-    },
-    ExCommand {
-        name: "bdelete",
-        abbrev: "bd",
-        aliases: &["buffer-close"],
-        doc: "Delete a buffer (the current one, or N); refuse with unsaved changes unless !",
-        bang: true,
-        takes_args: true,
-        run: delete,
-    },
-    ExCommand {
-        name: "bwipeout",
-        abbrev: "bw",
-        aliases: &["buffer-wipe"],
-        doc: "Wipe out a buffer: the same as :bdelete",
-        bang: true,
-        takes_args: true,
-        run: delete,
-    },
-    ExCommand {
-        name: "buffer",
-        abbrev: "b",
-        aliases: &[],
-        doc: "Show buffer N, or the buffer whose name contains the text",
-        bang: true,
-        takes_args: true,
-        run: buffer,
-    },
-    ExCommand {
-        name: "wall",
-        abbrev: "wa",
-        aliases: &["write-all"],
-        doc: "Write all modified buffers",
-        bang: true,
-        takes_args: false,
-        run: write_all,
-    },
-    ExCommand {
-        name: "wqall",
-        abbrev: "wqa",
-        aliases: &["xall", "xa", "write-quit-all"],
-        doc: "Write all modified buffers, then quit",
-        bang: true,
-        takes_args: false,
-        run: write_quit_all,
-    },
-    ExCommand {
-        name: "cd",
-        abbrev: "cd",
-        aliases: &["change-current-directory"],
-        doc: "Change the working directory",
-        bang: false,
-        takes_args: true,
-        run: cd,
-    },
-    ExCommand {
-        name: "pwd",
-        abbrev: "pw",
-        aliases: &["show-directory"],
-        doc: "Show the working directory",
-        bang: false,
-        takes_args: false,
-        run: pwd,
-    },
-    ExCommand {
-        name: "filepath",
-        abbrev: "filepath",
-        aliases: &["path"],
-        doc: "Show the absolute path of the file of the buffer",
-        bang: false,
-        takes_args: false,
-        run: filepath,
-    },
-    ExCommand {
-        name: "balt",
-        abbrev: "balt",
-        aliases: &["buffer-alternate"],
-        doc: "Show the alternate buffer (as :e# and <C-^>)",
-        bang: false,
-        takes_args: false,
-        run: alternate,
-    },
+pub static COMMANDS: &[ExCommand] = &[
+    ExCommand::new("ls", "ls", list)
+        .with_doc("List the buffers")
+        .with_aliases(&["buffers", "buffer-list", "files"])
+        .with_bang(),
+    ExCommand::new("bnext", "bn", |editor, _| cycle(editor, true))
+        .with_doc("Show the next buffer")
+        .with_aliases(&["buffer-next"])
+        .with_bang(),
+    ExCommand::new("bprevious", "bp", |editor, _| cycle(editor, false))
+        .with_doc("Show the previous buffer")
+        .with_aliases(&["bNext", "buffer-previous"])
+        .with_bang(),
+    ExCommand::new("bdelete", "bd", delete)
+        .with_doc("Delete a buffer (the current one, or N); refuse with unsaved changes unless !")
+        .with_aliases(&["buffer-close"])
+        .with_bang()
+        .with_args(),
+    ExCommand::new("bwipeout", "bw", delete)
+        .with_doc("Wipe out a buffer: the same as :bdelete")
+        .with_aliases(&["buffer-wipe"])
+        .with_bang()
+        .with_args(),
+    ExCommand::new("buffer", "b", buffer)
+        .with_doc("Show buffer N, or the buffer whose name contains the text")
+        .with_bang()
+        .with_args(),
+    ExCommand::new("wall", "wa", write_all)
+        .with_doc("Write all modified buffers")
+        .with_aliases(&["write-all"])
+        .with_bang(),
+    ExCommand::new("wqall", "wqa", write_quit_all)
+        .with_doc("Write all modified buffers, then quit")
+        .with_aliases(&["xall", "xa", "write-quit-all"])
+        .with_bang(),
+    ExCommand::new("cd", "cd", cd)
+        .with_doc("Change the working directory")
+        .with_aliases(&["change-current-directory"])
+        .with_args(),
+    ExCommand::new("pwd", "pw", pwd)
+        .with_doc("Show the working directory")
+        .with_aliases(&["show-directory"]),
+    ExCommand::new("filepath", "filepath", filepath)
+        .with_doc("Show the absolute path of the file of the buffer")
+        .with_aliases(&["path"]),
+    ExCommand::new("balt", "balt", alternate)
+        .with_doc("Show the alternate buffer (as :e# and <C-^>)")
+        .with_aliases(&["buffer-alternate"]),
 ];
 
 /// `:ls`: one line per buffer: `  2 %a + "name" line 3`. `%` is the
 /// current buffer, `#` the alternate, `a` shown in a window, `h` hidden,
 /// `+` modified.
-#[expect(
-    clippy::unnecessary_wraps,
-    reason = "every ex command has the ExFn signature"
-)]
 fn list(editor: &mut Editor, _args: &ExArgs) -> Result<(), String> {
     let current = editor.current().1.id;
     let lines: Vec<String> = editor
@@ -162,40 +99,14 @@ fn list(editor: &mut Editor, _args: &ExArgs) -> Result<(), String> {
     Ok(())
 }
 
-/// The buffer ids, in order.
-fn ids(editor: &Editor) -> Vec<DocId> {
-    editor.docs.keys().copied().collect()
-}
-
-/// Show the buffer `steps` after (or before) the current one.
-fn cycle(editor: &mut Editor, forward: bool) {
-    let ids = ids(editor);
+/// `:bnext` and `:bprevious`: show the buffer after (or before) the current
+/// one. The first one comes after the last one.
+fn cycle(editor: &mut Editor, forward: bool) -> Result<(), String> {
+    let ids: Vec<DocId> = editor.docs.keys().copied().collect();
     let current = editor.current().1.id;
     let at = ids.iter().position(|id| *id == current).unwrap_or(0);
-    let n = ids.len();
-    let next = if forward {
-        (at + 1) % n
-    } else {
-        (at + n - 1) % n
-    };
+    let next = step(at, ids.len(), forward);
     editor.with_jump(|ed| ed.show_doc(ids[next]));
-}
-
-#[expect(
-    clippy::unnecessary_wraps,
-    reason = "every ex command has the ExFn signature"
-)]
-fn next(editor: &mut Editor, _args: &ExArgs) -> Result<(), String> {
-    cycle(editor, true);
-    Ok(())
-}
-
-#[expect(
-    clippy::unnecessary_wraps,
-    reason = "every ex command has the ExFn signature"
-)]
-fn previous(editor: &mut Editor, _args: &ExArgs) -> Result<(), String> {
-    cycle(editor, false);
     Ok(())
 }
 
@@ -319,11 +230,7 @@ fn write_all(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
 
 fn write_quit_all(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
     write_modified(editor, args.bang)?;
-    if editor.any_modified() && !args.bang {
-        return Err("E37: No write since last change (add ! to override)".to_string());
-    }
-    editor.should_quit = true;
-    Ok(())
+    quit_editor(editor, args.bang)
 }
 
 fn cd(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
@@ -331,8 +238,10 @@ fn cd(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
         "" => PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/".to_string())),
         arg => PathBuf::from(arg),
     };
+    let before = std::env::current_dir().map_err(|e| e.to_string())?;
     std::env::set_current_dir(&target)
         .map_err(|e| format!("E344: Can't find directory {}: {e}", target.display()))?;
+    editor.anchor_paths(&before);
     pwd(editor, args)
 }
 

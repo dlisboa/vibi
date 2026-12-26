@@ -182,6 +182,15 @@ impl Style {
         self.add(Modifiers::ITALIC)
     }
 
+    /// The style with its text color only.
+    #[must_use]
+    pub const fn only_fg(self) -> Self {
+        Self {
+            fg: self.fg,
+            ..Self::new()
+        }
+    }
+
     /// Put `top` on this style: its set colors win, and the attributes
     /// are merged.
     #[must_use]

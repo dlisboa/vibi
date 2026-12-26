@@ -8,10 +8,14 @@
 //! | `"-` | deletes and changes inside one line | |
 //! | `"a`–`"z` | `"ay…`; `"Ay…` appends | |
 //! | `"_` | nothing: the black hole | |
-//! | `"+`, `"*` | the macOS clipboard (`pbcopy`, `pbpaste`) | |
+//! | `"+`, `"*` | the clipboard (see below) | |
 //! | `".` | the text of the last insert session (read-only) | |
 //! | `":` | the last ex command line (read-only) | |
 //! | `"/` | the last search (read-only) | |
+//!
+//! In a terminal, the clipboard is the macOS clipboard (`pbcopy`,
+//! `pbpaste`). In a test and in `--headless`, it is a slot in `Registers`,
+//! so a script does not read or replace the text of the user.
 //!
 //! Macros (`qa`) record into `a`–`z` with `set_named`, which does not
 //! change the unnamed register.
@@ -28,8 +32,31 @@ pub struct Yank {
     /// True if the text is whole lines: `p` then pastes it below the line.
     pub linewise: bool,
     /// One part per cursor, for a yank with several cursors. Empty for a
-    /// yank with one cursor. `text` is then the parts joined by `\n`.
+    /// yank with one cursor. `text` is the parts joined by `\n`. The parts
+    /// of a linewise yank end with `\n`, so there `text` joins them with
+    /// nothing between them.
     pub parts: Vec<String>,
+}
+
+impl Yank {
+    /// The yank of one cursor.
+    pub fn new(text: String, linewise: bool) -> Self {
+        Self {
+            text,
+            linewise,
+            parts: Vec::new(),
+        }
+    }
+
+    /// The text that cursor `i` of `n` pastes: its own part if the yank has
+    /// one part per cursor, else the whole text.
+    pub fn part(&self, i: usize, n: usize) -> &str {
+        if self.parts.len() == n {
+            &self.parts[i]
+        } else {
+            &self.text
+        }
+    }
 }
 
 /// What put the text in a register. It decides which numbered register
@@ -50,6 +77,11 @@ pub struct Registers {
     numbered: VecDeque<Yank>,
     small_delete: Option<Yank>,
     named: [Option<Yank>; 26],
+    /// `"+` when `system_clipboard` is false.
+    private_clipboard: Option<Yank>,
+    /// True if `"+` and `"*` are the macOS clipboard. Only the editor in a
+    /// terminal sets it.
+    pub system_clipboard: bool,
     /// The text of the last insert session, for `".`.
     pub last_insert: String,
     /// The last ex command line, for `":` and `@:`.
@@ -65,7 +97,7 @@ impl Registers {
             Some('_') => return,
             Some(c @ 'a'..='z') => self.named[usize::from(c as u8 - b'a')] = Some(yank.clone()),
             Some(c @ 'A'..='Z') => self.append(c.to_ascii_lowercase(), &yank),
-            Some('+' | '*') => copy_to_clipboard(&yank.text),
+            Some('+' | '*') => self.set_clipboard(&yank),
             _ => self.set_default(&yank, kind),
         }
         self.unnamed = match name {
@@ -84,13 +116,7 @@ impl Registers {
 
     /// The text in register `name` (`None` or `"`: the unnamed register).
     pub fn get(&self, name: Option<char>) -> Option<Yank> {
-        let charwise = |text: &str| {
-            (!text.is_empty()).then(|| Yank {
-                parts: Vec::new(),
-                text: text.to_string(),
-                linewise: false,
-            })
-        };
+        let charwise = |text: &str| (!text.is_empty()).then(|| Yank::new(text.to_string(), false));
         match name {
             None | Some('"') => self.unnamed.clone(),
             Some('0') => self.yank.clone(),
@@ -99,11 +125,24 @@ impl Registers {
             Some(c @ ('a'..='z' | 'A'..='Z')) => {
                 self.named[usize::from(c.to_ascii_lowercase() as u8 - b'a')].clone()
             }
-            Some('+' | '*') => paste_from_clipboard(),
+            Some('+' | '*') if self.system_clipboard => paste_from_clipboard(),
+            Some('+' | '*') => self.private_clipboard.clone(),
             Some('.') => charwise(&self.last_insert),
             Some(':') => charwise(&self.last_cmdline),
             Some('/') => charwise(&self.last_search),
             Some(_) => None,
+        }
+    }
+
+    /// The private slot keeps what a round trip through `pbcopy` keeps:
+    /// the text, and linewise if it ends with a line break.
+    fn set_clipboard(&mut self, yank: &Yank) {
+        if self.system_clipboard {
+            copy_to_clipboard(&yank.text);
+        } else {
+            let linewise = yank.text.ends_with('\n');
+            let kept = Yank::new(yank.text.clone(), linewise);
+            self.private_clipboard = (!yank.text.is_empty()).then_some(kept);
         }
     }
 
@@ -130,11 +169,7 @@ impl Registers {
                     text.push('\n');
                 }
                 text.push_str(&yank.text);
-                Yank {
-                    parts: Vec::new(),
-                    text,
-                    linewise: old.linewise || yank.linewise,
-                }
+                Yank::new(text, old.linewise || yank.linewise)
             }
         };
         *slot = Some(joined);
@@ -158,9 +193,6 @@ fn copy_to_clipboard(text: &str) {
 fn paste_from_clipboard() -> Option<Yank> {
     let out = Command::new("pbpaste").output().ok()?;
     let text = String::from_utf8(out.stdout).ok()?;
-    (!text.is_empty()).then(|| Yank {
-        parts: Vec::new(),
-        linewise: text.ends_with('\n'),
-        text,
-    })
+    let linewise = text.ends_with('\n');
+    (!text.is_empty()).then(|| Yank::new(text, linewise))
 }

@@ -1,17 +1,18 @@
 //! Line commenting: `gcc` in normal mode and `gc` in visual mode.
 //!
-//! Toggles comments on the target lines using the document's language
-//! (`Document::language` and `core::comment`). All edits apply as one
-//! changeset, so one `u` undoes the whole toggle.
+//! Toggles comments on the target lines with the language of each block
+//! of lines (`Document::line_language` and `core::comment`). All edits
+//! apply as one changeset, so one `u` undoes the whole toggle.
 
 use ropey::Rope;
 
 use crate::command;
-use crate::core::changeset::ChangeSet;
-use crate::core::comment::{style_for, toggle_lines_edits};
-use crate::core::cursor::{Cursor, Cursors};
-use crate::core::position::{clamp_normal, last_line};
+use crate::core::changeset::Edit;
+use crate::core::comment::{CommentStyle, style_for, toggle_lines_edits};
+use crate::core::cursor::Cursors;
+use crate::core::position::{last_line, visible_line};
 use crate::editor::Editor;
+use crate::editor::document::Document;
 
 command!(toggle_comment, "Toggle line comment (gcc)", |cx| {
     let (view, doc) = cx.editor.current();
@@ -34,65 +35,67 @@ command!(
 /// mode), place a single cursor on the first non-blank char of the first
 /// line.
 fn toggle_lines(editor: &mut Editor, lines: &[usize], move_to_first: bool) {
-    let style = editor.current().1.language().and_then(style_for);
-    let Some(style) = style else {
+    let groups = by_style(editor.current().1, lines);
+    if groups.is_empty() {
         editor.failed = true;
         return editor.set_error("No comment syntax for this buffer");
-    };
+    }
     let (view, doc) = editor.current_mut();
-    let edits = toggle_lines_edits(&doc.text, lines, style);
+    let mut edits: Vec<Edit> = (groups.iter())
+        .flat_map(|(style, lines)| toggle_lines_edits(&doc.text, lines, *style))
+        .collect();
     if edits.is_empty() {
         return;
     }
-    let cs = ChangeSet::from_edits(doc.text.len_chars(), edits);
+    edits.sort_by_key(|e| e.start);
     doc.history.begin_step(&view.cursors);
-    doc.apply(cs, &mut view.cursors);
+    doc.apply_edits(edits, &mut view.cursors);
     if move_to_first
         && view.cursors.len() == 1
         && let Some(&first) = lines.first()
     {
-        let pos = super::first_non_blank_at(&doc.text, doc.text.line_to_char(first));
-        *view.cursors.primary_mut() = Cursor::at(clamp_normal(&doc.text, pos));
+        super::cursor_to_line(view, &doc.text, first);
     } else {
-        for cursor in view.cursors.iter_mut() {
-            cursor.pos = clamp_normal(&doc.text, cursor.pos);
-        }
+        view.cursors.clamp_normal(&doc.text);
         view.cursors.normalize();
     }
     doc.history.end_step(&view.cursors);
 }
 
-/// Sorted, unique 0-based lines covered by `count` lines from each cursor.
-fn target_lines(text: &Rope, cursors: &Cursors, count: usize) -> Vec<usize> {
-    let last = last_line(text);
-    let span = count.saturating_sub(1);
-    let mut lines: Vec<usize> = cursors
-        .iter()
-        .flat_map(|c| {
-            let start = text.char_to_line(c.pos.min(text.len_chars())).min(last);
-            start..=start.saturating_add(span).min(last)
-        })
-        .collect();
-    lines.sort_unstable();
-    lines.dedup();
-    lines
+/// `lines` with the comment style of each. A run of adjacent lines is one
+/// block: it takes the style of its first non-blank line, so that a tag
+/// and its body get one kind of comment. Lines without a style are left out.
+fn by_style(doc: &Document, lines: &[usize]) -> Vec<(CommentStyle, Vec<usize>)> {
+    let mut groups: Vec<(CommentStyle, Vec<usize>)> = Vec::new();
+    for run in lines.chunk_by(|a, b| a + 1 == *b) {
+        let blank = |line: &usize| doc.text.line(*line).chars().all(char::is_whitespace);
+        let Some(&first) = run.iter().find(|l| !blank(l)) else {
+            continue;
+        };
+        let Some(style) = doc.line_language(first).and_then(style_for) else {
+            continue;
+        };
+        match groups.iter_mut().find(|(s, _)| *s == style) {
+            Some((_, group)) => group.extend_from_slice(run),
+            None => groups.push((style, run.to_vec())),
+        }
+    }
+    groups
 }
 
-/// Sorted, unique 0-based lines touched by each visual selection.
-fn visual_lines(text: &Rope, cursors: &Cursors) -> Vec<usize> {
+/// The lines of `count` lines from each cursor.
+fn target_lines(text: &Rope, cursors: &Cursors, count: usize) -> Vec<usize> {
     let last = last_line(text);
-    let len = text.len_chars();
-    let mut lines: Vec<usize> = cursors
-        .iter()
-        .flat_map(|c| {
-            let a = text
-                .char_to_line(c.anchor.unwrap_or(c.pos).min(len))
-                .min(last);
-            let b = text.char_to_line(c.pos.min(len)).min(last);
-            a.min(b)..=a.max(b)
-        })
-        .collect();
-    lines.sort_unstable();
-    lines.dedup();
-    lines
+    cursors.lines(|cursor| {
+        let first = visible_line(text, cursor.pos);
+        first..=first.saturating_add(count.saturating_sub(1)).min(last)
+    })
+}
+
+/// The lines that the visual selections touch.
+fn visual_lines(text: &Rope, cursors: &Cursors) -> Vec<usize> {
+    cursors.lines(|cursor| {
+        let (start, end) = cursor.range();
+        visible_line(text, start)..=visible_line(text, end - 1)
+    })
 }
