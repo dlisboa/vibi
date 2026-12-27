@@ -61,23 +61,23 @@ pub fn shell_command(command: &str) -> Command {
 
 /// The variables of a command: `{filename}` (the file name), `{filedir}`
 /// (the directory) and `{filepath}` (the absolute path).
-const FILE_VARS: [&str; 3] = ["filename", "filedir", "filepath"];
+pub(in crate::commands) const FILE_VARS: [&str; 3] = ["filename", "filedir", "filepath"];
 
 /// Shell-quote `text` in single quotes.
 fn quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
 }
 
-/// The value of a file variable for `path`, quoted, or `None` for a name
-/// that is not a variable.
-fn file_var(name: &str, path: &Path) -> Option<String> {
+/// The value of a file variable for `path`, or `None` for a name that is
+/// not a variable.
+pub(in crate::commands) fn file_var(name: &str, path: &Path) -> Option<String> {
     let part = match name {
         "filepath" => Some(path),
         "filedir" => path.parent(),
         "filename" => path.file_name().map(Path::new),
         _ => return None,
     };
-    Some(quote(&part.unwrap_or(Path::new("")).display().to_string()))
+    Some(part.unwrap_or(Path::new("")).display().to_string())
 }
 
 /// Expand the variables in a shell command:
@@ -123,7 +123,7 @@ pub fn expand(command: &str, editor: &Editor) -> Result<String, String> {
             let Some(path) = &path else {
                 return Err(format!("E499: Empty file name for {{{name}}}"));
             };
-            out.extend(file_var(name, path));
+            out.extend(file_var(name, path).map(|value| quote(&value)));
             rest = &rest[name.len() + 2..];
         } else {
             out.push(c);

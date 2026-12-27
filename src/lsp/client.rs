@@ -23,6 +23,7 @@ use super::protocol::{notification, request};
 use super::transport::{read_message, write_message};
 use crate::config::lsp::ServerSpec;
 use crate::event::Event;
+use crate::program::find_program;
 
 /// The id of a running server in the registry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -79,23 +80,6 @@ pub fn process_spawner() -> Spawner {
             child: Some(child),
         })
     })
-}
-
-/// The full path of `program`: as given if it has a `/`, else the first
-/// executable file of that name in a `PATH` directory.
-pub fn find_program(program: &str) -> Option<std::path::PathBuf> {
-    use std::os::unix::fs::PermissionsExt;
-    let is_exec = |p: &Path| {
-        p.metadata()
-            .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-    };
-    if program.contains('/') {
-        return Some(Path::new(program).to_path_buf()).filter(|p| is_exec(p));
-    }
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
-        .map(|dir| dir.join(program))
-        .find(|p| is_exec(p))
 }
 
 /// The log file of the server for `language`:

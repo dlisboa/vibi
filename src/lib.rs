@@ -23,6 +23,7 @@ pub mod help;
 pub mod input;
 pub mod job;
 pub mod lsp;
+pub mod program;
 pub mod startup;
 pub mod syntax;
 pub mod term;

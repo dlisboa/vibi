@@ -56,7 +56,7 @@ A command matches its full name, any prefix of the name that starts with the abb
 | `:lsp-start` | `:lsp-start` |  |  | Start the language server of this buffer, if none is running |
 | `:lsp-restart` | `:lsp-restart` |  |  | Restart the running language server of this buffer |
 | `:lsp-stop` | `:lsp-stop` |  |  | Stop the language server of this buffer |
-| `:format` | `:form` | `:fmt` |  | Format the buffer with the language server |
+| `:format` | `:form` | `:fmt` |  | Format the buffer with the configured formatter or language server |
 | `:help` | `:h` |  |  | Show the help for a tag, or the help index |
 | `:find-file` | `:find-file` | `:Files`, `:file-picker` |  | Open the file fuzzy picker |
 | `:buffer-picker` | `:buffer-picker` | `:Buffers` |  | Open the buffer fuzzy picker |

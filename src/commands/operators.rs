@@ -22,7 +22,7 @@
 
 use ropey::Rope;
 
-use super::Operator;
+use super::{Operator, format};
 use crate::core::case::{Case, change_case};
 use crate::core::changeset::{Assoc, ChangeSet, Edit};
 use crate::core::cursor::{Cursor, Cursors};
@@ -387,24 +387,13 @@ fn filter_prompt(editor: &mut Editor, range: OpRange) {
     super::cmdline::open_with(editor, ':', prefix);
 }
 
-/// `gq`: with a language server, ask it to format the lines of `range`. The
-/// app reflows the lines (`reflow_range`) if the server cannot format a range.
-/// Without a server, reflow at once.
 /// `gq`: format the lines of `range` with the configured external formatter,
 /// or ask the language server to format them. The app reflows the lines
 /// (`reflow_range`) if the server cannot format a range; without a formatter
 /// or server, reflow at once.
 fn format_range(editor: &mut Editor, range: OpRange) {
-    let spec = editor
-        .current()
-        .1
-        .language()
-        .and_then(|l| crate::commands::format::formatter_for(&editor.config.formatters, l))
-        .cloned();
-    if let Some(spec) = spec {
-        if let Err(err) =
-            crate::commands::format::format_range(editor, &spec, range.start, range.end)
-        {
+    if let Some(spec) = format::formatter_of(editor, editor.current().1, None) {
+        if let Err(err) = format::format_range(editor, &spec, range.start..range.end) {
             editor.set_error(err);
         }
         return;

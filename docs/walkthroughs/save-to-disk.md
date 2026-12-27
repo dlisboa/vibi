@@ -67,7 +67,7 @@ first so an unnamed buffer or a file changed on disk fails before formatting run
 When `Options::auto_format` is on and `!` is not given (`:w!` bypasses auto-format):
 
 - **External formatter.** If `cfg.formatters` has a `FormatterSpec` for the file's language and
-  `spec.should_auto_format(options.auto_format)` is true, `src/commands/format.rs:format_buffer`
+  `spec.should_auto_format(options.auto_format)` is true, `src/commands/format.rs:format_doc`
   pipes the buffer to stdin and replaces the changed range as one undo step. On failure, the
   buffer stays intact, the file is still written, and stderr appears as an error.
 - **Language server.** Otherwise, if the document has a language server, `write_command` pushes

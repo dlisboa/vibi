@@ -9,6 +9,7 @@ use std::path::PathBuf;
 
 use super::files::quit_editor;
 use super::{ExArgs, ExCommand};
+use crate::commands::format::{format_doc, formatter_of};
 use crate::core::cycle::step;
 use crate::editor::Editor;
 use crate::editor::document::DocId;
@@ -205,21 +206,17 @@ fn write_modified(editor: &mut Editor, force: bool) -> Result<usize, String> {
     }
 }
 
-/// Run the external formatter for document `id` if configured and auto-format
-/// is enabled for it.
+/// Run the external formatter of document `id`, if it has one and its
+/// auto-format is on.
 fn format_before_write_all(editor: &mut Editor, id: DocId) -> Result<(), String> {
+    let auto_format = editor.config.options.auto_format;
     let spec = editor
         .docs
         .get(&id)
         .filter(|d| d.modifiable)
-        .and_then(crate::editor::document::Document::language)
-        .and_then(|l| crate::commands::format::formatter_for(&editor.config.formatters, l))
-        .filter(|s| s.should_auto_format(editor.config.options.auto_format))
-        .cloned();
-    if let Some(spec) = spec {
-        crate::commands::format::format_doc(editor, id, &spec, None)?;
-    }
-    Ok(())
+        .and_then(|d| formatter_of(editor, d, None))
+        .filter(|s| s.should_auto_format(auto_format));
+    spec.map_or(Ok(()), |spec| format_doc(editor, id, &spec, None))
 }
 
 fn write_all(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {

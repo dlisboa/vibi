@@ -30,6 +30,8 @@ pub mod view;
 use std::collections::BTreeMap;
 
 use crate::config::Config;
+use crate::core::changeset::Edit;
+use crate::core::cursor::Cursors;
 use crate::core::motion::CharSearch;
 use crate::core::rect::Rect;
 use crate::core::search::Pattern;
@@ -452,6 +454,27 @@ impl Editor {
             .get_mut(&view.doc)
             .expect("a view's document exists");
         (view, doc)
+    }
+
+    /// Apply sorted, non-overlapping `edits` to document `id`. The cursors
+    /// of the focused view move with the text; the other views follow in
+    /// `sync_views`. Return false if there is nothing to apply or the buffer
+    /// is not modifiable.
+    pub fn apply_edits(&mut self, id: DocId, edits: Vec<Edit>) -> bool {
+        if edits.is_empty() || !self.docs.get(&id).is_some_and(|d| d.modifiable) {
+            return false;
+        }
+        if self.current().1.id == id {
+            let inserting = self.mode == Mode::Insert;
+            let (view, doc) = self.current_mut();
+            doc.apply_edits(edits, &mut view.cursors);
+            if !inserting {
+                view.cursors.clamp_normal(&doc.text);
+            }
+        } else if let Some(doc) = self.docs.get_mut(&id) {
+            doc.apply_edits(edits, &mut Cursors::single(0));
+        }
+        true
     }
 
     /// Show an information message.

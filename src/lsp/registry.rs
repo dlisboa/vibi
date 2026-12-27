@@ -21,12 +21,13 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 
-use super::client::{Client, ServerId, Spawner, find_program};
+use super::client::{Client, ServerId, Spawner};
 use super::json::Json;
 use super::position::Encoding;
 use super::protocol::{initialize_params, notification, request, response};
 use crate::config::lsp::LspConfig;
 use crate::event::Event;
+use crate::program::find_program;
 
 /// One running server.
 #[derive(Debug)]

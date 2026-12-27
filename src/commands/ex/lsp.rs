@@ -3,6 +3,7 @@
 //! because only it holds them.
 
 use super::{ExArgs, ExCommand};
+use crate::commands::format;
 use crate::commands::lsp::quickfix_step;
 use crate::editor::{Editor, ExRequest, LspAction};
 
@@ -24,8 +25,8 @@ pub static COMMANDS: &[ExCommand] = &[
         request(editor, LspAction::Stop)
     })
     .with_doc("Stop the language server of this buffer"),
-    ExCommand::new("format", "form", format)
-        .with_doc("Format the buffer with the language server")
+    ExCommand::new("format", "form", format_command)
+        .with_doc("Format the buffer with the configured formatter or language server")
         .with_aliases(&["fmt"]),
     ExCommand::new("copen", "cope", copen)
         .with_doc("List the quickfix items")
@@ -43,68 +44,18 @@ fn request(editor: &mut Editor, action: LspAction) -> Result<(), String> {
     Ok(())
 }
 
-/// The LSP and quickfix commands that the editor runs itself.
-pub static FEATURE_COMMANDS: [ExCommand; 4] = [
-    ExCommand {
-        name: "format",
-        abbrev: "form",
-        aliases: &["fmt"],
-        doc: "Format the buffer with the configured formatter or language server",
-        bang: false,
-        takes_args: false,
-        run: format,
-    },
-    ExCommand {
-        name: "copen",
-        abbrev: "cope",
-        aliases: &["quickfix-list"],
-        doc: "List the quickfix items",
-        bang: false,
-        takes_args: false,
-        run: copen,
-    },
-    ExCommand {
-        name: "cnext",
-        abbrev: "cn",
-        aliases: &["quickfix-next"],
-        doc: "Go to the next quickfix item",
-        bang: false,
-        takes_args: false,
-        run: |editor, _| step(editor, true),
-    },
-    ExCommand {
-        name: "cprevious",
-        abbrev: "cp",
-        aliases: &["cprev", "quickfix-prev"],
-        doc: "Go to the previous quickfix item",
-        bang: false,
-        takes_args: false,
-        run: |editor, _| step(editor, false),
-    },
-];
-
-fn format(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
+fn format_command(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
     let range = args.range.map(|r| {
         let text = &editor.current().1.text;
         let op = crate::core::op_range::OpRange::whole_lines(text, r.start, r.end);
         (op.start, op.end)
     });
-    let spec = editor
-        .current()
-        .1
-        .language()
-        .and_then(|l| crate::commands::format::formatter_for(&editor.config.formatters, l))
-        .cloned();
-    if let Some(spec) = spec {
-        match range {
-            Some((start, end)) => {
-                crate::commands::format::format_range(editor, &spec, start, end)?;
-            }
-            None => {
-                crate::commands::format::format_buffer(editor, &spec, None)?;
-            }
-        }
-        return Ok(());
+    if let Some(spec) = format::formatter_of(editor, editor.current().1, None) {
+        let id = editor.current().1.id;
+        return match range {
+            Some((start, end)) => format::format_range(editor, &spec, start..end),
+            None => format::format_doc(editor, id, &spec, None),
+        };
     }
     editor.lsp_request(crate::editor::lsp_state::LspRequest::Format(range));
     Ok(())

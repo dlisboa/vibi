@@ -6,11 +6,9 @@
 //! it is then modified, and `:wa` writes it.
 
 use crate::core::changeset::Edit;
-use crate::core::cursor::Cursors;
 use crate::core::textobject::word_start;
 use crate::editor::Editor;
 use crate::editor::document::DocId;
-use crate::editor::mode::Mode;
 use crate::lsp::json::Json;
 use crate::lsp::position::{Encoding, position_from_json};
 use crate::lsp::protocol::{text_edits, uri_to_path};
@@ -61,27 +59,7 @@ pub fn apply_text_edits(editor: &mut Editor, doc: DocId, edits: &[Json], enc: En
         return false;
     };
     let edits = text_edits(edits, &document.text, enc);
-    apply_edits(editor, doc, edits)
-}
-
-/// Apply sorted, non-overlapping `edits` to `doc`. The cursors of the
-/// focused view move with the text; the other views follow in
-/// `Editor::sync_views`.
-fn apply_edits(editor: &mut Editor, doc: DocId, edits: Vec<Edit>) -> bool {
-    if edits.is_empty() || !editor.docs.get(&doc).is_some_and(|d| d.modifiable) {
-        return false;
-    }
-    if editor.current().1.id == doc {
-        let inserting = editor.mode == Mode::Insert;
-        let (view, document) = editor.current_mut();
-        document.apply_edits(edits, &mut view.cursors);
-        if !inserting {
-            view.cursors.clamp_normal(&document.text);
-        }
-    } else if let Some(document) = editor.docs.get_mut(&doc) {
-        document.apply_edits(edits, &mut Cursors::single(0));
-    }
-    true
+    editor.apply_edits(doc, edits)
 }
 
 /// Apply a completion item in insert mode: replace the word before the
@@ -109,5 +87,5 @@ pub fn apply_completion(editor: &mut Editor, item: &Json, enc: Encoding) {
     edits.push(Edit::replace(start..cursor, new_text));
     edits.sort_by_key(|e| (e.start, e.end));
     let id = doc.id;
-    apply_edits(editor, id, edits);
+    editor.apply_edits(id, edits);
 }

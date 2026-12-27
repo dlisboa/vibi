@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use super::{ExArgs, ExCommand};
-use crate::commands::format::{format_buffer, formatter_for};
+use crate::commands::format::{format_doc, formatter_of};
 use crate::editor::language::detect;
 use crate::editor::{Editor, ExRequest};
 
@@ -88,22 +88,21 @@ fn write_command(editor: &mut Editor, args: &ExArgs, quit: bool) -> Result<(), S
     let path = (!args.args.is_empty()).then(|| expand_path(&args.args));
     let target = editor.current().1.check_save(path.as_deref(), args.bang)?;
     let mut format_error = None;
-    if !args.bang && editor.current().1.modifiable {
-        let spec = editor
-            .current()
-            .1
-            .language_for_path(&editor.config.filetypes, &target)
-            .and_then(|l| formatter_for(&editor.config.formatters, l))
-            .cloned();
-        if let Some(spec) = spec {
-            if spec.should_auto_format(editor.config.options.auto_format) {
-                format_error = format_buffer(editor, &spec, Some(&target)).err();
+    let doc = editor.current().1;
+    if !args.bang && doc.modifiable {
+        let id = doc.id;
+        let auto_format = editor.config.options.auto_format;
+        match formatter_of(editor, doc, Some(&target)) {
+            Some(spec) if spec.should_auto_format(auto_format) => {
+                format_error = format_doc(editor, id, &spec, Some(&target)).err();
             }
-        } else if editor.config.options.auto_format && editor.current().1.lsp.is_some() {
-            editor
-                .ex_requests
-                .push(ExRequest::FormatAndSave { path, quit });
-            return Ok(());
+            None if auto_format && editor.has_lsp() => {
+                editor
+                    .ex_requests
+                    .push(ExRequest::FormatAndSave { path, quit });
+                return Ok(());
+            }
+            _ => {}
         }
     }
     let had_path = editor.current().1.path.is_some();

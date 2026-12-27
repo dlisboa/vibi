@@ -1,77 +1,47 @@
 //! External CLI formatters: run a configured command on stdin and replace
 //! buffer text with stdout as one undo step.
 //!
-//! If a language has multiple `FormatterSpec` entries, `formatter_for`
-//! picks the first whose program is on `PATH`. If none is on `PATH`, it
-//! returns the first matching spec so the user gets a clear error.
+//! If a language has several `FormatterSpec`s, `formatter_of` picks the
+//! first whose program is on `PATH`. If none is, it picks the first, so the
+//! user gets an error with the name of the program.
 
 use std::io::Write;
+use std::ops::Range;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
+use crate::commands::ex::shell::{FILE_VARS, file_var};
+use crate::commands::first_non_blank_at;
 use crate::config::formatter::FormatterSpec;
-use crate::core::changeset::ChangeSet;
-use crate::core::cursor::{Cursor, Cursors};
+use crate::core::changeset::Edit;
+use crate::core::cursor::Cursor;
 use crate::core::line_ending;
-use crate::core::position::clamp_normal;
-use crate::editor::document::DocId;
-use crate::editor::mode::Mode;
+use crate::editor::document::{DocId, Document};
 use crate::editor::{Editor, root};
+use crate::program::find_program;
 
-/// The formatter spec for `language`: the first matching spec whose program
-/// is on `PATH`, or the first matching spec if none is found.
-pub fn formatter_for<'a>(specs: &'a [FormatterSpec], language: &str) -> Option<&'a FormatterSpec> {
-    let mut first = None;
-    for spec in specs.iter().filter(|s| s.handles(language)) {
-        if first.is_none() {
-            first = Some(spec);
-        }
-        if is_on_path(spec.program()) {
-            return Some(spec);
-        }
-    }
-    first
+/// The formatter for the text of `doc` in the file `target`, or in its own
+/// file. See the module doc.
+pub fn formatter_of(
+    editor: &Editor,
+    doc: &Document,
+    target: Option<&Path>,
+) -> Option<FormatterSpec> {
+    let config = &editor.config;
+    let language = match target {
+        Some(path) => doc.language_for_path(&config.filetypes, path),
+        None => doc.language(),
+    }?;
+    let mut specs = config.formatters.iter().filter(|s| s.handles(language));
+    let first = specs.clone().next();
+    specs
+        .find(|s| find_program(s.program()).is_some())
+        .or(first)
+        .cloned()
 }
 
-/// True if `program` is executable at its path or in a `PATH` directory.
-pub fn is_on_path(program: &str) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    if program.is_empty() {
-        return false;
-    }
-    let is_exec = |p: &Path| {
-        p.metadata()
-            .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-    };
-    if program.contains('/') {
-        return is_exec(Path::new(program));
-    }
-    let Some(path) = std::env::var_os("PATH") else {
-        return false;
-    };
-    std::env::split_paths(&path)
-        .map(|dir| dir.join(program))
-        .any(|p| is_exec(&p))
-}
-
-/// Format the whole focused document with `spec`. Return `Ok(true)` if the
-/// text changed.
-///
-/// # Errors
-///
-/// Returns an error message if the formatter fails, is missing, or emits
-/// invalid UTF-8. The buffer does not change on an error.
-pub fn format_buffer(
-    editor: &mut Editor,
-    spec: &FormatterSpec,
-    path_override: Option<&Path>,
-) -> Result<bool, String> {
-    let id = editor.current().1.id;
-    format_doc(editor, id, spec, path_override)
-}
-
-/// Format document `doc_id` with `spec`. Return `Ok(true)` if the text
-/// changed.
+/// Format the text of document `id` with `spec`. `target` replaces the
+/// path of the document in the arguments.
 ///
 /// # Errors
 ///
@@ -79,28 +49,21 @@ pub fn format_buffer(
 /// invalid UTF-8. The document does not change on an error.
 pub fn format_doc(
     editor: &mut Editor,
-    doc_id: DocId,
+    id: DocId,
     spec: &FormatterSpec,
-    path_override: Option<&Path>,
-) -> Result<bool, String> {
-    let Some(doc) = editor.docs.get(&doc_id) else {
-        return Ok(false);
+    target: Option<&Path>,
+) -> Result<(), String> {
+    let Some(doc) = editor.docs.get(&id) else {
+        return Ok(());
     };
-    let cwd = editor.root_of(doc);
-    let file_path = path_override.or(doc.path.as_deref()).map(Path::to_path_buf);
     let old = doc.text.to_string();
-    let new = run_external(spec, &old, &cwd, file_path.as_deref())?;
-    let Some((start, end, replacement)) = minimal_replace(&old, &new) else {
-        return Ok(false);
-    };
-    let len = editor.docs.get(&doc_id).map_or(0, |d| d.text.len_chars());
-    let cs = ChangeSet::replace(len, start..end, replacement);
-    apply_to_doc(editor, doc_id, cs);
-    Ok(true)
+    let path = target.or(doc.path.as_deref());
+    let new = run_external(spec, &old, &editor.root_of(doc), path)?;
+    editor.apply_edits(id, Vec::from_iter(minimal_edit(&old, &new)));
+    Ok(())
 }
 
-/// Format the char range `start..end` of the focused document with `spec`.
-/// Return `Ok(true)` if the text changed.
+/// Format the chars in `range` of the focused document with `spec`.
 ///
 /// # Errors
 ///
@@ -109,44 +72,34 @@ pub fn format_doc(
 pub fn format_range(
     editor: &mut Editor,
     spec: &FormatterSpec,
-    start: usize,
-    end: usize,
-) -> Result<bool, String> {
-    let cwd = editor.project_root();
+    range: Range<usize>,
+) -> Result<(), String> {
     let doc = editor.current().1;
-    let file_path = doc.path.clone();
-    let original = doc.text.slice(start..end).to_string();
-    let had_newline = original.ends_with('\n');
-    let mut input = original.clone();
-    if !had_newline {
-        input.push('\n');
+    let mut old = doc.text.slice(range.clone()).to_string();
+    let add_newline = !old.ends_with('\n');
+    if add_newline {
+        old.push('\n');
     }
-    let mut output = run_external(spec, &input, &cwd, file_path.as_deref())?;
-    if !had_newline && output.ends_with('\n') {
-        output.pop();
+    let mut new = run_external(spec, &old, &editor.root_of(doc), doc.path.as_deref())?;
+    if add_newline {
+        old.pop();
+        if new.ends_with('\n') {
+            new.pop();
+        }
     }
-    if output == original {
-        return Ok(false);
+    if new == old {
+        return Ok(());
     }
     let (view, doc) = editor.current_mut();
-    let len = doc.text.len_chars();
-    doc.apply(
-        ChangeSet::replace(len, start..end, &output),
-        &mut view.cursors,
-    );
-    let pos = crate::commands::first_non_blank_at(&doc.text, start);
-    *view.cursors.primary_mut() = Cursor::at(pos);
-    Ok(true)
+    let start = range.start;
+    doc.apply_edits([Edit::replace(range, new)], &mut view.cursors);
+    *view.cursors.primary_mut() = Cursor::at(first_non_blank_at(&doc.text, start));
+    Ok(())
 }
 
 /// Run `spec` with `input` on stdin in `cwd`, and return the LF-normalized
 /// stdout.
-///
-/// # Errors
-///
-/// Returns an error if the command is empty, cannot spawn, exits non-zero,
-/// or writes invalid UTF-8.
-pub fn run_external(
+fn run_external(
     spec: &FormatterSpec,
     input: &str,
     cwd: &Path,
@@ -222,70 +175,41 @@ fn expand_args(args: &[String], file_path: Option<&Path>) -> Result<Vec<String>,
 
 fn expand_arg(arg: &str, path: Option<&Path>) -> Result<String, String> {
     let mut out = arg.to_string();
-    for var in ["filepath", "filedir", "filename"] {
+    for var in FILE_VARS {
         let token = format!("{{{var}}}");
-        if !out.contains(&token) {
-            continue;
+        if out.contains(&token) {
+            let path = path.ok_or_else(|| format!("E499: Empty file name for {token}"))?;
+            out = out.replace(&token, &file_var(var, path).unwrap_or_default());
         }
-        let Some(path) = path else {
-            return Err(format!("E499: Empty file name for {token}"));
-        };
-        let value = match var {
-            "filepath" => path.display().to_string(),
-            "filedir" => path.parent().unwrap_or(Path::new("")).display().to_string(),
-            _ => path
-                .file_name()
-                .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
-        };
-        out = out.replace(&token, &value);
     }
     Ok(out)
 }
 
-/// Minimal char-index range `(start, end, replacement)` that turns `old`
-/// into `new`, or `None` if they are equal. Trimming the common prefix and
-/// suffix keeps cursors and marks outside the changed text anchored.
-fn minimal_replace<'a>(old: &str, new: &'a str) -> Option<(usize, usize, &'a str)> {
-    let old_chars: Vec<char> = old.chars().collect();
-    let new_chars: Vec<(usize, char)> = new.char_indices().collect();
-    let prefix = old_chars
-        .iter()
-        .zip(new_chars.iter())
-        .take_while(|(a, (_, b))| *a == b)
-        .count();
-    if prefix == old_chars.len() && prefix == new_chars.len() {
+/// The edit that turns `old` into `new`, or `None` if they are equal. It
+/// leaves out the common prefix and suffix, so cursors and marks outside
+/// the changed text keep their place.
+fn minimal_edit(old: &str, new: &str) -> Option<Edit> {
+    if old == new {
         return None;
     }
-    let max_suffix = (old_chars.len() - prefix).min(new_chars.len() - prefix);
-    let suffix = old_chars
-        .iter()
-        .rev()
-        .zip(new_chars.iter().rev())
-        .take(max_suffix)
-        .take_while(|(a, (_, b))| *a == b)
-        .count();
-    let old_end = old_chars.len() - suffix;
-    let new_end = new_chars.len() - suffix;
-    let byte_start = new_chars.get(prefix).map_or(new.len(), |(i, _)| *i);
-    let byte_end = new_chars.get(new_end).map_or(new.len(), |(i, _)| *i);
-    Some((prefix, old_end, &new[byte_start..byte_end]))
+    let prefix = common_len(old.chars(), new.chars());
+    let (old_rest, new_rest) = (&old[prefix..], &new[prefix..]);
+    let suffix = common_len(old_rest.chars().rev(), new_rest.chars().rev());
+    let start = old[..prefix].chars().count();
+    let deleted = &old_rest[..old_rest.len() - suffix];
+    let inserted = &new_rest[..new_rest.len() - suffix];
+    Some(Edit::replace(
+        start..start + deleted.chars().count(),
+        inserted,
+    ))
 }
 
-/// Apply `cs` to `doc_id`, clamping cursors of the focused view.
-fn apply_to_doc(editor: &mut Editor, doc_id: DocId, cs: ChangeSet) {
-    let focused = editor.current().1.id == doc_id;
-    if focused {
-        let normal = !matches!(editor.mode, Mode::Insert);
-        let (view, doc) = editor.current_mut();
-        doc.apply(cs, &mut view.cursors);
-        if normal {
-            for cursor in view.cursors.iter_mut() {
-                cursor.pos = clamp_normal(&doc.text, cursor.pos);
-            }
-        }
-    } else if let Some(doc) = editor.docs.get_mut(&doc_id) {
-        doc.apply(cs, &mut Cursors::single(0));
-    }
+/// The length in bytes of the chars that `a` and `b` both start with.
+fn common_len(a: impl Iterator<Item = char>, b: impl Iterator<Item = char>) -> usize {
+    a.zip(b)
+        .take_while(|(a, b)| a == b)
+        .map(|(c, _)| c.len_utf8())
+        .sum()
 }
 
 #[cfg(test)]
@@ -293,10 +217,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn minimal_replace_trims_common_ends() {
-        assert_eq!(minimal_replace("abc", "abc"), None);
-        assert_eq!(minimal_replace("abc", "abXc"), Some((2, 2, "X")));
-        assert_eq!(minimal_replace("aaa", "aa"), Some((2, 3, "")));
-        assert_eq!(minimal_replace("éa", "éb"), Some((1, 2, "b")));
+    fn minimal_edit_trims_common_ends() {
+        assert_eq!(minimal_edit("abc", "abc"), None);
+        assert_eq!(minimal_edit("abc", "abXc"), Some(Edit::insert(2, "X")));
+        assert_eq!(minimal_edit("aaa", "aa"), Some(Edit::replace(2..3, "")));
+        assert_eq!(minimal_edit("éa", "éb"), Some(Edit::replace(1..2, "b")));
+        assert_eq!(minimal_edit("aéz", "aüz"), Some(Edit::replace(1..2, "ü")));
+        assert_eq!(minimal_edit("", "é"), Some(Edit::insert(0, "é")));
     }
 }

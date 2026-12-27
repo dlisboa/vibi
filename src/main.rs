@@ -149,7 +149,7 @@ fn health() -> Result<bool, String> {
     if !config.formatters.is_empty() {
         println!("\nFormatters:");
         for spec in &config.formatters {
-            let status = if vibi::commands::format::is_on_path(spec.program()) {
+            let status = if vibi::program::find_program(spec.program()).is_some() {
                 "found"
             } else {
                 "not found"

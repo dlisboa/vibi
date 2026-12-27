@@ -38,7 +38,7 @@ impl<B: Backend> App<B> {
         self.drain_ex_requests();
     }
 
-    /// Run each queued `ExRequest` pushed by a command or ex command.
+    /// Run each pending `ExRequest` pushed by a command or ex command.
     pub(super) fn drain_ex_requests(&mut self) {
         for request in std::mem::take(&mut self.editor.ex_requests) {
             match request {
