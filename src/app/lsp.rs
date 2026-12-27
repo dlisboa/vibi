@@ -20,7 +20,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::Sender;
 
 use super::App;
-use super::lsp_features::{CompletionSession, RequestKind};
+use super::lsp_features::{CompletionSession, PendingSave, RequestKind};
 use super::lsp_inlay::InlayHintTracker;
 use crate::config::lsp::LspConfig;
 use crate::editor::document::{DocId, Document};
@@ -66,6 +66,8 @@ pub struct LspState {
     pub(super) completion: Option<CompletionSession>,
     /// True while a completion request waits, so typing sends no more.
     pub(super) completion_waiting: bool,
+    /// A save waiting on an LSP `textDocument/formatting` reply.
+    pub(super) pending_save: Option<PendingSave>,
     /// Scheduling and deduplication state for `textDocument/inlayHint`.
     pub(super) inlay: InlayHintTracker,
 }
@@ -96,6 +98,7 @@ impl<B: Backend> App<B> {
             code_actions: Vec::new(),
             completion: None,
             completion_waiting: false,
+            pending_save: None,
             inlay: InlayHintTracker::default(),
         });
         self.sync_lsp();
@@ -134,18 +137,26 @@ impl<B: Backend> App<B> {
         let prefix = format!("{}:", id.0);
         let tokens = &mut self.editor.lsp_activity.tokens;
         tokens.retain(|t| !t.starts_with(&prefix));
-        let Some(language) = lsp.registry.on_exit(id) else {
-            return;
-        };
-        for doc in self.editor.docs.values_mut() {
-            if server_of(doc) == Some(id) {
-                doc.inlay_hints.clear();
-                lsp.inlay.clear_doc(doc.id);
+        let pending_save = lsp.pending_save.take_if(|s| s.server == id);
+        if let Some(language) = lsp.registry.on_exit(id) {
+            for doc in self.editor.docs.values_mut() {
+                if server_of(doc) == Some(id) {
+                    doc.inlay_hints.clear();
+                    lsp.inlay.clear_doc(doc.id);
+                }
             }
+            let detail = last_log_line(language).unwrap_or(reason);
+            self.editor
+                .set_error(format!("The {language} language server exited: {detail}"));
         }
-        let detail = last_log_line(language).unwrap_or(reason);
-        self.editor
-            .set_error(format!("The {language} language server exited: {detail}"));
+        if let Some(save) = pending_save {
+            self.finish_save(
+                save.doc,
+                save.path.as_deref(),
+                save.quit,
+                Some("Language server exited"),
+            );
+        }
     }
 
     fn on_notification(&mut self, id: ServerId, method: &str, params: &Json) {
@@ -267,6 +278,7 @@ impl<B: Backend> App<B> {
         lsp.registry.stop(id);
         lsp.open.retain(|_, (server, _)| *server != id);
         lsp.pending.retain(|(server, _), _| *server != id);
+        let pending_save = lsp.pending_save.take_if(|s| s.server == id);
         for doc in self.editor.docs.values_mut() {
             if server_of(doc) == Some(id) {
                 doc.detach_server();
@@ -283,6 +295,14 @@ impl<B: Backend> App<B> {
         let verb = if restart { "Restarted" } else { "Stopped" };
         self.editor
             .set_info(format!("{verb} the {language} language server"));
+        if let Some(save) = pending_save {
+            self.finish_save(
+                save.doc,
+                save.path.as_deref(),
+                save.quit,
+                Some("Language server stopped"),
+            );
+        }
     }
 
     /// Detach the current buffer after a change of its language. The
@@ -341,7 +361,7 @@ pub(super) fn server_of(doc: &Document) -> Option<ServerId> {
 }
 
 /// Sync one document. See the module doc.
-fn sync_doc(lsp: &mut LspState, editor: &mut Editor, id: DocId) {
+pub(super) fn sync_doc(lsp: &mut LspState, editor: &mut Editor, id: DocId) {
     let Some(doc) = editor.docs.get_mut(&id) else {
         return;
     };

@@ -168,19 +168,29 @@ fn delete(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
     Ok(())
 }
 
-/// Write each modified buffer that has a file. Return the errors.
+/// Write each modified buffer that has a file. When `force` is false, run
+/// any configured external formatter whose auto-format is active before
+/// saving. Return the errors.
 fn write_modified(editor: &mut Editor, force: bool) -> Result<usize, String> {
+    let ids: Vec<DocId> = editor
+        .docs
+        .values()
+        .filter(|d| d.is_modified() && d.path.is_some())
+        .map(|d| d.id)
+        .collect();
     let use_ec = editor.config.options.editorconfig;
     let focus_view = editor.focus;
     let focus_doc = editor.views.get(&focus_view).map(|v| v.doc);
     let mut written = 0;
     let mut errors = Vec::new();
-    for doc in editor
-        .docs
-        .values_mut()
-        .filter(|d| d.is_modified() && d.path.is_some())
-    {
-        let cursors = (focus_doc == Some(doc.id))
+    for id in ids {
+        if !force && let Err(e) = format_before_write_all(editor, id) {
+            errors.push(e);
+        }
+        let Some(doc) = editor.docs.get_mut(&id) else {
+            continue;
+        };
+        let cursors = (focus_doc == Some(id))
             .then(|| editor.views.get_mut(&focus_view).map(|v| &mut v.cursors))
             .flatten();
         match doc.save_with_options(None, force, use_ec, cursors) {
@@ -193,6 +203,23 @@ fn write_modified(editor: &mut Editor, force: bool) -> Result<usize, String> {
     } else {
         Err(errors.join("; "))
     }
+}
+
+/// Run the external formatter for document `id` if configured and auto-format
+/// is enabled for it.
+fn format_before_write_all(editor: &mut Editor, id: DocId) -> Result<(), String> {
+    let spec = editor
+        .docs
+        .get(&id)
+        .filter(|d| d.modifiable)
+        .and_then(crate::editor::document::Document::language)
+        .and_then(|l| crate::commands::format::formatter_for(&editor.config.formatters, l))
+        .filter(|s| s.should_auto_format(editor.config.options.auto_format))
+        .cloned();
+    if let Some(spec) = spec {
+        crate::commands::format::format_doc(editor, id, &spec, None)?;
+    }
+    Ok(())
 }
 
 fn write_all(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {

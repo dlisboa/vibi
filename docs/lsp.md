@@ -242,11 +242,30 @@ reply ──▶ App::on_reply(kind) ──▶ jump │ quickfix │ popup │ me
 | `<Space>r` | rename | the prompt `rename: <word>`; the `WorkspaceEdit` changes each file |
 | `<Space>a` | code actions | a numbered menu; a pick applies the edit, then runs the command (`codeAction/resolve` first if the action has neither) |
 | `<Space>i` | inlay hints (temporary toggle) | flip hint visibility without changing `Options::inlay_hints`; `<Space>i` again or `<Esc>` restores it |
-| `:format`, `:fmt` | formatting | the edits, as one undo step; dropped if the text changed since the request |
-| `gq{motion}`, `gqq`, `gq` in visual mode | range formatting | as above. If the buffer has no server, or the server is not ready or cannot format a range, reflow the lines to `text_width` or 80 (`src/app/lsp_features.rs:format_range`, `src/commands/operators.rs:reflow_range`) |
+| `:format`, `:fmt` | formatting | external formatter if configured (`cfg.formatters`), else LSP edits as one undo step (dropped if the text changed) |
+| `gq{motion}`, `gqq`, `gq` in visual mode | range formatting | external formatter if configured, else LSP range formatting; without a server, or if the server cannot format a range, reflow the lines to `text_width` or 80 (`src/app/lsp_features.rs:format_range`, `src/commands/operators.rs:reflow_range`) |
 | `={motion}`, `==`, `=` in visual mode | range formatting | as `gq`. If the server is not ready or cannot format a range, vibi indents the lines itself, as without a server (`src/commands/operators.rs:reindent_lines`, [syntax.md](syntax.md#indent)) |
 | `<C-x><C-o>`, or typing | completion | a menu filtered by the typed word |
 | `<C-k>` (insert) | signature help | the active signature on the message line |
+
+### Format on save
+
+When `Options::auto_format` (`:set autoformat`) is on and `!` is not used (`:w`, `:wq`, `:x`,
+`<C-s>`), vibi formats the buffer before writing:
+
+1. If `cfg.formatters` has a `FormatterSpec` for the file's language, vibi runs it synchronously
+   when `spec.should_auto_format(options.auto_format)` is true. On failure, vibi leaves the buffer
+   intact, writes the file, and shows the formatter's stderr.
+2. Otherwise, if a ready language server is attached and does not disable
+   `documentFormattingProvider`, `files::write_command` pushes `ExRequest::FormatAndSave`.
+   `App::run_format_and_save` syncs pending `didChange` edits, sends `textDocument/formatting`,
+   and waits up to 2 seconds (`FORMAT_ON_SAVE_TIMEOUT`).
+3. On reply, `App::on_format_on_save` applies the edits if the buffer version has not changed,
+   writes the file, and closes or quits if `:wq` or `:x` started the save. If the text changed,
+   the server returned an error, the server exited, or the timer expired, vibi skips the stale
+   edits and writes the buffer so no edits are lost.
+
+`:w!`, `:wq!` and `:x!` bypass auto-format.
 
 ### The quickfix list
 

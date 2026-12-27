@@ -88,6 +88,7 @@ These commands are in the code, but they are hidden: they do not run, and they a
 | `cursorline` | `cul` | on | Highlight the cursor line |
 | `wrap` | `wrap` | off | Wrap long lines across screen rows |
 | `autopairs` | `ap` | on | Insert the closing bracket or quote when you type the opening one |
+| `autoformat` | `af` | off | Format the buffer before saving |
 | `mouse` | `mouse` | on | Use the mouse: click, drag and wheel |
 | `list` | `list` | off | Show whitespace markers (spaces, tabs, line breaks) |
 | `indentguides` | `ig` | off | Show vertical indent guides |
@@ -108,6 +109,7 @@ These commands are in the code, but they are hidden: they do not run, and they a
 | `cursorline` | `cul` | on/off | Highlight the cursor line |
 | `wrap` | `wrap` | on/off | Wrap long lines across screen rows |
 | `autopairs` | `ap` | on/off | Insert the closing bracket or quote when you type the opening one |
+| `autoformat` | `af` | on/off | Format the buffer before saving |
 | `mouse` | `mouse` | on/off | Use the mouse: click, drag and wheel |
 | `list` | `list` | on/off | Show whitespace markers (spaces, tabs, line breaks) |
 | `indentguides` | `ig` | on/off | Show vertical indent guides |

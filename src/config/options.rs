@@ -160,6 +160,8 @@ pub struct Options {
     pub auto_wrap: bool,
     /// Insert the closing bracket or quote when the opening one is typed.
     pub autopairs: bool,
+    /// Format the buffer before saving (`:w`, `:wq`, `:x`). `:w!` bypasses it.
+    pub auto_format: bool,
     /// Use the mouse: click to move the cursor, drag to select, wheel to
     /// scroll. When off, the terminal keeps the mouse.
     pub mouse: bool,
@@ -220,6 +222,7 @@ impl Default for Options {
             text_width: None,
             auto_wrap: true,
             autopairs: true,
+            auto_format: false,
             mouse: true,
             editorconfig: true,
             inline_diagnostics: InlineDiagnostics::CursorLine,

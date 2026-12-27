@@ -17,6 +17,7 @@ good (|config|).
 |'matchbrackets'|   `mb`   highlight matching brackets
 |'colorcolumn'|     `cc`   a vertical guide column
 |'autopairs'|       `ap`   insert closing brackets and quotes
+|'autoformat'|      `af`   format the buffer before saving
 |'mouse'|           `mouse` click, drag and wheel
 |'filetype'|        `ft`   the language of the buffer (buffer-local)
 |'editorconfig'|    `ec`   load and apply .editorconfig files

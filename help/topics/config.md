@@ -11,9 +11,10 @@ pub fn user_config(cfg: &mut Config) {
 }
 ```
 
-You can change the options (|options|), the key bindings, the theme and
-the language servers (|lsp|). Per-project `.editorconfig` files override
-defaults for each buffer (|'editorconfig'|).
+You can change the options (|options|), the key bindings, the theme, the
+external formatters (`cfg.formatters`) and the language servers (|lsp|).
+Per-project `.editorconfig` files override defaults for each buffer
+(|'editorconfig'|).
 
 The theme is dark or light, from the background of your terminal. Text
 keeps the terminal's own colors. To force one:

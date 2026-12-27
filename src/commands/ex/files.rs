@@ -3,8 +3,9 @@
 use std::path::PathBuf;
 
 use super::{ExArgs, ExCommand};
-use crate::editor::Editor;
+use crate::commands::format::{format_buffer, formatter_for};
 use crate::editor::language::detect;
+use crate::editor::{Editor, ExRequest};
 
 /// The message for a quit with unsaved changes.
 const E37: &str = "E37: No write since last change (add ! to override)";
@@ -46,17 +47,7 @@ pub static COMMANDS: &[ExCommand] = &[
 ];
 
 fn write(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
-    let path = (!args.args.is_empty()).then(|| expand_path(&args.args));
-    let had_path = editor.current().1.path.is_some();
-    let use_ec = editor.config.options.editorconfig;
-    let (view, doc) = editor.current_mut();
-    let message =
-        doc.save_with_options(path.as_deref(), args.bang, use_ec, Some(&mut view.cursors))?;
-    if !had_path {
-        detect_language(editor);
-    }
-    editor.set_info(message);
-    Ok(())
+    write_command(editor, args, false)
 }
 
 /// Give the current buffer a language after a save gave it its first
@@ -79,14 +70,66 @@ fn detect_language(editor: &mut Editor) {
 }
 
 fn write_quit(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
-    write(editor, args)?;
-    quit_window(editor, true)
+    write_command(editor, args, true)
 }
 
 fn xit(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
     if editor.current().1.is_modified() || !args.args.is_empty() {
-        write(editor, args)?;
+        write_command(editor, args, true)
+    } else {
+        quit_window(editor, true)
     }
+}
+
+/// Write the focused buffer, running format-on-save unless `args.bang` is
+/// set. When LSP formatting is needed, push `ExRequest::FormatAndSave` and
+/// let the app finish the save (and optional quit) on reply.
+fn write_command(editor: &mut Editor, args: &ExArgs, quit: bool) -> Result<(), String> {
+    let path = (!args.args.is_empty()).then(|| expand_path(&args.args));
+    let target = editor.current().1.check_save(path.as_deref(), args.bang)?;
+    let mut format_error = None;
+    if !args.bang && editor.current().1.modifiable {
+        let spec = editor
+            .current()
+            .1
+            .language_for_path(Some(&target))
+            .and_then(|l| formatter_for(&editor.config.formatters, l))
+            .cloned();
+        if let Some(spec) = spec {
+            if spec.should_auto_format(editor.config.options.auto_format) {
+                format_error = format_buffer(editor, &spec, Some(&target)).err();
+            }
+        } else if editor.config.options.auto_format && editor.current().1.lsp.is_some() {
+            editor
+                .ex_requests
+                .push(ExRequest::FormatAndSave { path, quit });
+            return Ok(());
+        }
+    }
+    let had_path = editor.current().1.path.is_some();
+    let use_ec = editor.config.options.editorconfig;
+    let (view, doc) = editor.current_mut();
+    let message =
+        doc.save_with_options(path.as_deref(), args.bang, use_ec, Some(&mut view.cursors))?;
+    if !had_path {
+        detect_language(editor);
+    }
+    match format_error {
+        Some(err) => editor.set_error(format!("{err} ({message})")),
+        None => editor.set_info(message),
+    }
+    if quit {
+        return quit_window(editor, true);
+    }
+    Ok(())
+}
+
+/// Close the focused window or quit after a deferred save completes.
+///
+/// # Errors
+///
+/// Never returns an error when forced, matching `:wq`.
+pub fn quit_after_write(editor: &mut Editor) -> Result<(), String> {
     quit_window(editor, true)
 }
 

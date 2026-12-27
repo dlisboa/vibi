@@ -1,9 +1,16 @@
 # :format: format the buffer
 
-`:form`, `:fmt`
+`:form`, `:fmt`, `:[range]format`
 
-Ask the language server to format the buffer, with |'tabstop'| and
-|'expandtab'|. The changes are one undo step. If you change the text
-before the reply arrives, vibi drops the reply.
+Format the buffer (or the given range) as one undo step.
 
-See also: |gq| |lsp|
+If `cfg.formatters` configures an external CLI formatter for the file's
+language (|config|), vibi pipes the text to its stdin and replaces it with
+stdout. On a non-zero exit or missing binary, the buffer stays intact and
+stderr appears as an error.
+
+Otherwise, vibi asks the language server to format, with |'tabstop'| and
+|'expandtab'|. If you change the text before the reply arrives, vibi drops
+the reply.
+
+See also: |gq| |'autoformat'| |lsp|

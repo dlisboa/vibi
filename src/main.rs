@@ -139,13 +139,26 @@ fn edit(files: &Files) -> Result<(), String> {
     vibi::app::run_in_terminal(open_files(editor, files)).map_err(|e| e.to_string())
 }
 
-/// `vibi --health`: print the language servers and their roots for the
-/// working directory.
+/// `vibi --health`: print the language servers, configured formatters and
+/// server roots for the working directory.
 fn health() -> Result<bool, String> {
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     let root = vibi::editor::root::project_root(None, &cwd);
-    let config = Config::load().lsp;
-    print!("{}", vibi::lsp::registry::health(&config, &cwd, &root));
+    let config = Config::load();
+    print!("{}", vibi::lsp::registry::health(&config.lsp, &cwd, &root));
+    if !config.formatters.is_empty() {
+        println!("\nFormatters:");
+        for spec in &config.formatters {
+            let status = if vibi::commands::format::is_on_path(spec.program()) {
+                "found"
+            } else {
+                "not found"
+            };
+            println!("\n  {}", spec.command.join(" "));
+            println!("    status:      {status}");
+            println!("    languages:   {}", spec.languages.join(", "));
+        }
+    }
     Ok(true)
 }
 

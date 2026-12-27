@@ -126,6 +126,7 @@ pub struct Document {
     /// The text of this file from a crash, if there is one (`recovery`).
     pub recovery: Option<Recovery>,
     saved_revision: usize,
+    save_count: u64,
 }
 
 impl Document {
@@ -169,6 +170,7 @@ impl Document {
             indent: IndentConfig::default(),
             recovery: None,
             saved_revision: 0,
+            save_count: 0,
         }
     }
 
@@ -445,6 +447,11 @@ impl Document {
         self.saved_revision
     }
 
+    /// How many times this document has been saved.
+    pub fn save_count(&self) -> u64 {
+        self.save_count
+    }
+
     /// True if the text differs from the last save (or from the load).
     pub fn is_modified(&self) -> bool {
         self.help.is_none() && self.history.revision() != self.saved_revision
@@ -528,6 +535,42 @@ impl Document {
         Ok(finish_open_doc(id, path, rules, &text, ec))
     }
 
+    /// The LSP language id using `path` if given, else the document's language.
+    pub fn language_for_path(&self, path: Option<&Path>) -> Option<&str> {
+        if path.is_none() || path == self.path.as_deref() {
+            return self.language();
+        }
+        let path = path?;
+        let first = self
+            .text
+            .lines()
+            .next()
+            .map_or_else(String::new, |l| l.to_string());
+        crate::editor::language::language_for(path, &first)
+    }
+
+    /// Validate that saving to `path` (or the document's own path) is
+    /// allowed, and return the target path.
+    ///
+    /// # Errors
+    ///
+    /// Returns `E32` if there is no path, or a warning if the file changed
+    /// on disk and `force` is false.
+    pub fn check_save(&self, path: Option<&Path>, force: bool) -> Result<PathBuf, String> {
+        let target = path
+            .map(Path::to_path_buf)
+            .or_else(|| self.path.clone())
+            .ok_or("E32: No file name")?;
+        let own_file = self.path.as_deref() == Some(target.as_path());
+        if own_file && !force && self.changed_on_disk(&target) {
+            return Err(
+                "WARNING: The file has been changed since reading it!!! (add ! to override)"
+                    .to_string(),
+            );
+        }
+        Ok(target)
+    }
+
     /// Write the text to `path`, or to the document's own path. `force`
     /// skips the check for a change on disk. Return the message for the
     /// user. A buffer with no path takes `path` as its path.
@@ -556,17 +599,8 @@ impl Document {
         use_editorconfig: bool,
         cursors: Option<&mut Cursors>,
     ) -> Result<String, String> {
-        let target = path
-            .map(Path::to_path_buf)
-            .or_else(|| self.path.clone())
-            .ok_or("E32: No file name")?;
+        let target = self.check_save(path, force)?;
         let own_file = self.is_own_file(&target);
-        if own_file && !force && self.changed_on_disk(&target) {
-            return Err(
-                "WARNING: The file has been changed since reading it!!! (add ! to override)"
-                    .to_string(),
-            );
-        }
         let ec = if use_editorconfig && !own_file {
             editorconfig::load(&target)
         } else {
@@ -609,6 +643,7 @@ impl Document {
                 self.trim_trailing_in_place(cursors);
             }
             self.mark_saved();
+            self.save_count += 1;
             if let Some(recovery) = self.recovery.take_if(|r| r.loaded) {
                 let _ = fs::remove_file(recovery.file);
             }
