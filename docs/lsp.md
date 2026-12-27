@@ -263,7 +263,8 @@ When `Options::auto_format` (`:set autoformat`) is on and `!` is not used (`:w`,
 3. On reply, `App::on_format_on_save` applies the edits if the buffer version has not changed,
    writes the file, and closes or quits if `:wq` or `:x` started the save. If the text changed,
    the server returned an error, the server exited, or the timer expired, vibi skips the stale
-   edits and writes the buffer so no edits are lost.
+   edits and writes the buffer so no edits are lost. If a later `:w!` saved the buffer during the
+   wait, vibi drops the first save, and its quit for `:wq`.
 
 `:w!`, `:wq!` and `:x!` bypass auto-format.
 

@@ -137,7 +137,6 @@ impl<B: Backend> App<B> {
         let prefix = format!("{}:", id.0);
         let tokens = &mut self.editor.lsp_activity.tokens;
         tokens.retain(|t| !t.starts_with(&prefix));
-        let pending_save = lsp.pending_save.take_if(|s| s.server == id);
         if let Some(language) = lsp.registry.on_exit(id) {
             for doc in self.editor.docs.values_mut() {
                 if server_of(doc) == Some(id) {
@@ -149,14 +148,7 @@ impl<B: Backend> App<B> {
             self.editor
                 .set_error(format!("The {language} language server exited: {detail}"));
         }
-        if let Some(save) = pending_save {
-            self.finish_save(
-                save.doc,
-                save.path.as_deref(),
-                save.quit,
-                Some("Language server exited"),
-            );
-        }
+        self.end_save_of_server(id, "Language server exited");
     }
 
     fn on_notification(&mut self, id: ServerId, method: &str, params: &Json) {
@@ -278,7 +270,6 @@ impl<B: Backend> App<B> {
         lsp.registry.stop(id);
         lsp.open.retain(|_, (server, _)| *server != id);
         lsp.pending.retain(|(server, _), _| *server != id);
-        let pending_save = lsp.pending_save.take_if(|s| s.server == id);
         for doc in self.editor.docs.values_mut() {
             if server_of(doc) == Some(id) {
                 doc.detach_server();
@@ -295,14 +286,7 @@ impl<B: Backend> App<B> {
         let verb = if restart { "Restarted" } else { "Stopped" };
         self.editor
             .set_info(format!("{verb} the {language} language server"));
-        if let Some(save) = pending_save {
-            self.finish_save(
-                save.doc,
-                save.path.as_deref(),
-                save.quit,
-                Some("Language server stopped"),
-            );
-        }
+        self.end_save_of_server(id, "Language server stopped");
     }
 
     /// Detach the current buffer after a change of its language. The

@@ -47,7 +47,7 @@ impl<B: Backend> App<B> {
                 ExRequest::Shell { command } => self.run_shell(&command),
                 ExRequest::ShellPopup { command } => self.run_shell_popup(&command),
                 ExRequest::Lsp(action) => self.run_lsp_action(action),
-                ExRequest::FormatAndSave { path, quit } => self.run_format_and_save(path, quit),
+                ExRequest::FormatAndSave(request) => self.run_format_and_save(request),
                 ExRequest::Suspend => self.run_suspend(),
             }
         }

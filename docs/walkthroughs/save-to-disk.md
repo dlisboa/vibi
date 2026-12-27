@@ -72,11 +72,13 @@ When `Options::auto_format` is on and `!` is not given (`:w!` bypasses auto-form
   buffer stays intact, the file is still written, and stderr appears as an error.
 - **Language server.** Otherwise, if the document has a language server, `write_command` pushes
   `ExRequest::FormatAndSave`. `src/app/lsp_features.rs:run_format_and_save` syncs pending changes
-  and requests `textDocument/formatting`. On reply (or after a 2-second timeout), `finish_save`
-  writes the file and finishes `:wq` or `:x` if requested.
+  and requests `textDocument/formatting`. `LspState::pending_save` holds the `SaveRequest` until
+  the reply, a 2-second timeout, or the end of the server.
 
-Without auto-format (or after an external formatter finishes), `write_command` calls
-`src/editor/document.rs:save` with `path: None` and `force: false`.
+Each case ends in `src/commands/ex/files.rs:finish_save`: at once without a format or after an
+external formatter, else when the wait ends. It calls `src/editor/save.rs:save_doc`, which calls
+`src/editor/document.rs:save_with_options` with `path: None` and `force: false`. Then it shows the
+message, and closes the window for `:wq` or `:x`.
 
 ### 5. Check the file on disk
 
@@ -123,7 +125,7 @@ makes the buffer modified again, and a redo (or `g+`) back to the saved revision
 modified.
 `save` also stores the new modification time, for the check in step 5 of the next save.
 
-If the user loaded text from a crash with `:recover`, `finish_save` deletes the recovery file now
+If the user loaded text from a crash with `:recover`, `Document::finish_save` deletes the recovery file now
 (see [terminal.md](../terminal.md#crash-recovery)).
 
 A buffer with no path (a new buffer) takes the path of `:w path`. A `:w other.txt` on a buffer that

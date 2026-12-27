@@ -179,22 +179,13 @@ fn write_modified(editor: &mut Editor, force: bool) -> Result<usize, String> {
         .filter(|d| d.is_modified() && d.path.is_some())
         .map(|d| d.id)
         .collect();
-    let use_ec = editor.config.options.editorconfig;
-    let focus_view = editor.focus;
-    let focus_doc = editor.views.get(&focus_view).map(|v| v.doc);
     let mut written = 0;
     let mut errors = Vec::new();
     for id in ids {
         if !force && let Err(e) = format_before_write_all(editor, id) {
             errors.push(e);
         }
-        let Some(doc) = editor.docs.get_mut(&id) else {
-            continue;
-        };
-        let cursors = (focus_doc == Some(id))
-            .then(|| editor.views.get_mut(&focus_view).map(|v| &mut v.cursors))
-            .flatten();
-        match doc.save_with_options(None, force, use_ec, cursors) {
+        match editor.save_doc(id, None, force) {
             Ok(_) => written += 1,
             Err(e) => errors.push(e),
         }

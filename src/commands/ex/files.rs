@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use super::{ExArgs, ExCommand};
 use crate::commands::format::{format_doc, formatter_of};
 use crate::editor::language::detect;
+use crate::editor::save::SaveRequest;
 use crate::editor::{Editor, ExRequest};
 
 /// The message for a quit with unsaved changes.
@@ -81,55 +82,62 @@ fn xit(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {
     }
 }
 
-/// Write the focused buffer, running format-on-save unless `args.bang` is
-/// set. When LSP formatting is needed, push `ExRequest::FormatAndSave` and
-/// let the app finish the save (and optional quit) on reply.
+/// Save the focused buffer. Format it first if auto-format is on, unless
+/// the command has `!`. The language server formats asynchronously, so the
+/// app ends that save (`ExRequest::FormatAndSave`).
 fn write_command(editor: &mut Editor, args: &ExArgs, quit: bool) -> Result<(), String> {
-    let path = (!args.args.is_empty()).then(|| expand_path(&args.args));
-    let target = editor.current().1.check_save(path.as_deref(), args.bang)?;
-    let mut format_error = None;
     let doc = editor.current().1;
-    if !args.bang && doc.modifiable {
-        let id = doc.id;
+    let request = SaveRequest {
+        doc: doc.id,
+        path: (!args.args.is_empty()).then(|| expand_path(&args.args)),
+        force: args.bang,
+        quit,
+    };
+    let target = doc.check_save(request.path.as_deref(), request.force)?;
+    let mut format_error = None;
+    if !request.force && doc.modifiable {
         let auto_format = editor.config.options.auto_format;
         match formatter_of(editor, doc, Some(&target)) {
             Some(spec) if spec.should_auto_format(auto_format) => {
-                format_error = format_doc(editor, id, &spec, Some(&target)).err();
+                format_error = format_doc(editor, request.doc, &spec, Some(&target)).err();
             }
             None if auto_format && editor.has_lsp() => {
-                editor
-                    .ex_requests
-                    .push(ExRequest::FormatAndSave { path, quit });
+                editor.ex_requests.push(ExRequest::FormatAndSave(request));
                 return Ok(());
             }
             _ => {}
         }
     }
-    let had_path = editor.current().1.path.is_some();
-    let use_ec = editor.config.options.editorconfig;
-    let (view, doc) = editor.current_mut();
-    let message =
-        doc.save_with_options(path.as_deref(), args.bang, use_ec, Some(&mut view.cursors))?;
-    if !had_path {
-        detect_language(editor);
-    }
-    match format_error {
-        Some(err) => editor.set_error(format!("{err} ({message})")),
-        None => editor.set_info(message),
-    }
-    if quit {
-        return quit_window(editor, true);
-    }
-    Ok(())
+    finish_save(editor, &request, format_error.as_deref())
 }
 
-/// Close the focused window or quit after a deferred save completes.
+/// Save the document of `request` and show the result, with `format_error`
+/// if its text could not be formatted. Then close the window if `request`
+/// says so and the window still shows the document.
 ///
 /// # Errors
 ///
-/// Never returns an error when forced, matching `:wq`.
-pub fn quit_after_write(editor: &mut Editor) -> Result<(), String> {
-    quit_window(editor, true)
+/// Returns the message of `Editor::save_doc`. The window stays open then.
+pub fn finish_save(
+    editor: &mut Editor,
+    request: &SaveRequest,
+    format_error: Option<&str>,
+) -> Result<(), String> {
+    let doc = editor.docs.get(&request.doc);
+    let had_path = doc.is_some_and(|d| d.path.is_some());
+    let message = editor.save_doc(request.doc, request.path.as_deref(), request.force)?;
+    let is_current = editor.current().1.id == request.doc;
+    if is_current && !had_path {
+        detect_language(editor);
+    }
+    match format_error {
+        Some(error) => editor.set_error(format!("{error} ({message})")),
+        None => editor.set_info(message),
+    }
+    if request.quit && is_current {
+        return quit_window(editor, true);
+    }
+    Ok(())
 }
 
 fn quit(editor: &mut Editor, args: &ExArgs) -> Result<(), String> {

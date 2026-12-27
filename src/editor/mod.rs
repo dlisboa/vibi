@@ -25,6 +25,7 @@ pub mod recent;
 pub mod recovery;
 pub mod register;
 pub mod root;
+pub mod save;
 pub mod view;
 
 use std::collections::BTreeMap;
@@ -167,14 +168,8 @@ pub enum ExRequest {
     },
     /// Act on the language server of the current buffer.
     Lsp(LspAction),
-    /// Format the current buffer with its language server, then save (and
-    /// quit if `quit` is true).
-    FormatAndSave {
-        /// The target path, or `None` for the document's own path.
-        path: Option<std::path::PathBuf>,
-        /// True for `:wq` and `:x`.
-        quit: bool,
-    },
+    /// Format the current buffer with its language server, then save it.
+    FormatAndSave(save::SaveRequest),
     /// Suspend the editor back to the parent shell (`<C-z>`, `:suspend`).
     Suspend,
 }

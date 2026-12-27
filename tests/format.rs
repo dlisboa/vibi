@@ -427,3 +427,21 @@ fn a_write_to_another_file_uses_the_filetype_rules() {
     h.keys(&format!(":w {}<CR>", other.display()));
     assert_eq!(read(&other), "FN MAIN() {}\n");
 }
+
+#[test]
+fn a_server_exit_drops_a_save_that_a_later_write_replaced() {
+    let fake = FakeLsp::new();
+    let (tx, rx) = std::sync::mpsc::channel::<()>();
+    fake.on("textDocument/formatting", move |_| {
+        let _ = rx.recv_timeout(std::time::Duration::from_secs(5));
+        Json::Arr(Vec::new())
+    });
+    let (mut h, _) = open_rust_lsp("fos_lsp_replaced", "fn main() {}\n", &fake, Vec::new());
+    h.keys(":set autoformat<CR>:wq<CR>");
+    h.wait_until(|_| fake.count("textDocument/formatting") == 1);
+    h.keys(":w!<CR>");
+    fake.crash();
+    h.wait_until(|h| h.message().is_some_and(|m| m.contains("exited")));
+    assert!(!h.app.editor.should_quit, "`:w!` replaced the `:wq`");
+    let _ = tx.send(());
+}
