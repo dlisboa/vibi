@@ -92,7 +92,7 @@ fn write_command(editor: &mut Editor, args: &ExArgs, quit: bool) -> Result<(), S
         let spec = editor
             .current()
             .1
-            .language_for_path(Some(&target))
+            .language_for_path(&editor.config.filetypes, &target)
             .and_then(|l| formatter_for(&editor.config.formatters, l))
             .cloned();
         if let Some(spec) = spec {

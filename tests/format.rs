@@ -376,3 +376,54 @@ fn formatter_picks_first_installed_spec_for_language() {
     h.keys(":format<CR>");
     assert_eq!(h.text(), "FN MAIN() {}\n");
 }
+
+/// Open `src/main.rs` by its path relative to the working directory.
+/// Return the absolute path too. The file is in the target directory, which
+/// is below the working directory.
+fn open_relative(name: &str, formatters: Vec<FormatterSpec>) -> (Harness, PathBuf) {
+    let cwd = std::env::current_dir().expect("the working directory");
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let path = dir.join("main.rs");
+    fs::create_dir_all(&dir).expect("create the directory");
+    fs::write(&path, "fn main() {}\n").expect("write main.rs");
+    let mut h = Harness::new("");
+    h.app.editor.config.formatters = formatters;
+    let relative = path.strip_prefix(&cwd).expect("below the cwd");
+    h.keys(&format!(":e {}<CR>", relative.display()));
+    (h, path)
+}
+
+#[test]
+fn a_write_to_the_absolute_path_of_the_buffer_checks_the_disk() {
+    let (mut h, path) = open_relative("format_own_file", Vec::new());
+    fs::write(&path, "from outside\n").expect("write main.rs");
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+    let file = fs::File::options().write(true).open(&path).expect("open");
+    file.set_modified(later).expect("set the time");
+
+    h.keys(&format!(":w {}<CR>", path.display()));
+    assert_eq!(read(&path), "from outside\n");
+    assert!(
+        h.message().is_some_and(|m| m.contains("has been changed")),
+        "{:?}",
+        h.message()
+    );
+}
+
+#[test]
+fn a_write_to_the_absolute_path_of_the_buffer_keeps_its_language() {
+    let upper = upper_rust().with_auto_format(true);
+    let (mut h, path) = open_relative("format_own_language", vec![upper]);
+    h.keys(&format!(":set ft=python<CR>:w {}<CR>", path.display()));
+    assert_eq!(read(&path), "fn main() {}\n");
+}
+
+#[test]
+fn a_write_to_another_file_uses_the_filetype_rules() {
+    let upper = upper_rust().with_auto_format(true);
+    let (mut h, path) = open_rust("other_file_rule", "fn main() {}\n", vec![upper]);
+    h.app.editor.config.filetypes.add(".rs.tpl", "rust");
+    let other = path.with_file_name("main.rs.tpl");
+    h.keys(&format!(":w {}<CR>", other.display()));
+    assert_eq!(read(&other), "FN MAIN() {}\n");
+}

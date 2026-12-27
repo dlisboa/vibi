@@ -535,18 +535,13 @@ impl Document {
         Ok(finish_open_doc(id, path, rules, &text, ec))
     }
 
-    /// The LSP language id using `path` if given, else the document's language.
-    pub fn language_for_path(&self, path: Option<&Path>) -> Option<&str> {
-        if path.is_none() || path == self.path.as_deref() {
+    /// The language of the text in a file at `path`: the language of the
+    /// buffer for its own file, else the language that `detect` gives.
+    pub fn language_for_path(&self, rules: &Filetypes, path: &Path) -> Option<&'static str> {
+        if self.is_own_file(path) {
             return self.language();
         }
-        let path = path?;
-        let first = self
-            .text
-            .lines()
-            .next()
-            .map_or_else(String::new, |l| l.to_string());
-        crate::editor::language::language_for(path, &first)
+        language::detect(rules, path, &self.text.line(0).to_string())
     }
 
     /// Validate that saving to `path` (or the document's own path) is
@@ -561,8 +556,7 @@ impl Document {
             .map(Path::to_path_buf)
             .or_else(|| self.path.clone())
             .ok_or("E32: No file name")?;
-        let own_file = self.path.as_deref() == Some(target.as_path());
-        if own_file && !force && self.changed_on_disk(&target) {
+        if !force && self.is_own_file(&target) && self.changed_on_disk(&target) {
             return Err(
                 "WARNING: The file has been changed since reading it!!! (add ! to override)"
                     .to_string(),
